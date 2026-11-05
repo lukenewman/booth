@@ -4,6 +4,7 @@ import { copyFile } from 'node:fs/promises';
 import { dirname, extname, join, relative } from 'node:path';
 import { ulid } from 'ulid';
 import { remapFindingFiles } from '../library/findings';
+import { withLibraryLock } from '../library/lock';
 import { WRITABLE } from '../library/migration';
 import type { BoothTrackFacts } from '../library/tag_schema';
 import type { FileTags } from '../library/tags';
@@ -174,6 +175,7 @@ export function recoverStaging(db: Database, root: string): void {
   const recorded = db.prepare(`SELECT 1 FROM audio_file WHERE path = ? AND ownership = 'booth'`);
   for (const run of readdirSync(base)) {
     const runDir = join(base, run);
+    if (!statSync(runDir).isDirectory()) { unlinkSync(runDir); continue; } // a stray .DS_Store
     for (const rel of readdirSync(runDir, { recursive: true }) as string[]) {
       const staged = join(runDir, rel);
       try { if (!statSync(staged).isFile()) continue; } catch { continue; }
@@ -217,7 +219,7 @@ async function takeOverRelease(db: Database, deps: TakeoverDeps, runId: string, 
 
   const staging = join(root, STAGING, runId);
   const claimed = new Set<string>();
-  const done: { job: FileJob; final: string; staged: string; fingerprint: string; tags: FileTags | null }[] = [];
+  const done: Staged[] = [];
   try {
     for (const job of jobs) {
       const target = ingestTargetPath(root, {
@@ -252,13 +254,35 @@ async function takeOverRelease(db: Database, deps: TakeoverDeps, runId: string, 
     throw e instanceof TakeoverError ? e : new TakeoverError(message(e));
   }
 
-  // Every file passed: record the copies and switch the tracks in one go,
-  // then put the copies in place.
+  // Every file passed. The switch waits its turn behind any sync in flight.
+  await withLibraryLock(() => {
+    try {
+      flip(db, deps, done, staging, root);
+    } catch (e) {
+      rmSync(staging, { recursive: true, force: true });
+      throw e instanceof TakeoverError ? e : new TakeoverError(message(e));
+    }
+  });
+  return bytes;
+}
+
+interface Staged { job: FileJob; final: string; staged: string; fingerprint: string; tags: FileTags | null }
+
+/** Record the copies and switch the tracks in one go, then put the copies in place. Synchronous, so nothing runs in between. */
+function flip(db: Database, deps: TakeoverDeps, done: Staged[], staging: string, root: string): void {
+  // A sync may have run since the copies were made: the tracks must still be
+  // on the files that were copied, and the names still free.
+  const linked = db.prepare(`SELECT entity_id FROM source_link WHERE source = 'local' AND entity_kind = 'track' AND external_id = ?`);
+  for (const d of done) {
+    if (!linked.get(d.job.fileId)) throw new TakeoverError(`The library changed while this release was being copied: ${d.job.source}`);
+  }
   const insert = db.prepare(
     `INSERT INTO audio_file (id, path, fingerprint, fingerprint_tried, size, mtime_ms, tags, ownership, present, copy_of, last_seen_at)
      VALUES (?, ?, ?, 1, ?, ?, ?, 'booth', 1, ?, ?)`,
   );
   const repoint = db.prepare(`UPDATE source_link SET external_id = ? WHERE source = 'local' AND entity_kind = 'track' AND external_id = ?`);
+  // Playback, analysis and artwork find a track's file through this key.
+  const playFrom = db.prepare(`UPDATE OR IGNORE match_key SET key_value = ? WHERE entity_kind = 'track' AND key_type = 'file_path' AND entity_id = ?`);
   db.transaction(() => {
     const swapped = new Map<string, string>();
     for (const d of done) {
@@ -266,6 +290,7 @@ async function takeOverRelease(db: Database, deps: TakeoverDeps, runId: string, 
       const id = ulid();
       insert.run(id, d.final, d.fingerprint, st.size, Math.floor(st.mtimeMs), d.tags ? JSON.stringify(d.tags) : null, d.job.fileId, nowIso());
       repoint.run(id, d.job.fileId);
+      playFrom.run(d.final, d.job.trackId);
       swapped.set(d.job.fileId, id);
     }
     remapFindingFiles(db, swapped);
@@ -287,6 +312,7 @@ async function takeOverRelease(db: Database, deps: TakeoverDeps, runId: string, 
         const row = db.prepare(`SELECT id FROM audio_file WHERE path = ? AND copy_of = ?`).get(d.final, d.job.fileId) as { id: string } | null;
         if (!row) continue;
         repoint.run(d.job.fileId, row.id);
+        playFrom.run(d.job.source, d.job.trackId);
         back.set(row.id, d.job.fileId);
         db.prepare(`DELETE FROM audio_file WHERE id = ?`).run(row.id);
       }
@@ -303,10 +329,9 @@ async function takeOverRelease(db: Database, deps: TakeoverDeps, runId: string, 
   const respell = db.prepare(`UPDATE audio_file SET path = ? WHERE path = ? AND copy_of = ?`);
   for (const d of done) {
     const onDisk = join(root, relative(realRoot, realpathSync(d.final)));
-    if (onDisk !== d.final) respell.run(onDisk, d.final, d.job.fileId);
+    if (onDisk !== d.final) { respell.run(onDisk, d.final, d.job.fileId); playFrom.run(onDisk, d.job.trackId); }
   }
   rmSync(staging, { recursive: true, force: true });
-  return bytes;
 }
 
 /**
@@ -327,8 +352,14 @@ export async function runTakeover(
     db.prepare(`UPDATE takeover_run SET state = ?, finished_at = ?, error = ? WHERE id = ?`).run(state, nowIso(), error ?? null, runId);
     return result;
   };
-  mkdirSync(opts.root, { recursive: true });
-  recoverStaging(db, opts.root);
+  // Before any release: a Booth folder that isn't there (an unplugged drive)
+  // ends the run with its reason, rather than leaving it "running".
+  try {
+    mkdirSync(opts.root, { recursive: true });
+    recoverStaging(db, opts.root);
+  } catch (e) {
+    return finish('failed', `Booth’s folder isn’t available: ${message(e)}`);
+  }
   db.prepare(`UPDATE takeover_run SET state = 'running', finished_at = NULL, error = NULL WHERE id = ?`).run(runId);
 
   const pending = (db.prepare(`SELECT release_id FROM takeover_release WHERE run_id = ? AND state = 'pending' ORDER BY rowid`).all(runId) as { release_id: string }[]).map((r) => r.release_id);

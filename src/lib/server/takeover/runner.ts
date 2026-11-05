@@ -1,19 +1,19 @@
 import type { Database } from 'bun:sqlite';
 import { existsSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { env, setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
 import { audioFingerprint } from '../library/fingerprint';
 import { listFolderSources } from '../library/folders';
 import { readTags } from '../library/tags';
 import { writeTags } from '../library/tag_writer';
-import { BoothFolderError, checkBoothFolder } from '../library/boothFolder';
+import { BoothFolderError, checkBoothFolder, prepareBoothFolder } from '../library/boothFolder';
 import { listDestinations } from '../backup/library';
 import { listAudioFiles } from '../sources/local/ingest';
 import { resolvedInboxRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
 import { createTakeoverRun, runTakeover, type TakeoverDeps, type TakeoverRunResult } from './engine';
-import { musicAppMediaFolder } from './status';
+import { musicAppMediaFolder, resumableRun } from './status';
 
 /**
  * The server's takeovers: one run at a time, in the background, with the real
@@ -55,6 +55,7 @@ export function chooseBoothFolder(db: Database, path: string): string {
       { path: resolvedInboxRoot(), why: 'Booth’s drop folder' },
     ],
   });
+  if (chosen !== resolve(resolvedLibraryRoot())) prepareBoothFolder(chosen);
   writeSetting('BOOTH_LIBRARY_PATH', chosen);
   setEnv('BOOTH_LIBRARY_PATH', chosen);
   return chosen;
@@ -99,6 +100,15 @@ export function resumeOnce(db: Database): void {
   if (state.running) return;
   const left = db.prepare(`SELECT id FROM takeover_run WHERE state = 'running' ORDER BY started_at DESC LIMIT 1`).get() as { id: string } | null;
   if (left) launch(db, left.id);
+}
+
+/** Carry on a stopped run's remaining releases. False when a run is going or there's nothing to carry on. */
+export function resumeTakeover(db: Database): boolean {
+  resumeOnce(db);
+  const left = resumableRun(db);
+  if (state.running || !left) return false;
+  launch(db, left.runId);
+  return true;
 }
 
 export function stopTakeover(): void {

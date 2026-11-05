@@ -4,6 +4,8 @@ import type { Database } from 'bun:sqlite';
 export interface TakeoverStatus {
   running: { runId: string; sample: boolean; releasesTotal: number; releasesDone: number; bytesTotal: number; bytesDone: number } | null;
   lastRun: { runId: string; state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
+  /** A stopped run with releases left to do. */
+  resumable: { runId: string; pending: number } | null;
   /** Releases whose files are Booth's copies now, newest first. */
   owned: { releaseId: string; title: string; artist: string; files: number }[];
 }
@@ -12,7 +14,7 @@ export function takeoverStatus(db: Database): TakeoverStatus {
   const run = db.prepare(`SELECT * FROM takeover_run ORDER BY started_at DESC, rowid DESC LIMIT 1`).get() as
     | { id: string; state: string; sample: number; releases_total: number; releases_done: number; bytes_total: number; bytes_done: number; finished_at: string | null; error: string | null }
     | null;
-  const status: TakeoverStatus = { running: null, lastRun: null, owned: [] };
+  const status: TakeoverStatus = { running: null, lastRun: null, resumable: resumableRun(db), owned: [] };
   if (run?.state === 'running') {
     status.running = { runId: run.id, sample: run.sample === 1, releasesTotal: run.releases_total, releasesDone: run.releases_done, bytesTotal: run.bytes_total, bytesDone: run.bytes_done };
   } else if (run) {
@@ -60,4 +62,17 @@ export function musicAppMediaFolder(db: Database): string | null {
   const row = db.prepare(`SELECT path FROM audio_file WHERE path LIKE '%/Media%/Music/%' LIMIT 1`).get() as { path: string } | null;
   const m = row && /^(.*\/Media(?:\.localized)?)\/Music\//.exec(row.path);
   return m ? m[1] : null;
+}
+
+/** The newest run that stopped with releases still to do (Stop, or no space left): it can be carried on. */
+export function resumableRun(db: Database): { runId: string; pending: number } | null {
+  const row = db
+    .prepare(
+      `SELECT r.id AS runId, COUNT(*) AS pending FROM takeover_run r
+         JOIN takeover_release tr ON tr.run_id = r.id AND tr.state = 'pending'
+        WHERE r.state IN ('stopped', 'failed')
+        GROUP BY r.id ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`,
+    )
+    .get() as { runId: string; pending: number } | null;
+  return row;
 }

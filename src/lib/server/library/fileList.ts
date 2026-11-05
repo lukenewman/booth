@@ -134,14 +134,21 @@ export function knownPathsByNfc(db: Database): Map<string, string> {
 
 /**
  * Booth's copies, keyed by the original each replaced (takeover). An original
- * with a copy is superseded: the copy is its track's file from then on.
+ * with a copy is superseded: the copy is its track's file from then on, even
+ * when the copy was later taken out of the library (the original must not
+ * come back as a new track).
  */
 export function copiesByOriginal(db: Database): Map<string, { id: string; path: string }> {
   const out = new Map<string, { id: string; path: string }>();
-  for (const r of db.prepare(`SELECT id, path, copy_of FROM audio_file WHERE copy_of IS NOT NULL AND excluded = 0`).all() as { id: string; path: string; copy_of: string }[]) {
+  for (const r of db.prepare(`SELECT id, path, copy_of FROM audio_file WHERE copy_of IS NOT NULL`).all() as { id: string; path: string; copy_of: string }[]) {
     out.set(r.copy_of, { id: r.id, path: r.path });
   }
   return out;
+}
+
+export function fileById(db: Database, id: string): FileRow | null {
+  const r = db.prepare(`SELECT * FROM audio_file WHERE id = ?`).get(id) as DbRow | null;
+  return r ? toFileRow(r) : null;
 }
 
 export function fileByPath(db: Database, path: string): FileRow | null {

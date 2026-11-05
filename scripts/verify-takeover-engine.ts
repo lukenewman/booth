@@ -224,7 +224,7 @@ const origBefore = originals();
 
   const preview = undoPreview(db, rel);
   assert(preview.files.length === 1 && preview.lost.length === 0, `undo says what it does, got ${JSON.stringify(preview)}`);
-  await undoRelease(db, deps, rel);
+  await undoRelease(db, deps, rel, { root: booth });
   assert(full() === before, 'undo restores the database exactly');
   assert(!existsSync(copy.path), 'and deletes the copy');
   await sync();
@@ -239,14 +239,14 @@ const origBefore = originals();
   const stamp = statSync(a);
   renameSync(a, aside);
   let refused = '';
-  try { await undoRelease(db, deps, relEP); } catch (e) { refused = (e as Error).message; }
+  try { await undoRelease(db, deps, relEP, { root: booth }); } catch (e) { refused = (e as Error).message; }
   renameSync(aside, a);
   assert(/original/i.test(refused) && fileOfTrack('A').ownership === 'booth' && existsSync(fileOfTrack('A').path), `undo refuses without the original, got "${refused}"`);
   // An original whose audio changed since is not the original either.
   const bytes = readFileSync(a, 'utf8');
   writeFileSync(a, bytes.replace('AUD4', 'AUD4-edited'));
   refused = '';
-  try { await undoRelease(db, deps, relEP); } catch (e) { refused = (e as Error).message; }
+  try { await undoRelease(db, deps, relEP, { root: booth }); } catch (e) { refused = (e as Error).message; }
   writeFileSync(a, bytes);
   utimesSync(a, stamp.atime, stamp.mtime); // put the original back exactly, for the final check
   assert(/original/i.test(refused) && fileOfTrack('A').ownership === 'booth', `undo refuses a changed original, got "${refused}"`);
@@ -270,7 +270,7 @@ const origBefore = originals();
   await runTakeover(db, deps, createTakeoverRun(db, [rel]), { root: booth });
   const s1 = await sync();
   assert(s1.findings.new === 0 && !listOpenFindings(db).some((x) => x.kind === 'duplicate'), `the settled duplicate stays settled after takeover, got ${JSON.stringify(listOpenFindings(db))}`);
-  await undoRelease(db, deps, rel);
+  await undoRelease(db, deps, rel, { root: booth });
   const s2 = await sync();
   assert(s2.findings.new === 0 && !listOpenFindings(db).some((x) => x.kind === 'duplicate'), `and after undo, got ${JSON.stringify(listOpenFindings(db))}`);
   console.log('ok duplicate decision follows the files');
@@ -303,7 +303,7 @@ const origBefore = originals();
   assert(r7.done === 1 && JSON.stringify(disk.sort()) === JSON.stringify(recorded), `copies are recorded as the disk spells them, got ${JSON.stringify({ disk, recorded })}`);
   const s7 = await sync();
   assert(s7.findings.new === 0 && (db.prepare(`SELECT COUNT(*) AS n FROM audio_file WHERE path LIKE ?`).get(`${booth}/Case2/%`) as { n: number }).n === 2, `and a sync adds no third file, got ${JSON.stringify(listOpenFindings(db))}`);
-  await undoRelease(db, deps, rel7);
+  await undoRelease(db, deps, rel7, { root: booth });
   console.log('ok one folder for two spellings');
 
   // Placing the copies fails after the switch: everything is put back.

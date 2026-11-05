@@ -102,7 +102,7 @@ same('playlist entries', base.playlistTracks, synced.playlistTracks);
 same('the takeover\'s links survive a sync', after.localLinks, synced.localLinks);
 same('findings and their states', base.findings, synced.findings);
 
-for (const r of done) await undoRelease(db, deps, r);
+for (const r of done) await undoRelease(db, deps, r, { root: boothRoot });
 await sync('sync after undo');
 const undone = snapshot();
 same('undo: tracks', base.trackIds, undone.trackIds);

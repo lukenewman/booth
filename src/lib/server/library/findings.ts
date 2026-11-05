@@ -45,7 +45,7 @@ function currentProblems(db: Database, fileIds: string[]): Problem[] {
         WHERE f.excluded = 0
           -- An original Booth has a copy of is superseded: the copy shares its
           -- audio by design, and the original leaving (cutover) is expected.
-          AND NOT EXISTS (SELECT 1 FROM audio_file c WHERE c.copy_of = f.id AND c.excluded = 0)`,
+          AND NOT EXISTS (SELECT 1 FROM audio_file c WHERE c.copy_of = f.id)`,
     )
     .all() as { id: string; present: number; untagged: number; fingerprint: string | null }[];
 

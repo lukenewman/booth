@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { ulid } from 'ulid';
 import { runMigrations } from '../db/migrate';
+import { withLibraryLock } from './lock';
 import { collate, type CollateSummary } from './collate';
 import type { FileScanSummary } from './fileList';
 import { refreshFindings, type FindingsSummary } from './findings';
@@ -106,7 +107,9 @@ const inFlight = new Map<string, Promise<SyncRunRow>>();
 export function runSync(db: Database, sourceId: string): Promise<SyncRunRow> {
   const running = inFlight.get(sourceId);
   if (running) return running;
-  const run = runSyncNow(db, sourceId).finally(() => inFlight.delete(sourceId));
+  // A local sync and a takeover's switch take turns (see library/lock.ts).
+  const start = () => runSyncNow(db, sourceId);
+  const run = (sourceId === 'local' ? withLibraryLock(start) : start()).finally(() => inFlight.delete(sourceId));
   inFlight.set(sourceId, run);
   return run;
 }

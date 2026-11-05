@@ -6,6 +6,7 @@ import { TakeoverError } from '$lib/server/takeover/engine';
 import { releaseTakeoverState } from '$lib/server/takeover/status';
 import { isTakeoverRunning } from '$lib/server/takeover/runner';
 import { undoPreview, undoRelease } from '$lib/server/takeover/undo';
+import { resolvedLibraryRoot } from '$lib/server/sources/local/ingest_env';
 import { tildePath } from '$lib/server/sources/local/music_library';
 
 /** GET → whether Booth has taken this release over, and what undoing would do. */
@@ -20,7 +21,7 @@ export const GET: RequestHandler = ({ params }) => {
 export const DELETE: RequestHandler = async ({ params }) => {
   if (isTakeoverRunning()) return json({ error: 'Wait for the takeover to finish, or stop it.' }, { status: 409 });
   try {
-    await undoRelease(getDb(), { fingerprint: audioFingerprint }, params.id);
+    await undoRelease(getDb(), { fingerprint: audioFingerprint }, params.id, { root: resolvedLibraryRoot() });
     return json({ undone: true });
   } catch (e) {
     if (e instanceof TakeoverError) return json({ error: e.message }, { status: 400 });

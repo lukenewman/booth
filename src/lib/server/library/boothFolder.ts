@@ -1,4 +1,6 @@
+import { accessSync, constants, mkdirSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
+import { listAudioFiles } from '../sources/local/ingest';
 
 /**
  * Where Booth's own folder may live. Booth's folder holds only files Booth
@@ -23,4 +25,19 @@ export function checkBoothFolder(
     if (overlaps(chosen, resolve(f.path).replace(/\/+$/, ''))) throw new BoothFolderError(`That folder overlaps ${f.why}. Pick a folder of its own.`);
   }
   return chosen;
+}
+
+/**
+ * Make `path` ready to be Booth's folder: it holds no music already (files
+ * there would count as Booth's own, and Booth writes to its own files), it
+ * exists, and Booth can write to it.
+ */
+export function prepareBoothFolder(path: string): void {
+  if (listAudioFiles(path).length) throw new BoothFolderError('That folder already has music in it. Booth’s folder holds only the files Booth makes, so pick an empty one or a new one.');
+  try {
+    mkdirSync(path, { recursive: true });
+    accessSync(path, constants.W_OK);
+  } catch {
+    throw new BoothFolderError('Booth can’t write to that folder.');
+  }
 }

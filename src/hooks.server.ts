@@ -6,6 +6,7 @@ import { listSources } from '$lib/server/sources/registry';
 import { createScheduler, parseIntervalMinutes } from '$lib/server/library/scheduler';
 import { maybeSnapshot, seedPlaylistJournal } from '$lib/server/backup';
 import { loadSettingsFile } from '$lib/server/settings';
+import { resumeOnce } from '$lib/server/takeover/runner';
 
 // What the app saved (connected sources, chosen folders) on top of .env.
 loadSettingsFile();
@@ -109,6 +110,9 @@ export const handle: Handle = async ({ event, resolve }) => {
     startScheduledSync();
   }
   snapshotOnBoot();
+  // A takeover the last server was in the middle of carries on, and whatever
+  // a crash left in its staging folder is cleared.
+  resumeOnce(getDb());
   // Inside the desktop app, mark the page before any script runs so its own
   // title bar takes the space up front instead of shifting the layout later.
   if (!globalThis.__boothDesktop) return resolve(event);

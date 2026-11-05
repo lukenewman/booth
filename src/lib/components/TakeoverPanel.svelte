@@ -13,6 +13,7 @@
     folder: { path: string; chosen: boolean; hasFiles: boolean };
     running: { sample: boolean; releasesTotal: number; releasesDone: number; bytesTotal: number; bytesDone: number } | null;
     lastRun: { state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
+    resumable: { runId: string; pending: number } | null;
     owned: { releaseId: string; title: string; artist: string; files: number }[];
   }
 
@@ -106,6 +107,9 @@
         {#if status.lastRun.error}{status.lastRun.error}{/if}
         {#if status.lastRun.failed.length}{status.lastRun.failed.length} release{status.lastRun.failed.length === 1 ? '' : 's'} couldn’t be taken over and stayed as they were; Needs attention says why.{/if}
       </p>
+    {/if}
+    {#if status.resumable}
+      <div class="row"><button class="button primary" onclick={async () => { problem = null; const r = await fetch('/api/takeover/resume', { method: 'POST' }); if (!r.ok) problem = 'Couldn’t carry on.'; await load(); }}>Carry on ({status.resumable.pending} left)</button></div>
     {/if}
     <div class="row"><button class="button secondary" onclick={draw}>{status.owned.length ? 'Take over another sample…' : 'Try a sample takeover…'}</button></div>
     {#if status.owned.length}

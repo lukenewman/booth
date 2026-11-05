@@ -181,7 +181,7 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
 
   const built = await buildLocalResult(
     db,
-    { catalogs: [catalog], boothFiles: listAudioFiles(libraryRoot), folders, groupIdFor: releaseIdForTags },
+    { catalogs: [catalog], boothFiles: listAudioFiles(libraryRoot), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
     { fingerprint: audioFingerprint, readTags },
   );
 

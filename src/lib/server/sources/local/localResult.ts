@@ -1,8 +1,9 @@
 import type { Database } from 'bun:sqlite';
 import { applyCatalogMoves, recordCatalogEntries, type CatalogRef } from '../../library/catalogs';
-import { copiesByOriginal, trackedFilesUnder, knownPathsByNfc, scanFiles, type FileListDeps, type FileRow, type FileScanSummary } from '../../library/fileList';
+import { copiesByOriginal, fileById, fileByPath, trackedFilesUnder, knownPathsByNfc, scanFiles, type FileListDeps, type FileRow, type FileScanSummary } from '../../library/fileList';
 import type { FileTags } from '../../library/tags';
 import type { SourceRelease, SourceTrack } from '../types';
+import { DATE_ADDED_KEY } from './date_overlay';
 import { ingestedFromFiles } from './ingest';
 import { restoreOrphanedCopies } from '../../library/findings';
 
@@ -58,7 +59,7 @@ export interface LocalResult {
 
 export async function buildLocalResult(
   db: Database,
-  input: { catalogs: Catalog[]; boothFiles: string[]; folders?: FolderInput[]; groupIdFor: (t: FileTags) => string | undefined },
+  input: { catalogs: Catalog[]; boothFiles: string[]; boothRoot?: string; folders?: FolderInput[]; groupIdFor: (t: FileTags) => string | undefined },
   deps: FileListDeps,
 ): Promise<LocalResult> {
   // One file, one row, however each place spells its name: Music.app writes
@@ -85,7 +86,12 @@ export async function buildLocalResult(
     const online = f.online && (f.files.length > 0 || kept.length === 0);
     return { ...f, online, files: online ? f.files.map(canon) : [], kept: online ? [] : kept };
   });
-  const offlineRows = folders.flatMap((f) => f.kept);
+  // Booth's folder reading as empty while tracks still live in it is the same
+  // thing: an unplugged drive, not deleted music. Its tracks stay as they
+  // were, and nothing is raised about them until it's back.
+  const boothKept = input.boothRoot && !boothFiles.length ? trackedFilesUnder(db, input.boothRoot) : [];
+  const boothOffline = boothKept.length > 0;
+  const offlineRows = [...folders.flatMap((f) => f.kept), ...boothKept];
 
   const refsOf = (c: Catalog): CatalogRef[] => c.tracks.map((t) => ({ catalogId: t.catalogId, path: t.path }));
 
@@ -98,7 +104,7 @@ export async function buildLocalResult(
   const wanted = [
     ...catalogs.flatMap((c) => c.tracks.map((t) => ({ path: t.path, ownership: 'in_place' as const }))),
     ...boothFiles.map((path) => ({ path, ownership: 'booth' as const })),
-    ...[...copies.values()].map((c) => ({ path: c.path, ownership: 'booth' as const })),
+    ...(boothOffline ? [] : [...copies.values()].map((c) => ({ path: c.path, ownership: 'booth' as const }))),
     ...folders.filter((f) => f.online).flatMap((f) => f.files.map((path) => ({ path, ownership: 'in_place' as const }))),
   ];
   const { files, summary } = await scanFiles(db, wanted, deps);
@@ -112,7 +118,7 @@ export async function buildLocalResult(
   /** The file a track should point at: the original, or Booth's copy once it was taken over. */
   const standIn = (f: FileRow | undefined): FileRow | undefined => {
     const c = f && copies.get(f.id);
-    return (c && files.get(c.path)) || f;
+    return (c && (files.get(c.path) ?? fileByPath(db, c.path) ?? undefined)) || f;
   };
 
   for (const c of catalogs) {
@@ -135,13 +141,34 @@ export async function buildLocalResult(
     }
     return out;
   };
-  const ingested = ingestedFromFiles(unlisted(boothFiles.map((path) => files.get(path))), input.groupIdFor);
+  // Copies of files no catalog lists (a folder source's): the track stays what
+  // it was. Built from the original, so its origin, date added and names don't
+  // change, and emitted even when the copy or the original is out of reach:
+  // a missing copy is a finding, never a lost track.
+  const copied: SourceTrack[] = [];
+  const copiedReleases: SourceRelease[] = [];
+  for (const [originalId, c] of copies) {
+    const copy = files.get(c.path) ?? fileByPath(db, c.path);
+    if (!copy || copy.excluded || emitted.has(copy.id)) continue;
+    const original = fileById(db, originalId);
+    if (!original) continue;
+    emitted.add(copy.id);
+    const built = ingestedFromFiles([{ ...original, present: true, tags: original.tags ?? copy.tags }], input.groupIdFor, 'folder');
+    for (const t of built.tracks) {
+      const facets = { ...t.facets };
+      // The original out of reach too: the copy's tags remember the date.
+      if (facets[DATE_ADDED_KEY] === undefined && copy.tags?.booth.DATE_ADDED) facets[DATE_ADDED_KEY] = copy.tags.booth.DATE_ADDED;
+      copied.push({ ...t, externalId: copy.id, filePath: copy.path, facets });
+    }
+    copiedReleases.push(...built.releases);
+  }
+  const ingested = ingestedFromFiles(unlisted([...boothFiles.map((path) => files.get(path)), ...boothKept]), input.groupIdFor);
   // A folder that can't be read right now (an unplugged drive) keeps its
   // tracks as they were: emitted from the file list without a scan, and left
   // out of findings, so a drive coming and going never prunes or floods.
   const folderFiles = folders.flatMap((f) => (f.online ? f.files.map((path) => files.get(path)) : f.kept));
   const fromFolders = ingestedFromFiles(unlisted(folderFiles), input.groupIdFor, 'folder');
-  for (const built of [ingested, fromFolders]) {
+  for (const built of [{ tracks: copied, releases: copiedReleases }, ingested, fromFolders]) {
     tracks.push(...built.tracks);
     for (const r of built.releases) if (!releases.has(r.externalId)) releases.set(r.externalId, r);
   }
