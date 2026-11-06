@@ -13,8 +13,6 @@ import { resolveGenres } from '../genres/resolve';
 import { assignStyleColors } from '../genres/colors';
 import { backfillArtwork } from './artworkBackfill';
 import { artworkDeps } from './artworkSources';
-
-let artworkRunning = false;
 import { refreshBandcamp, fetchPendingPages, type BandcampSummary } from '../genres/bandcampSync';
 import { bandcampUsername } from '../genres/bandcamp_env';
 import { getSource } from '../sources/registry';
@@ -198,12 +196,11 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
 
     // Covers for releases whose files have none (iTunes Store and Bandcamp
     // purchases), behind the sync: one lookup per album, cached forever.
-    if (sourceId === 'local' && !artworkRunning) {
-      artworkRunning = true;
-      void backfillArtwork(db, artworkDeps())
+    if (sourceId === 'local' && !artworkPass) {
+      artworkPass = backfillArtwork(db, artworkDeps())
         .then((r) => { if (r.apple || r.bandcamp) console.log(`[artwork] ${JSON.stringify(r)}`); })
         .catch((e) => console.warn('[artwork] backfill failed:', e))
-        .finally(() => { artworkRunning = false; });
+        .finally(() => { artworkPass = null; });
     }
 
     if (summary.bandcamp && !('error' in summary.bandcamp) && summary.bandcamp.pagesPending) {
@@ -270,6 +267,17 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     if (err instanceof NotImplementedError) throw err;
     throw err;
   }
+}
+
+let artworkPass: Promise<void> | null = null;
+
+/**
+ * Wait, up to a limit, for the cover pass behind a sync. The client reloads its
+ * list the moment a sync returns, so a cover landing a second later stays blank
+ * until the next reload. A first run can take minutes, hence the limit.
+ */
+export async function artworkSettled(limitMs: number): Promise<void> {
+  if (artworkPass) await Promise.race([artworkPass, Bun.sleep(limitMs)]);
 }
 
 /**

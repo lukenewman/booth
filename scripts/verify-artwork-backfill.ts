@@ -107,4 +107,26 @@ eq(r2, { apple: 2, bandcamp: 0, missing: 1 }, 'search fallback: exact titles onl
 const t2 = (id: string) => (db2.prepare(`SELECT thumb_url FROM release WHERE id = ?`).get(id) as { thumb_url: string | null }).thumb_url;
 eq([t2('lb') !== null, t2('ht'), t2('ls') !== null], [true, null, true], 'LOVEBEAT and the single matched; the remaster did not');
 eq(searches.includes('Yoshinori Sunahara Lone Single'), true, 'search drops the "- Single" suffix');
+
+// A purchase whose file isn't on disk (bought, never downloaded) has no album id
+// to read, so it goes straight to the same strict name search. A release with
+// no purchased tracks still never searches.
+rel2('cl', 's', 'Cloud Only', '444444444444');
+db2.prepare(`UPDATE release SET thumb_url = 'x' WHERE id IN ('lb', 'ls')`).run();
+const cloudSearches: string[] = [];
+const r3 = await backfillArtwork(db2, {
+  artworkDir: mkdtempSync(join(tmpdir(), 'booth-art-')),
+  appleAlbumId: async () => null,
+  fetchJson: async (url: string) => {
+    cloudSearches.push(url);
+    return url.includes('Cloud')
+      ? { results: [{ artistName: 'Yoshinori Sunahara', collectionName: 'Cloud Only', artworkUrl100: 'https://a/cl/100x100bb.jpg' }] }
+      : { results: [] };
+  },
+  fetchBytes: async () => ({ bytes: new Uint8Array([1]), type: 'image/jpeg' }),
+  delayMs: 0,
+});
+eq(r3, { apple: 1, bandcamp: 0, missing: 1 }, 'no album id: name search still runs');
+eq(t2('cl') !== null, true, 'cover set for a purchase with no file');
+eq(cloudSearches.every((u) => u.includes('/search?')), true, 'no lookup without an id');
 console.log('ok verify-artwork-backfill');

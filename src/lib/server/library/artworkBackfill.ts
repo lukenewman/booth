@@ -49,9 +49,10 @@ async function appleArtUrl(db: Database, releaseId: string, deps: ArtworkDeps): 
     const small = res?.results?.[0]?.artworkUrl100;
     if (small) return large(small);
     // Withdrawn under its original id (Apple often reissues under a new one).
-    return appleSearchArtUrl(db, releaseId, deps);
+    break;
   }
-  return null;
+  // Withdrawn, or no id to read: a purchase that was never downloaded has no file.
+  return paths.length ? appleSearchArtUrl(db, releaseId, deps) : null;
 }
 
 // Apple serves any size from the same path; 1000px matches what the store shows.
@@ -61,7 +62,7 @@ const SINGLE_OR_EP = /\s+-\s+(Single|EP)$/i;
 const titleKey = (s: string) => matchKey(s.replace(SINGLE_OR_EP, ''));
 
 /**
- * Name search for a purchase Apple withdrew. Accepts only a single result
+ * Name search for a purchase with no usable album id. Accepts only a single result
  * whose artist and title match exactly (case and punctuation aside, a trailing
  * " - Single"/" - EP" ignored). Edition tags are NOT stripped: a "2022
  * Remastered" or "20th Anniversary Edition" reissue is a different record and
