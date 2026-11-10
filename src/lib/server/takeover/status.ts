@@ -39,22 +39,41 @@ export function takeoverStatus(db: Database): TakeoverStatus {
   return status;
 }
 
-/** One release: taken over (and how many of its files), or why it can't be. */
-export function releaseTakeoverState(db: Database, releaseId: string): { owned: number; inPlace: number; missing: number } {
+/** One release: how many of its files are Booth's copies, how many are read in place, and where those live. */
+export function releaseTakeoverState(db: Database, releaseId: string): { owned: number; inPlace: number; missing: number; linkedAt: string[] } {
   const rows = db
     .prepare(
-      `SELECT f.copy_of IS NOT NULL AS owned, f.present
+      `SELECT f.copy_of IS NOT NULL AS owned, f.present, f.path
          FROM track t
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
          JOIN audio_file f ON f.id = sl.external_id
         WHERE t.release_id = ?`,
     )
-    .all(releaseId) as { owned: number; present: number }[];
+    .all(releaseId) as { owned: number; present: number; path: string }[];
+  const folders = (db.prepare(`SELECT path FROM folder_source`).all() as { path: string }[]).map((r) => r.path);
   return {
     owned: rows.filter((r) => r.owned).length,
     inPlace: rows.filter((r) => !r.owned).length,
     missing: rows.filter((r) => !r.owned && !r.present).length,
+    linkedAt: linkedPlaces(rows.filter((r) => !r.owned).map((r) => r.path), folders),
   };
+}
+
+/**
+ * Where files Booth reads in place live, once each in order: "Apple Music" for
+ * Music.app's media folder, else the closest folder source, else the file's
+ * own folder.
+ */
+export function linkedPlaces(paths: string[], folders: string[]): string[] {
+  const byDepth = [...folders].map((f) => f.replace(/\/+$/, '')).sort((a, b) => b.length - a.length);
+  const out: string[] = [];
+  for (const p of paths) {
+    const place = /\/Media(?:\.localized)?\/Music\//.test(p)
+      ? 'Apple Music'
+      : (byDepth.find((f) => p.startsWith(f + '/')) ?? p.slice(0, p.lastIndexOf('/')));
+    if (!out.includes(place)) out.push(place);
+  }
+  return out;
 }
 
 /** Music.app's media folder, from where its files are (…/Media(.localized)), or null. */

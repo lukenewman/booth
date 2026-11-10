@@ -42,7 +42,7 @@ export function boothFolder(): { path: string; chosen: boolean; hasFiles: boolea
 
 /** Choose Booth's folder (asked at the first takeover). Saved as a setting; created if needed by the first run. */
 export function chooseBoothFolder(db: Database, path: string): string {
-  if (state.running) throw new BoothFolderError('A takeover is running. Stop it before changing Booth’s folder.');
+  if (state.running) throw new BoothFolderError('Booth is copying releases. Stop it before changing Booth’s folder.');
   const home = homedir();
   if (path === home || home.startsWith(path.replace(/\/+$/, '') + '/')) throw new BoothFolderError('That’s your whole home folder. Pick a folder of its own.');
   const media = musicAppMediaFolder(db);

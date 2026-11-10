@@ -47,7 +47,7 @@ export function undoPreview(db: Database, releaseId: string): UndoPreview {
 export async function undoRelease(db: Database, deps: { fingerprint(path: string): Promise<string> }, releaseId: string, opts: { root: string }): Promise<void> {
   await withLibraryLock(async () => {
     const rows = copiesOf(db, releaseId);
-    if (!rows.length) throw new TakeoverError('This release isn’t taken over.');
+    if (!rows.length) throw new TakeoverError('Booth doesn’t manage this release.');
     const listed = db.prepare(`SELECT 1 FROM catalog_entry WHERE file_id = ?`);
     const folders = listFolderSources(db);
     for (const r of rows) {

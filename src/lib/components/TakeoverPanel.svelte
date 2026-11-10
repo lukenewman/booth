@@ -1,12 +1,13 @@
 <script lang="ts">
   /**
-   * Taking releases over, in Sources → Local: where Booth's folder lives, the
-   * sample takeover (the first one), a run in progress, and the releases
-   * Booth has taken over, each with undo.
+   * Letting Booth manage releases, in Sources → Local: where Booth's folder
+   * lives, the first sample, copying in progress, and the releases Booth
+   * manages, each with a way back.
    */
   import { onMount } from 'svelte';
   import { chooseFolder } from '$lib/pickFolder';
   import { formatBytes } from '$lib/stores/backup.svelte';
+  import ManagedWhy from './ManagedWhy.svelte';
 
   interface SampleRelease { releaseId: string; title: string; artist: string; files: number; bytes: number; reasons: string[] }
   interface Status {
@@ -37,7 +38,7 @@
   }
 
   async function pickFolder() {
-    const r = await chooseFolder('Choose where Booth keeps the files it takes over', '~/Music');
+    const r = await chooseFolder('Choose where Booth keeps the files it manages', '~/Music');
     if (r.error) { problem = r.error; return; }
     if (r.path) folderChoice = r.path;
   }
@@ -65,7 +66,7 @@
     const res = await fetch(`/api/takeover/release/${releaseId}`, { method: 'DELETE' });
     busy = false;
     undoing = null;
-    problem = res.ok ? null : ((await res.json()).error ?? 'Couldn’t undo.');
+    problem = res.ok ? null : ((await res.json()).error ?? 'Couldn’t go back.');
     await load();
   }
 
@@ -78,12 +79,12 @@
     {#if status?.folder.chosen}<span class="name" title={status.folder.path}>{status.folder.path}</span>{/if}</div>
 
   {#if status?.running}
-    <div class="muted"><span class="spinner" aria-hidden="true"></span>Taking over… {status.running.releasesDone} of {status.running.releasesTotal} releases · {formatBytes(status.running.bytesDone)} of {formatBytes(status.running.bytesTotal)}</div>
+    <div class="muted"><span class="spinner" aria-hidden="true"></span>Copying into Booth’s folder… {status.running.releasesDone} of {status.running.releasesTotal} releases · {formatBytes(status.running.bytesDone)} of {formatBytes(status.running.bytesTotal)}</div>
     <progress max={status.running.releasesTotal || 1} value={status.running.releasesDone}></progress>
     <button class="button secondary" onclick={async () => { await fetch('/api/takeover/stop', { method: 'POST' }); await load(); }}>Stop after this release</button>
   {:else if sample}
-    <p>Booth copies these releases into its own folder, writes what it knows (stars, notes, date added, Discogs link) into the copies’ tags, checks every copy, and switches the tracks to them. <strong>Your original files are never changed.</strong> You can undo any release while its originals exist.</p>
-    <p>Until you cut these releases over, Music.app and rekordbox keep using the originals, so they won’t see changes Booth makes to these releases.</p>
+    <ManagedWhy />
+    <p class="after">Other apps, like rekordbox, keep using the originals until you hand over, so they won’t see changes Booth makes to these releases.</p>
     <ul class="sample">
       {#each sample.releases as r (r.releaseId)}
         <li><span class="rtitle">{r.title}</span> <span class="sub">— {r.artist} · {r.files} file{r.files === 1 ? '' : 's'}</span>
@@ -94,35 +95,35 @@
     <div class="line folder-line"><span class="muted inline">Booth’s folder:</span> <span class="name">{folderChoice}</span>
       {#if !status?.folder.hasFiles}<button class="link" onclick={pickFolder}>choose…</button>{/if}</div>
     <div class="row">
-      <button class="button primary" disabled={busy || !sample.releases.length} onclick={start}>{busy ? 'Starting…' : `Take over ${sample.releases.length} releases`}</button>
+      <button class="button primary" disabled={busy || !sample.releases.length} onclick={start}>{busy ? 'Starting…' : `Let Booth manage ${sample.releases.length} releases`}</button>
       <button class="link" onclick={() => (sample = null)}>cancel</button>
     </div>
   {:else if status}
     {#if !status.owned.length}
-      <p>Booth reads your music where it is. Taking a release over copies it into Booth’s own folder, so Booth can keep its stars, notes and edits in the files themselves. Start with a small sample you can undo.</p>
+      <p>Booth reads your music where it is: those releases are <em>linked</em>. Letting Booth manage a release means its stars, notes and edits live in the files themselves. Try it on a few releases first; you can go back on any of them.</p>
     {/if}
     {#if status.lastRun && (status.lastRun.failed.length || status.lastRun.error || status.lastRun.state === 'stopped')}
       <p class="warn">
-        {#if status.lastRun.state === 'stopped'}The last takeover was stopped; {status.lastRun.done} release{status.lastRun.done === 1 ? '' : 's'} done.{/if}
+        {#if status.lastRun.state === 'stopped'}Copying was stopped; {status.lastRun.done} release{status.lastRun.done === 1 ? '' : 's'} done.{/if}
         {#if status.lastRun.error}{status.lastRun.error}{/if}
-        {#if status.lastRun.failed.length}{status.lastRun.failed.length} release{status.lastRun.failed.length === 1 ? '' : 's'} couldn’t be taken over and stayed as they were; Needs attention says why.{/if}
+        {#if status.lastRun.failed.length}{status.lastRun.failed.length} release{status.lastRun.failed.length === 1 ? '' : 's'} couldn’t be copied and stayed linked; Needs attention says why.{/if}
       </p>
     {/if}
     {#if status.resumable}
       <div class="row"><button class="button primary" onclick={async () => { problem = null; const r = await fetch('/api/takeover/resume', { method: 'POST' }); if (!r.ok) problem = 'Couldn’t carry on.'; await load(); }}>Carry on ({status.resumable.pending} left)</button></div>
     {/if}
-    <div class="row"><button class="button secondary" onclick={draw}>{status.owned.length ? 'Take over another sample…' : 'Try a sample takeover…'}</button></div>
+    <div class="row"><button class="button secondary" onclick={draw}>{status.owned.length ? 'Let Booth manage a few more…' : `Try it on a few releases…`}</button></div>
     {#if status.owned.length}
-      <div class="owned-head muted">{status.owned.length} release{status.owned.length === 1 ? '' : 's'} taken over</div>
+      <div class="owned-head muted">{status.owned.length} release{status.owned.length === 1 ? '' : 's'} managed by Booth</div>
       {#each status.owned as o (o.releaseId)}
         <div class="owned">
           <span class="rtitle">{o.title}</span> <span class="sub">— {o.artist}</span>
           {#if undoing?.releaseId === o.releaseId}
-            <span class="confirm">The tracks go back to the original files and Booth’s {o.files} cop{o.files === 1 ? 'y is' : 'ies are'} deleted. Stars, notes and playlists stay.
-              <button class="button secondary" disabled={busy} onclick={() => undo(o.releaseId)}>Undo</button>
+            <span class="confirm">The tracks go back to the linked files and Booth deletes its {o.files} cop{o.files === 1 ? 'y' : 'ies'}. Stars, notes and playlists stay.
+              <button class="button secondary" disabled={busy} onclick={() => undo(o.releaseId)}>Go back</button>
               <button class="link" onclick={() => (undoing = null)}>cancel</button></span>
           {:else}
-            <button class="link right" onclick={() => (undoing = { releaseId: o.releaseId, files: o.files })}>undo</button>
+            <button class="link right" onclick={() => (undoing = { releaseId: o.releaseId, files: o.files })}>go back…</button>
           {/if}
         </div>
       {/each}
@@ -138,6 +139,7 @@
   .name { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70%; }
   .muted { color: var(--text-subtle); display: block; }
   .muted.inline { display: inline; }
+  .after { margin-top: 8px; }
   p { margin: 0 0 8px; line-height: 1.5; color: var(--text-muted); }
   .warn { color: var(--warn, #d69a2c); font-size: 12px; }
   .problem { color: var(--danger); margin-top: 8px; }

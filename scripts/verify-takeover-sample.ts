@@ -57,4 +57,18 @@ assert(JSON.stringify(suggestSample(db, { seed: 1 })) === JSON.stringify(a), 'th
 const b = suggestSample(db, { seed: 2 });
 assert(JSON.stringify(b.map((x) => x.releaseId).sort()) !== JSON.stringify(a.map((x) => x.releaseId).sort()), 'another seed draws another');
 assert(suggestSample(db, { seed: 3, size: 3 }).length === 3, 'size is honoured');
+
+// --- where a linked release's files live (2026-11-10) ------------------------
+{
+  const { linkedPlaces } = await import('../src/lib/server/takeover/status');
+  const music = '/Users/x/Music/Music/Media.localized/Music';
+  const got = linkedPlaces(
+    [`${music}/A/B/01.m4a`, `${music}/A/B/02.m4a`, '/Users/x/Downloads/bandcamp/Artist/One/01.flac', '/Users/x/Downloads/bandcamp/Artist/One/02.flac', '/Users/x/Desktop/loose/x.mp3'],
+    ['/Users/x/Downloads', '/Users/x/Downloads/bandcamp'],
+  );
+  assert(JSON.stringify(got) === JSON.stringify(['Apple Music', '/Users/x/Downloads/bandcamp', '/Users/x/Desktop/loose']),
+    `Apple Music by name, the closest folder source, else the file's own folder, once each; got ${JSON.stringify(got)}`);
+  console.log('ok linked places');
+}
+
 console.log('PASS verify-takeover-sample');

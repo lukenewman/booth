@@ -9,17 +9,17 @@ import { undoPreview, undoRelease } from '$lib/server/takeover/undo';
 import { resolvedLibraryRoot } from '$lib/server/sources/local/ingest_env';
 import { tildePath } from '$lib/server/sources/local/music_library';
 
-/** GET → whether Booth has taken this release over, and what undoing would do. */
+/** GET → whether Booth manages this release, where its linked files live, and what going back would do. */
 export const GET: RequestHandler = ({ params }) => {
   const db = getDb();
   const s = releaseTakeoverState(db, params.id);
   const p = s.owned ? undoPreview(db, params.id) : null;
-  return json({ ...s, undo: p ? { files: p.files.map((f) => ({ copy: tildePath(f.copy), original: tildePath(f.original) })), lost: p.lost } : null });
+  return json({ ...s, linkedAt: s.linkedAt.map((p) => (p.startsWith('/') ? tildePath(p) : p)), folder: tildePath(resolvedLibraryRoot()), undo: p ? { files: p.files.map((f) => ({ copy: tildePath(f.copy), original: tildePath(f.original) })), lost: p.lost } : null });
 };
 
 /** DELETE → undo: the tracks go back to the originals and Booth's copies are deleted. 409 while a takeover runs; 400 when an original is gone. */
 export const DELETE: RequestHandler = async ({ params }) => {
-  if (isTakeoverRunning()) return json({ error: 'Wait for the takeover to finish, or stop it.' }, { status: 409 });
+  if (isTakeoverRunning()) return json({ error: 'Wait for the copying to finish, or stop it.' }, { status: 409 });
   try {
     await undoRelease(getDb(), { fingerprint: audioFingerprint }, params.id, { root: resolvedLibraryRoot() });
     return json({ undone: true });

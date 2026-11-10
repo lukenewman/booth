@@ -23,7 +23,7 @@ export const POST: RequestHandler = async ({ request }) => {
   if (!boothFolder().chosen) return json({ error: 'Choose where Booth’s folder lives first.' }, { status: 400 });
   const db = getDb();
   runMigrations(db);
-  if (isTakeoverRunning()) return json({ error: 'A takeover is already running.' }, { status: 409 });
+  if (isTakeoverRunning()) return json({ error: 'Booth is already copying releases.' }, { status: 409 });
   const runId = startTakeover(db, ids, { sample: body.sample === true });
-  return runId ? json({ runId }, { status: 202 }) : json({ error: 'A takeover is already running.' }, { status: 409 });
+  return runId ? json({ runId }, { status: 202 }) : json({ error: 'Booth is already copying releases.' }, { status: 409 });
 };

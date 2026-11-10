@@ -23,7 +23,7 @@
     { kind: 'missing', title: 'Missing files', detail: 'Music.app lists these, but the file isn’t on disk. Putting the file back, or fixing it in Music.app, clears it.', bulk: 'Leave all as they are' },
     { kind: 'duplicate', title: 'Duplicates', detail: 'The same audio in more than one file. Same recording on an album and a compilation can be fine.', bulk: 'Keep all copies' },
     { kind: 'unsupported', title: 'Unsupported files', detail: 'Booth can’t read these files’ tags. They stay listed in their source.', bulk: 'Acknowledge all' },
-    { kind: 'takeover', title: 'Couldn’t take over', detail: 'Booth left these releases exactly as they were. Taking one over again after fixing the reason clears it.', bulk: 'Acknowledge all' },
+    { kind: 'takeover', title: 'Couldn’t copy into Booth', detail: 'Booth left these releases linked, exactly as they were. Letting Booth manage one again after fixing the reason clears it.', bulk: 'Acknowledge all' },
   ];
   const groups = $derived(KINDS.map((k) => ({ ...k, items: findings.filter((f) => f.kind === k.kind) })).filter((g) => g.items.length));
 
