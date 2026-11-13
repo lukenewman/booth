@@ -125,7 +125,7 @@ export class FindingError extends Error {}
 
 export type SettleAction =
   | { type: 'keep_both' }
-  | { type: 'keep_one'; fileId: string }
+  | { type: 'keep_one'; fileId: string; trashOthers?: boolean }
   | { type: 'leave' }
   | { type: 'forget' }
   | { type: 'acknowledge' };
@@ -248,8 +248,9 @@ function settle(db: Database, id: string, resolution: string): void {
 /**
  * `needsSync`: the change takes effect through the next local sync's prune.
  * `afterSync`: run once that sync has finished.
+ * `trash`: files the user asked to delete, to move to the Trash before that sync.
  */
-export interface SettleResult { needsSync: boolean; afterSync?: () => void }
+export interface SettleResult { needsSync: boolean; afterSync?: () => void; trash?: string[] }
 
 export function settleFinding(db: Database, id: string, action: SettleAction): SettleResult {
   const f = db.prepare(`SELECT kind, state, file_ids FROM finding WHERE id = ?`).get(id) as { kind: FindingKind; state: FindingState; file_ids: string } | null;
@@ -262,6 +263,7 @@ export function settleFinding(db: Database, id: string, action: SettleAction): S
 
   let needsSync = false;
   let afterSync: (() => void) | undefined;
+  let trash: string[] | undefined;
   db.transaction(() => {
     if (action.type === 'keep_one') {
       if (!fileIds.includes(action.fileId)) throw new FindingError('that file is not part of this finding');
@@ -282,7 +284,15 @@ export function settleFinding(db: Database, id: string, action: SettleAction): S
         }
         exclude.run(other);
       }
-      settle(db, id, `keep_one:${action.fileId}`);
+      if (action.trashOthers) {
+        const pathOf = db.prepare(`SELECT path FROM audio_file WHERE id = ?`);
+        const keptPath = (pathOf.get(action.fileId) as { path: string } | null)?.path;
+        trash = fileIds
+          .filter((other) => other !== action.fileId)
+          .map((other) => (pathOf.get(other) as { path: string } | null)?.path)
+          .filter((p): p is string => !!p && p !== keptPath);
+      }
+      settle(db, id, `keep_one:${action.fileId}${action.trashOthers ? ':trashed' : ''}`);
       needsSync = true;
     } else if (action.type === 'forget') {
       // The track may outlive this file: it may be in Discogs too, or another
@@ -306,7 +316,7 @@ export function settleFinding(db: Database, id: string, action: SettleAction): S
       settle(db, id, action.type);
     }
   })();
-  return { needsSync, afterSync };
+  return { needsSync, afterSync, trash };
 }
 
 /** "Settle all like this": the kind's non-destructive action on every open finding of that kind. Returns how many. */

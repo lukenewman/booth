@@ -202,7 +202,19 @@ const trackOfPath = (name: string) => (db.prepare(
   let s = refreshFindings(db, 'run-13', (await sync(five)).fileIds);
   assert(s.new === 0 && listOpenFindings(db).every((f) => f.kind !== 'duplicate'), `no duplicate comes back, got ${JSON.stringify(listOpenFindings(db))}`);
   assert(readFileSync(p('B/01 copy.mp3'), 'utf8').startsWith('AUDIO-1'), 'the file itself is untouched');
+  assert(!r.trash, 'plain keep one trashes nothing');
   console.log('ok keep one');
+
+  // Trashing the others: the copies vanishing from disk (still listed by the
+  // catalog, as Music.app would) raises no missing finding, since they're out.
+  renameSync(p('B/01 copy.mp3'), p('trashed-copy.mp3'));
+  renameSync(p('C/01 again.mp3'), p('trashed-again.mp3'));
+  s = refreshFindings(db, 'run-13b', (await sync(five)).fileIds);
+  assert(listOpenFindings(db).every((f) => f.kind !== 'missing'), `trashed copies raise no missing finding, got ${JSON.stringify(listOpenFindings(db))}`);
+  renameSync(p('trashed-copy.mp3'), p('B/01 copy.mp3'));
+  renameSync(p('trashed-again.mp3'), p('C/01 again.mp3'));
+  refreshFindings(db, 'run-13c', (await sync(five)).fileIds);
+  console.log('ok trashed copies stay quiet');
 
   // Forget a missing track: it and its playlist entries go; the decision holds.
   renameSync(p('A/02.mp3'), p('gone-02.mp3'));
