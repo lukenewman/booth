@@ -1,18 +1,7 @@
 import type { MusicSource, Playable } from '../types';
 import type { Database } from 'bun:sqlite';
 import { syncITunesLibrary } from './sync';
-
-function mimeFromPath(p: string): string {
-  const ext = p.split('.').pop()?.toLowerCase() ?? '';
-  switch (ext) {
-    case 'm4a': case 'aac': return 'audio/aac';
-    case 'mp3': return 'audio/mpeg';
-    case 'flac': return 'audio/flac';
-    case 'aiff': case 'aif': return 'audio/aiff';
-    case 'wav': return 'audio/wav';
-    default: return 'application/octet-stream';
-  }
-}
+import { mimeFromPath } from '../../audioMime';
 
 export const localSource: MusicSource & Playable = {
   id: 'local',

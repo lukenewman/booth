@@ -12,6 +12,8 @@ export interface NowPlaying {
   releaseId?: string | null;
   /** Resting tempo, before pitch. Absent for the ~85% of tracks with no source for one. */
   bpm?: ResolvedBpm | null;
+  /** Play this URL instead of the track's own stream: one specific file of a track that has several. */
+  streamUrl?: string;
 }
 
 let nowPlaying = $state<NowPlaying | null>(null);

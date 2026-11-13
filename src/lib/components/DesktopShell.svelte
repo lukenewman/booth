@@ -98,6 +98,15 @@ import RecordingPill from './RecordingPill.svelte';
   // While a session is open it can be minimized to a floating pill so the user
   // can keep browsing; the recorder store keeps capturing regardless.
   let recordingMinimized = $state(false);
+  // Needs attention's own detail pane: the release a duplicate copy is on.
+  // Its own state, like a playlist's, so the list there keeps its place.
+  let attnDetail = $state<{ id: string; data: any } | null>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  async function openAttentionRelease(id: string) {
+    if (attnDetail?.id === id) return;
+    const res = await fetch(`/api/library/releases/${encodeURIComponent(id)}`);
+    if (res.ok) attnDetail = { id, data: await res.json() };
+  }
+  $effect(() => { if (!isAttention) attnDetail = null; });
 
   onMount(() => void musicLibrary.load());
 
@@ -127,7 +136,7 @@ import RecordingPill from './RecordingPill.svelte';
 <Player />
 
 <div class="shell">
-  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || isAttention}>
+  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail)}>
   <Rail
     nav={explorerState.nav}
     entity={currentEntity}
@@ -177,7 +186,7 @@ import RecordingPill from './RecordingPill.svelte';
         onDeleted={() => explorerState.setNav({ section: 'library', item: 'all' })}
       />
     {:else if isAttention}
-      <AttentionView onChanged={() => c.reloadCounts()} />
+      <AttentionView onChanged={() => c.reloadCounts()} openReleaseId={attnDetail?.id ?? null} onOpenRelease={openAttentionRelease} />
     {:else}
     <ListviewToolbar
       bind:query={explorerState.q}
@@ -341,7 +350,14 @@ import RecordingPill from './RecordingPill.svelte';
         <CratePanel onOpenRelease={(id) => openPlaylistEntity('release', id)} />
       </section>
     {/if}
-  {:else if !isAttention}
+  {:else if isAttention}
+    {#if attnDetail}
+      <section class="right">
+        <button class="pl-detail-close" onclick={() => (attnDetail = null)}>← Close detail</button>
+        <ReleasePane data={attnDetail.data} stylesFilter={false} />
+      </section>
+    {/if}
+  {:else}
   <section class="right">
     {#if !explorerState.id && isSourcesView && selectedSource}
       <SyncRunHistory
@@ -403,7 +419,7 @@ import RecordingPill from './RecordingPill.svelte';
   </section>
   {/if}
   </div>
-  <PlayerBar onOpenRelease={openReleaseFromPlayer} />
+  <PlayerBar onOpenRelease={(id) => (isAttention ? openAttentionRelease(id) : openReleaseFromPlayer(id))} />
 </div>
 
 {#if recordingRelease && !recordingMinimized}

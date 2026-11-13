@@ -149,6 +149,11 @@ export interface FindingFile {
   playlists: string[];
   /** Other sources the track is in (e.g. discogs): forgetting this file doesn't remove the track. */
   alsoIn: string[];
+  /** The release the track is on, to tell an album copy from a compilation copy. */
+  release: { id: string; title: string; artist: string; year: number | null; label: string | null; thumbUrl: string | null } | null;
+  position: string | null;
+  /** What tells two copies of the same audio apart. `kbps` is the file's average, from its size and length. */
+  audio: { format: string; durationMs: number | null; kbps: number | null; size: number | null };
 }
 export interface FindingView { id: string; kind: FindingKind; raisedAt: string; files: FindingFile[]; /** Why, for a takeover finding. */ detail: string | null }
 
@@ -176,20 +181,35 @@ function trackForFile(db: Database, fileId: string): { id: string; ownLink: bool
 }
 
 function fileView(db: Database, fileId: string): FindingFile | null {
-  const f = db.prepare(`SELECT id, path, present FROM audio_file WHERE id = ?`).get(fileId) as { id: string; path: string; present: number } | null;
+  const f = db.prepare(`SELECT id, path, present, size, tags FROM audio_file WHERE id = ?`).get(fileId) as
+    { id: string; path: string; present: number; size: number | null; tags: string | null } | null;
   if (!f) return null;
   const tid = trackForFile(db, fileId)?.id ?? null;
   const t = tid
     ? (db.prepare(
-        `SELECT track.id, track.title, artist.name AS artist, track.album, track.starred_at, track.note
+        `SELECT track.id, track.title, artist.name AS artist, track.album, track.starred_at, track.note,
+                track.position, track.duration_ms, track.release_id
            FROM track JOIN artist ON artist.id = track.artist_id WHERE track.id = ?`,
-      ).get(tid) as { id: string; title: string; artist: string; album: string | null; starred_at: string | null; note: string | null } | null)
+      ).get(tid) as {
+        id: string; title: string; artist: string; album: string | null; starred_at: string | null; note: string | null;
+        position: string | null; duration_ms: number | null; release_id: string | null;
+      } | null)
     : null;
   const playlists = t
     ? (db.prepare(
         `SELECT DISTINCT pl.name FROM playlist_track pt JOIN playlist pl ON pl.id = pt.playlist_id WHERE pt.track_id = ? ORDER BY pl.name`,
       ).all(t.id) as { name: string }[]).map((r) => r.name)
     : [];
+  const release = t?.release_id
+    ? (db.prepare(
+        `SELECT r.id, r.title, a.name AS artist, r.year, r.label, r.thumb_url AS thumbUrl
+           FROM release r JOIN artist a ON a.id = r.artist_id WHERE r.id = ?`,
+      ).get(t.release_id) as FindingFile['release'])
+    : null;
+  let durationMs: number | null = null;
+  try { durationMs = f.tags ? ((JSON.parse(f.tags) as { durationMs?: number }).durationMs ?? null) : null; } catch { /* unreadable tags */ }
+  durationMs ??= t?.duration_ms ?? null;
+  const kbps = f.size && durationMs ? Math.round((f.size * 8) / durationMs) : null;
   return {
     fileId: f.id,
     path: f.path,
@@ -202,6 +222,9 @@ function fileView(db: Database, fileId: string): FindingFile | null {
       ? (db.prepare(`SELECT DISTINCT source FROM source_link WHERE entity_kind = 'track' AND entity_id = ? AND source <> 'local' ORDER BY source`)
           .all(t.id) as { source: string }[]).map((r) => r.source)
       : [],
+    release,
+    position: t?.position ?? null,
+    audio: { format: (f.path.split('.').pop() ?? '').toUpperCase(), durationMs, kbps, size: f.size },
   };
 }
 
@@ -319,12 +342,18 @@ export function settleFinding(db: Database, id: string, action: SettleAction): S
   return { needsSync, afterSync, trash };
 }
 
-/** "Settle all like this": the kind's non-destructive action on every open finding of that kind. Returns how many. */
-export function settleAllOfKind(db: Database, kind: FindingKind): number {
-  const res = db
-    .prepare(`UPDATE finding SET state = 'settled', resolution = ?, settled_at = ? WHERE kind = ? AND state = 'open'`)
-    .run(BULK[kind], now(), kind);
-  return res.changes;
+/** "Settle all like this": the kind's non-destructive action on every open finding of that kind, or just `ids`. Returns how many. */
+export function settleAllOfKind(db: Database, kind: FindingKind, ids?: string[]): number {
+  if (!ids) {
+    return db
+      .prepare(`UPDATE finding SET state = 'settled', resolution = ?, settled_at = ? WHERE kind = ? AND state = 'open'`)
+      .run(BULK[kind], now(), kind).changes;
+  }
+  // Just these, and only those still open and of this kind.
+  const one = db.prepare(`UPDATE finding SET state = 'settled', resolution = ?, settled_at = ? WHERE id = ? AND kind = ? AND state = 'open'`);
+  let n = 0;
+  db.transaction(() => { for (const id of ids) n += one.run(BULK[kind], now(), id, kind).changes; })();
+  return n;
 }
 
 /** Why a file is out of the library (audio_file.excluded). 0 = it isn't. */

@@ -2,16 +2,25 @@
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { toast } from '$lib/stores/toast.svelte';
+  import { player } from '$lib/stores/player.svelte';
 
   type Kind = 'missing' | 'duplicate' | 'unsupported' | 'takeover';
   interface FFile {
     fileId: string; path: string; present: boolean;
     track: { id: string; title: string; artist: string; album: string | null } | null;
     starred: boolean; note: string | null; playlists: string[]; alsoIn: string[];
+    release: { id: string; title: string; artist: string; year: number | null; label: string | null; thumbUrl: string | null } | null;
+    position: string | null;
+    audio: { format: string; durationMs: number | null; kbps: number | null; size: number | null };
   }
   interface Finding { id: string; kind: Kind; raisedAt: string; files: FFile[]; detail: string | null }
 
-  let { onChanged }: { onChanged?: () => void } = $props();
+  let { onChanged, openReleaseId = null, onOpenRelease }: {
+    onChanged?: () => void;
+    /** The release shown in the detail pane, to mark which copy it belongs to. */
+    openReleaseId?: string | null;
+    onOpenRelease?: (releaseId: string) => void;
+  } = $props();
 
   let findings = $state<Finding[]>([]);
   let loaded = $state(false);
@@ -19,15 +28,29 @@
   const busy = new SvelteSet<string>();
   /** The destructive action waiting for a second click: finding id + action. */
   let confirming = $state<{ id: string; type: 'keep_one' | 'forget'; fileId?: string } | null>(null);
-  let confirmingBulk = $state<Kind | null>(null);
+  let confirmingBulk = $state<string | null>(null);
 
-  const KINDS: { kind: Kind; title: string; detail: string; bulk: string }[] = [
-    { kind: 'missing', title: 'Missing files', detail: 'Music.app lists these, but the file isn’t on disk. Putting the file back, or fixing it in Music.app, clears it.', bulk: 'Leave all as they are' },
-    { kind: 'duplicate', title: 'Duplicates', detail: 'The same audio in more than one file. Same recording on an album and a compilation can be fine.', bulk: 'Keep all copies' },
-    { kind: 'unsupported', title: 'Unsupported files', detail: 'Booth can’t read these files’ tags. They stay listed in their source.', bulk: 'Acknowledge all' },
-    { kind: 'takeover', title: 'Couldn’t copy into Booth', detail: 'Booth left these releases linked, exactly as they were. Letting Booth manage one again after fixing the reason clears it.', bulk: 'Acknowledge all' },
+  /**
+   * A duplicate whose copies are each on a different release is usually on
+   * purpose: the same recording on an album and a compilation. Anything else
+   * (two files on one release, or no release to tell by) is worth a look.
+   */
+  function onDifferentReleases(f: Finding): boolean {
+    const keys = f.files.map((x) => x.release?.id ?? (x.track?.album ? `album:${x.track.album.toLowerCase()}` : null));
+    return keys.every((k) => k !== null) && new Set(keys).size === keys.length;
+  }
+
+  interface Group { key: string; kind: Kind; title: string; detail: string; bulk: string; match?: (f: Finding) => boolean }
+  const GROUPS: Group[] = [
+    { key: 'missing', kind: 'missing', title: 'Missing files', detail: 'Music.app lists these, but the file isn’t on disk. Putting the file back, or fixing it in Music.app, clears it.', bulk: 'Leave all as they are' },
+    { key: 'duplicate-look', kind: 'duplicate', match: (f) => !onDifferentReleases(f), title: 'Duplicates to look at', detail: 'The same audio in more than one file, on one release or with no release to tell them apart. Play them to compare.', bulk: 'Keep all copies' },
+    { key: 'duplicate-releases', kind: 'duplicate', match: onDifferentReleases, title: 'Same recording, different releases', detail: 'Usually on purpose: a track on its album and on a compilation or sampler. Keeping all is normal.', bulk: 'Keep all of these' },
+    { key: 'unsupported', kind: 'unsupported', title: 'Unsupported files', detail: 'Booth can’t read these files’ tags. They stay listed in their source.', bulk: 'Acknowledge all' },
+    { key: 'takeover', kind: 'takeover', title: 'Couldn’t copy into Booth', detail: 'Booth left these releases linked, exactly as they were. Letting Booth manage one again after fixing the reason clears it.', bulk: 'Acknowledge all' },
   ];
-  const groups = $derived(KINDS.map((k) => ({ ...k, items: findings.filter((f) => f.kind === k.kind) })).filter((g) => g.items.length));
+  const groups = $derived(
+    GROUPS.map((g) => ({ ...g, items: findings.filter((f) => f.kind === g.kind && (!g.match || g.match(f))) })).filter((g) => g.items.length),
+  );
 
   let loadSeq = 0;
   async function load() {
@@ -57,9 +80,10 @@
     }
   }
 
-  async function settleAll(kind: Kind) {
+  /** Settles exactly the findings shown in the group, not every one of its kind. */
+  async function settleAll(kind: Kind, ids: string[]) {
     confirmingBulk = null;
-    const res = await fetch('/api/attention/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind }) });
+    const res = await fetch('/api/attention/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, ids }) });
     if (!res.ok) { toast.show('Couldn’t settle those', { kind: 'error' }); return; }
     const { settled } = await res.json();
     toast.show(`Settled ${settled}`, { kind: 'success' });
@@ -77,22 +101,43 @@
   }
   function sourceName(id: string): string { return id === 'discogs' ? 'Discogs' : id; }
   function fileName(path: string): string { return path.split('/').slice(-3).join('/'); }
+  function clock(ms: number | null): string {
+    if (!ms) return '';
+    const sec = Math.round(ms / 1000);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = String(sec % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`;
+  }
+  function megabytes(bytes: number | null): string { return bytes ? `${(bytes / 1048576).toFixed(1)} MB` : ''; }
+
+  const streamUrl = (file: FFile) => `/api/stream/file/${encodeURIComponent(file.fileId)}`;
+  const isThis = (file: FFile) => player.nowPlaying?.streamUrl === streamUrl(file);
+  function togglePlay(file: FFile) {
+    if (isThis(file)) { if (player.isPlaying) player.pause(); else player.resume(); return; }
+    player.play({
+      trackId: file.track?.id ?? file.fileId,
+      title: file.track?.title ?? fileName(file.path),
+      artist: file.track?.artist ?? '',
+      thumbUrl: file.release?.thumbUrl ?? null,
+      releaseId: file.release?.id ?? null,
+      streamUrl: streamUrl(file),
+    });
+  }
 </script>
 
 <div class="attention">
   {#if loaded && groups.length === 0}
     <div class="empty">Nothing needs attention.</div>
   {/if}
-  {#each groups as g (g.kind)}
+  {#each groups as g (g.key)}
     <section class="group">
       <header>
         <h2>{g.title} <span class="n">{g.items.length}</span></h2>
-        {#if confirmingBulk === g.kind}
+        {#if confirmingBulk === g.key}
           <span class="confirm">{g.bulk}: {g.items.length} {g.items.length === 1 ? 'item' : 'items'}?
-            <button class="primary" onclick={() => settleAll(g.kind)}>Yes</button>
-            <button onclick={() => (confirmingBulk = null)}>Cancel</button></span>
+            <button onclick={() => (confirmingBulk = null)}>Cancel</button>
+            <button class="primary" onclick={() => settleAll(g.kind, g.items.map((f) => f.id))}>Yes</button></span>
         {:else}
-          <button onclick={() => (confirmingBulk = g.kind)}>{g.bulk}</button>
+          <button onclick={() => (confirmingBulk = g.key)}>{g.bulk}</button>
         {/if}
       </header>
       <p class="detail">{g.detail}</p>
@@ -102,13 +147,35 @@
           {#if f.detail}<div class="reason">{f.detail}</div>{/if}
           {#each f.files as file (file.fileId)}
             <div class="file" class:keep={keeping === file.fileId} class:leave={keeping && keeping !== file.fileId}>
+              {#if f.kind === 'duplicate'}
+                <button class="art" class:playing={isThis(file) && player.isPlaying} onclick={() => togglePlay(file)}
+                  aria-label={isThis(file) && player.isPlaying ? 'Pause this copy' : 'Play this copy'} title={isThis(file) && player.isPlaying ? 'Pause' : 'Play this copy'}>
+                  {#if file.release?.thumbUrl}<img src={file.release.thumbUrl} alt="" loading="lazy">{/if}
+                  <span class="glyph">{isThis(file) && player.isPlaying ? '⏸' : '▶'}</span>
+                </button>
+              {/if}
               <div class="what">
                 <div class="line">
-                  {#if file.track}<span class="title">{file.track.title}</span><span class="sub">{file.track.artist}{file.track.album ? ` · ${file.track.album}` : ''}</span>{/if}
+                  {#if file.track}<span class="title">{file.track.title}</span><span class="sub">{file.track.artist}</span>{/if}
                   {#if file.starred}<span class="tag">★</span>{/if}
                   {#if file.note}<span class="tag" title={file.note}>note</span>{/if}
                   {#if file.playlists.length}<span class="tag" title={file.playlists.join(', ')}>{file.playlists.length} playlist{file.playlists.length === 1 ? '' : 's'}</span>{/if}
                 </div>
+                {#if f.kind === 'duplicate'}
+                  <div class="line release">
+                    {#if file.release}
+                      <button class="link" class:open={openReleaseId === file.release.id} onclick={() => onOpenRelease?.(file.release!.id)} title="Show this release">{file.release.title}</button>
+                      <span class="sub">{[file.release.artist, file.release.year, file.release.label, file.position ? `track ${file.position}` : null].filter(Boolean).join(' · ')}</span>
+                    {:else if file.track?.album}
+                      <span class="sub">{file.track.album}</span>
+                    {/if}
+                  </div>
+                  <div class="facts">
+                    {[clock(file.audio.durationMs), file.audio.format, file.audio.kbps ? `${file.audio.kbps} kbps` : '', megabytes(file.audio.size)].filter(Boolean).join(' · ')}
+                  </div>
+                {:else if file.track?.album}
+                  <div class="line"><span class="sub">{file.track.album}</span></div>
+                {/if}
                 <div class="path" title={file.path}>{fileName(file.path)}</div>
               </div>
               {#if f.kind === 'duplicate'}
@@ -172,16 +239,27 @@
   .finding.busy { opacity: 0.5; pointer-events: none; }
   .reason { color: var(--warn); font-size: 12px; padding: 8px 12px 0; }
 
-  .file { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 12px; border-left: 2px solid transparent; }
+  .file { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-left: 2px solid transparent; }
   .file + .file { border-top: 1px solid var(--border); }
   .file.keep { background: var(--accent-bg); border-left-color: var(--accent); }
   .file.leave .what { opacity: 0.55; }
-  .what { min-width: 0; flex: 1; font-size: 13px; }
+  .what { min-width: 0; flex: 1; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+  .art { position: relative; width: 44px; height: 44px; padding: 0; border-radius: var(--radius-sm, 4px); overflow: hidden; background: var(--bg-sunken); border: 1px solid var(--border); flex-shrink: 0; align-self: flex-start; }
+  .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .art .glyph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: #fff; background: rgba(0, 0, 0, 0.35); opacity: 0.85; transition: opacity 120ms, background 120ms; }
+  .art:hover .glyph { opacity: 1; background: rgba(0, 0, 0, 0.55); }
+  .art.playing { border-color: var(--accent); }
+  .art.playing .glyph { background: rgba(0, 0, 0, 0.55); opacity: 1; }
+  .release { font-size: 12px; }
+  .link { background: none; border: none; padding: 0; color: var(--text); font-size: 12px; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+  .link:hover { background: none; color: var(--accent); text-decoration-color: var(--accent); }
+  .link.open { color: var(--accent); text-decoration-color: var(--accent); }
+  .facts { font-size: 11px; color: var(--text-muted, var(--text-subtle)); font-variant-numeric: tabular-nums; }
   .line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
   .sub { color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 2; min-width: 0; }
   .tag { font-size: 11px; color: var(--accent); flex-shrink: 0; }
-  .path { margin-top: 2px; font-size: 11px; color: var(--text-subtle); font-family: var(--font-mono, ui-monospace, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { font-size: 11px; color: var(--text-subtle); font-family: var(--font-mono, ui-monospace, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .badge { font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 10px; flex-shrink: 0; }
   .badge.keep { color: var(--accent); background: var(--accent-bg); border: 1px solid var(--accent-border, var(--accent)); }

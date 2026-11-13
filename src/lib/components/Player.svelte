@@ -4,7 +4,8 @@
 
   let audio: HTMLAudioElement;
   // Plain (non-reactive) var so writes don't re-trigger the $effect.
-  let loadedTrackId: string | null = null;
+  // Keyed by URL, not track: two copies of one track can be played one after the other.
+  let loadedSrc: string | null = null;
 
   onMount(() => {
     player._bindAudio(audio);
@@ -18,13 +19,14 @@
     if (!np) {
       audio.pause();
       audio.removeAttribute('src');
-      loadedTrackId = null;
+      loadedSrc = null;
       return;
     }
 
-    if (np.trackId !== loadedTrackId) {
-      loadedTrackId = np.trackId;
-      audio.src = `/api/stream/${np.trackId}`;
+    const src = np.streamUrl ?? `/api/stream/${np.trackId}`;
+    if (src !== loadedSrc) {
+      loadedSrc = src;
+      audio.src = src;
       audio.currentTime = 0;
       audio.preservesPitch = false;
       audio.defaultPlaybackRate = player.playbackRate;
