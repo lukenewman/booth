@@ -101,6 +101,34 @@
   }
   function sourceName(id: string): string { return id === 'discogs' ? 'Discogs' : id; }
   function fileName(path: string): string { return path.split('/').slice(-3).join('/'); }
+  /**
+   * Each copy's shown file name split around where the copies differ, so the
+   * part that tells them apart (often just " 2" before the extension) stands out.
+   */
+  function pathParts(f: Finding): Map<string, [string, string, string]> {
+    const names = f.files.map((x) => fileName(x.path));
+    const out = new Map<string, [string, string, string]>();
+    if (f.kind !== 'duplicate' || names.length < 2) {
+      f.files.forEach((x, i) => out.set(x.fileId, [names[i], '', '']));
+      return out;
+    }
+    const shortest = Math.min(...names.map((n) => n.length));
+    let pre = 0;
+    while (pre < shortest && names.every((n) => n[pre] === names[0][pre])) pre++;
+    let suf = 0;
+    while (suf < shortest - pre && names.every((n) => n[n.length - 1 - suf] === names[0][names[0].length - 1 - suf])) suf++;
+    // Names that differ throughout (copies on different releases) would light
+    // up end to end, which tells you nothing; mark only a small difference.
+    if (pre + suf < shortest * 0.6) {
+      f.files.forEach((x, i) => out.set(x.fileId, [names[i], '', '']));
+      return out;
+    }
+    f.files.forEach((x, i) => {
+      const n = names[i];
+      out.set(x.fileId, [n.slice(0, pre), n.slice(pre, n.length - suf), n.slice(n.length - suf)]);
+    });
+    return out;
+  }
   function clock(ms: number | null): string {
     if (!ms) return '';
     const sec = Math.round(ms / 1000);
@@ -143,9 +171,11 @@
       <p class="detail">{g.detail}</p>
       {#each g.items as f (f.id)}
         {@const keeping = f.kind === 'duplicate' && confirming?.id === f.id ? confirming.fileId : undefined}
+        {@const parts = pathParts(f)}
         <div class="finding" class:busy={busy.has(f.id)} class:choosing={!!keeping}>
           {#if f.detail}<div class="reason">{f.detail}</div>{/if}
           {#each f.files as file (file.fileId)}
+            {@const [pre, diff, post] = parts.get(file.fileId) ?? [fileName(file.path), '', '']}
             <div class="file" class:keep={keeping === file.fileId} class:leave={keeping && keeping !== file.fileId}>
               {#if f.kind === 'duplicate'}
                 <button class="art" class:playing={isThis(file) && player.isPlaying} onclick={() => togglePlay(file)}
@@ -176,7 +206,7 @@
                 {:else if file.track?.album}
                   <div class="line"><span class="sub">{file.track.album}</span></div>
                 {/if}
-                <div class="path" title={file.path}>{fileName(file.path)}</div>
+                <div class="path" title={file.path}>{pre}{#if diff}<mark>{diff}</mark>{/if}{post}</div>
               </div>
               {#if f.kind === 'duplicate'}
                 {#if keeping === file.fileId}
@@ -251,15 +281,16 @@
   .art.playing { border-color: var(--accent); }
   .art.playing .glyph { background: rgba(0, 0, 0, 0.55); opacity: 1; }
   .release { font-size: 12px; }
-  .link { background: none; border: none; padding: 0; color: var(--text); font-size: 12px; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+  .link { background: none; border: none; padding: 0; color: var(--text); font-size: 12px; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; white-space: normal; text-align: left; }
   .link:hover { background: none; color: var(--accent); text-decoration-color: var(--accent); }
   .link.open { color: var(--accent); text-decoration-color: var(--accent); }
   .facts { font-size: 11px; color: var(--text-muted, var(--text-subtle)); font-variant-numeric: tabular-nums; }
-  .line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
-  .sub { color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 2; min-width: 0; }
+  .line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 0; min-width: 0; }
+  .title { font-weight: 500; overflow-wrap: anywhere; }
+  .sub { color: var(--text-subtle); overflow-wrap: anywhere; }
   .tag { font-size: 11px; color: var(--accent); flex-shrink: 0; }
-  .path { font-size: 11px; color: var(--text-subtle); font-family: var(--font-mono, ui-monospace, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { font-size: 11px; color: var(--text-subtle); font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+  .path mark { background: var(--warn-bg); color: var(--warn); outline: 1px solid var(--warn-border, transparent); border-radius: 2px; padding: 0 2px; font-weight: 600; }
 
   .badge { font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 10px; flex-shrink: 0; }
   .badge.keep { color: var(--accent); background: var(--accent-bg); border: 1px solid var(--accent-border, var(--accent)); }
