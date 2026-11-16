@@ -346,5 +346,23 @@ const origBefore = originals();
   console.log('ok failed placement is reversed');
 }
 
+// --- 6b: an edit made while the release was being copied reaches the copy ------------------------
+{
+  write('Music/Fifth/E/01 E.mp3', 'AUD20', 'E', 1);
+  listed.push({ pid: 'P20', name: 'Music/Fifth/E/01 E.mp3', rel: 'rel20', album: 'E', artist: 'Fifth', pos: 1, title: 'E' });
+  await sync();
+  const editing: TakeoverDeps = { ...deps, async writeTags(source, facts, dest) {
+    const r = await deps.writeTags(source, facts, dest);
+    db.prepare(`UPDATE track SET note = 'edited mid-copy' WHERE title = 'E'`).run(); // the edit lands while copying
+    return r;
+  } };
+  const r = await runTakeover(db, editing, createTakeoverRun(db, [releaseOf('E')]), { root: booth });
+  const e = (db.prepare(`SELECT id FROM track WHERE title = 'E'`).get() as { id: string }).id;
+  assert(r.done === 1 && db.prepare(`SELECT 1 FROM owned_write WHERE track_id = ?`).get(e), `the edited track is queued for its copy, got ${JSON.stringify(r)}`);
+  const one = (db.prepare(`SELECT id FROM track WHERE title = 'One'`).get() as { id: string }).id;
+  assert(!db.prepare(`SELECT 1 FROM owned_write WHERE track_id = ?`).get(one), 'an untouched track is not');
+  console.log('ok edit during copying');
+}
+
 assert(originals() === origBefore, 'after everything, the originals are untouched');
 console.log(`PASS verify-takeover-engine (${relative(root, booth)})`);

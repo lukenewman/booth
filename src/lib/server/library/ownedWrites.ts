@@ -5,6 +5,7 @@ import { factsForTrack } from '../takeover/engine';
 import { tagDifferences } from '../takeover/rebuild';
 import { withLibraryLock } from './lock';
 import { WRITABLE } from './migration';
+import type { BoothTrackFacts } from './tag_schema';
 import type { writeTags as WriteTags } from './tag_writer';
 import type { FileTags, readTags as ReadTags } from './tags';
 
@@ -23,6 +24,18 @@ const MAX_ATTEMPTS = 5;
 export interface OwnedWriteDeps { writeTags: typeof WriteTags; readTags: typeof ReadTags; root: string }
 
 const g = globalThis as typeof globalThis & { __boothOwnedWriteTimer?: ReturnType<typeof setTimeout> | null };
+
+/**
+ * What an edit writes: everything Booth knows except names. A managed copy's
+ * names are its own (Booth reads them from it) and change only by a rename;
+ * the library's release artist and year can carry another source's values
+ * (a Discogs sync sets a paired release's pressing year), which must never
+ * reach the file.
+ */
+export function editFacts(db: Database, trackId: string): BoothTrackFacts {
+  const { names: _names, ...facts } = factsForTrack(db, trackId);
+  return facts;
+}
 
 /** Record that these tracks' files need rewriting; with `flush`, run it once the edits settle. */
 export function queueOwnedWrite(db: Database, trackIds: string[], flush?: () => void): void {
@@ -56,29 +69,31 @@ export async function refreshFileRow(db: Database, fileId: string, path: string,
 export async function flushOwnedWrites(db: Database, deps: OwnedWriteDeps): Promise<{ written: number; skipped: number; failed: { trackId: string; error: string }[] }> {
   const out = { written: 0, skipped: 0, failed: [] as { trackId: string; error: string }[] };
   await withLibraryLock(async () => {
-    const rows = db.prepare(`SELECT track_id, attempts FROM owned_write ORDER BY queued_at`).all() as { track_id: string; attempts: number }[];
+    const rows = db.prepare(`SELECT track_id, attempts, queued_at FROM owned_write ORDER BY queued_at`).all() as { track_id: string; attempts: number; queued_at: string }[];
     const fileOf = db.prepare(
       `SELECT f.id, f.path, f.ownership FROM source_link sl JOIN audio_file f ON f.id = sl.external_id
         WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = ?`,
     );
-    const done = db.prepare(`DELETE FROM owned_write WHERE track_id = ?`);
+    // Cleared only if nothing was queued for the track since it was read: an
+    // edit landing mid-write stays queued, and the next flush writes it.
+    const finished = db.prepare(`DELETE FROM owned_write WHERE track_id = ? AND queued_at = ?`);
     for (const r of rows) {
       const file = fileOf.get(r.track_id) as { id: string; path: string; ownership: string } | null;
       if (!file || !isWritableManagedFile(file, deps.root)) {
         out.skipped++;
-        done.run(r.track_id);
+        finished.run(r.track_id, r.queued_at);
         continue;
       }
       try {
-        await deps.writeTags(file.path, factsForTrack(db, r.track_id));
+        await deps.writeTags(file.path, editFacts(db, r.track_id));
         await refreshFileRow(db, file.id, file.path, deps.readTags);
         out.written++;
-        done.run(r.track_id);
+        finished.run(r.track_id, r.queued_at);
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);
         if (r.attempts + 1 >= MAX_ATTEMPTS) {
           out.failed.push({ trackId: r.track_id, error });
-          done.run(r.track_id);
+          finished.run(r.track_id, r.queued_at);
         } else {
           db.prepare(`UPDATE owned_write SET attempts = attempts + 1, last_error = ? WHERE track_id = ?`).run(error, r.track_id);
         }
@@ -108,7 +123,7 @@ export function queueStaleCopies(db: Database): number {
     try { tags = r.tags ? (JSON.parse(r.tags) as FileTags) : null; } catch { tags = null; }
     // A copy with no Booth tags at all (a WAV copied as it was) has nothing to bring up to date.
     if (!tags || !Object.keys(tags.booth ?? {}).length) continue;
-    if (tagDifferences(factsForTrack(db, r.id), tags).length) stale.push(r.id);
+    if (tagDifferences(editFacts(db, r.id), tags).length) stale.push(r.id);
   }
   queueOwnedWrite(db, stale);
   return stale.length;

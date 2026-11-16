@@ -26,6 +26,7 @@ export const BOOTH_KEYS = {
   discogsReleaseId: 'BOOTH_DISCOGS_RELEASE_ID',
   origin: 'BOOTH_ORIGIN',
   releaseKey: 'BOOTH_RELEASE_KEY',
+  originalComment: 'BOOTH_ORIGINAL_COMMENT',
 } as const;
 
 /**
@@ -71,6 +72,8 @@ export interface BoothTrackFacts {
   releaseKey?: string;
   /** The comment to write when there's no note: the original file's own (a Bandcamp URL, say). */
   restoreComment?: string;
+  /** A file Booth filed itself (the drop folder): its own comment on arrival, kept for when a note is cleared. */
+  originalComment?: string;
 }
 
 export interface TagWrite {
@@ -97,6 +100,7 @@ export function toTagWrite(facts: BoothTrackFacts): TagWrite {
   put(BOOTH_KEYS.discogsReleaseId, facts.discogsReleaseId);
   put(BOOTH_KEYS.origin, facts.origin);
   put(BOOTH_KEYS.releaseKey, facts.releaseKey);
+  put(BOOTH_KEYS.originalComment, facts.originalComment);
   // A flag is written when true and removed when false, so a copy never
   // claims a star that was taken away. Left out entirely, it isn't touched.
   const remove: string[] = [];

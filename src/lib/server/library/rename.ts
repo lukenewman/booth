@@ -4,8 +4,9 @@ import { factsForTrack } from '../takeover/engine';
 import { upsertArtist, upsertReleaseMatchKeys } from './collate';
 import { withLibraryLock } from './lock';
 import { normalizeArtistAlbum, normalizeArtistAlbumYear } from './normalize';
-import { isWritableManagedFile, refreshFileRow, type OwnedWriteDeps } from './ownedWrites';
+import { isWritableManagedFile, queueOwnedWrite, refreshFileRow, type OwnedWriteDeps } from './ownedWrites';
 import type { BoothTrackFacts, TrackNames } from './tag_schema';
+import type { FileTags } from './tags';
 
 /**
  * Renaming a managed release or track (BOO-100). The new names go into its
@@ -13,10 +14,11 @@ import type { BoothTrackFacts, TrackNames } from './tag_schema';
  * so what Booth shows is what the files say, and no name lives only in
  * Booth (the reason BOO-98's stored titles were reverted).
  *
- * Files first: if the process dies between the writes and the database
- * update, the next sync reads the new names from the files, and the release
- * key in their tags keeps them on the same release. A write that fails puts
- * the old names back in the files already written. Only managed releases can
+ * The library first, then the files: a merge that refuses does so before
+ * any file is touched, and if the process dies in between, the files still
+ * have their old names and the next sync puts them back on this same release
+ * (its release key holds it). A write that fails puts the old names back in
+ * the files already written, and in the library. Only managed releases can
  * be renamed, because Booth never writes to an original.
  *
  * A new name that another release already has is merged only in the shape
@@ -78,18 +80,32 @@ function collision(db: Database, selfId: string, next: { title: string; artist: 
   return null;
 }
 
-/** Write each copy's new names; on a failure, put the old ones back in those already written. */
-async function writeAll(db: Database, deps: OwnedWriteDeps, copies: Copy[], rename: (n: TrackNames) => TrackNames): Promise<void> {
+/**
+ * What a copy says now: Booth's facts, with the names the file itself carries
+ * (Booth reads managed names from the file; the library's release artist and
+ * year can hold another source's values, which must not reach the file).
+ */
+function currentFacts(db: Database, c: Copy): BoothTrackFacts {
+  const facts = factsForTrack(db, c.trackId);
+  const row = db.prepare(`SELECT tags FROM audio_file WHERE id = ?`).get(c.fileId) as { tags: string | null } | null;
+  let t: FileTags | null = null;
+  try { t = row?.tags ? (JSON.parse(row.tags) as FileTags) : null; } catch { t = null; }
+  if (!t?.title) return facts;
+  return { ...facts, names: { title: t.title, artist: t.artist ?? facts.names!.artist, album: t.album, albumArtist: t.albumArtist, year: t.year, trackNumber: t.trackNumber } };
+}
+
+/** Write each copy's new names onto what it said before; on a failure, put the old ones back in those already written. */
+async function writeAll(db: Database, deps: OwnedWriteDeps, copies: Copy[], before: Map<string, BoothTrackFacts>, rename: (n: TrackNames) => TrackNames): Promise<void> {
   const written: { path: string; before: BoothTrackFacts }[] = [];
   for (const c of copies) {
-    const before = factsForTrack(db, c.trackId);
+    const was = before.get(c.trackId) ?? currentFacts(db, c);
     try {
-      await deps.writeTags(c.path, { ...before, names: rename(before.names!) });
+      await deps.writeTags(c.path, { ...was, names: rename(was.names!) });
     } catch (e) {
       for (const w of written) await deps.writeTags(w.path, w.before).catch(() => {});
       throw new RenameRefused(`Couldn’t write the new name into ${basename(c.path)}: ${e instanceof Error ? e.message : String(e)}. Nothing changed.`);
     }
-    written.push({ path: c.path, before });
+    written.push({ path: c.path, before: was });
   }
 }
 
@@ -112,19 +128,40 @@ export async function renameRelease(
         throw new RenameRefused(`Another “${clean.title}” by ${clean.artist} is already in the library, and it isn’t the Discogs copy of this record.`);
       }
     }
-    await writeAll(db, deps, copies, (n) => ({ ...n, album: clean.title, albumArtist: clean.artist, year: clean.year ?? undefined }));
-    const mergedId = db.transaction(() => {
-      if (otherId) mergeInto(db, releaseId, otherId);
-      const artistId = upsertArtist(db, clean.artist);
-      db.prepare(`UPDATE release SET title = ?, artist_id = ?, year = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
-        .run(clean.title, artistId, clean.year, releaseId);
-      db.prepare(`UPDATE track SET album = ? WHERE release_id = ?`).run(clean.title, releaseId);
-      upsertReleaseMatchKeys(db, releaseId, { artist: clean.artist, album: clean.title, year: clean.year });
-      return otherId;
-    })();
+    // The library first: a merge that refuses does so before any file is
+    // touched, and a crash before the files are written leaves them with the
+    // old names, which the next sync puts back on this same (merged) release
+    // through its release key. Never the other way round: files renamed to the
+    // Discogs copy's name before the merge would pull the tracks onto it.
+    const before = new Map(copies.map((c) => [c.trackId, currentFacts(db, c)]));
+    const old = db.prepare(`SELECT r.title, a.name AS artist, r.year FROM release r JOIN artist a ON a.id = r.artist_id WHERE r.id = ?`).get(releaseId) as { title: string; artist: string; year: number | null };
+    const mergedId = renameInDatabase(db, releaseId, clean, otherId);
+    try {
+      await writeAll(db, deps, copies, before, (n) => ({ ...n, album: clean.title, albumArtist: clean.artist, year: clean.year ?? undefined }));
+    } catch (e) {
+      // The files have their old names back; so does the library. A merge stays: it was wanted, and it's safe.
+      renameInDatabase(db, releaseId, old, null);
+      queueOwnedWrite(db, copies.map((c) => c.trackId));
+      throw e instanceof RenameRefused && mergedId ? new RenameRefused(`${e.message} The Discogs copy was merged in.`) : e;
+    }
     for (const c of copies) await refreshFileRow(db, c.fileId, c.path, deps.readTags);
+    // What a merge brought in (a star, a note, the Discogs id) goes into the files too.
+    if (mergedId) queueOwnedWrite(db, copies.map((c) => c.trackId));
     return { releaseId, mergedId };
   });
+}
+
+/** The library's half of a rename: the merge (which may refuse), then the names and match keys. One transaction. */
+export function renameInDatabase(db: Database, releaseId: string, next: { title: string; artist: string; year: number | null }, otherId: string | null): string | null {
+  return db.transaction(() => {
+    if (otherId) mergeInto(db, releaseId, otherId);
+    const artistId = upsertArtist(db, next.artist);
+    db.prepare(`UPDATE release SET title = ?, artist_id = ?, year = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
+      .run(next.title, artistId, next.year, releaseId);
+    db.prepare(`UPDATE track SET album = ? WHERE release_id = ?`).run(next.title, releaseId);
+    upsertReleaseMatchKeys(db, releaseId, { artist: next.artist, album: next.title, year: next.year });
+    return otherId;
+  })();
 }
 
 export async function renameTrack(db: Database, deps: OwnedWriteDeps, trackId: string, next: { title: string; artist: string }): Promise<void> {
@@ -132,7 +169,7 @@ export async function renameTrack(db: Database, deps: OwnedWriteDeps, trackId: s
   if (!clean.title || !clean.artist) throw new RenameRefused('A track needs a title and an artist.');
   await withLibraryLock(async () => {
     const copies = managedCopies(db, 't.id = ?', trackId, deps.root);
-    await writeAll(db, deps, copies, (n) => ({ ...n, title: clean.title, artist: clean.artist }));
+    await writeAll(db, deps, copies, new Map(copies.map((c) => [c.trackId, currentFacts(db, c)])), (n) => ({ ...n, title: clean.title, artist: clean.artist }));
     const artistId = upsertArtist(db, clean.artist);
     db.prepare(`UPDATE track SET title = ?, artist_id = ? WHERE id = ?`).run(clean.title, artistId, trackId);
     for (const c of copies) await refreshFileRow(db, c.fileId, c.path, deps.readTags);

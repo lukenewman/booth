@@ -217,6 +217,22 @@ assert(pruned.tracksDeleted === 1, `deleted file prunes its track, got ${pruned.
   const third = await pass();
   assert(third.ingested === 0 && third.alreadyHave === 0 && existsSync(join(inbox2, 'Already in Booth', 'again.mp3')), `left alone, got ${JSON.stringify(third)}`);
 
+  // 5. A drop's own comment (Bandcamp's "Visit …") is kept in a Booth field on arrival, and the
+  //    "from Bandcamp" line reads it even after a note takes the comment field.
+  {
+    const p = join(inbox2, 'bc.mp3');
+    const proc = Bun.spawn(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=660:duration=1', '-c:a', 'libmp3lame', '-metadata', 'title=BC', '-metadata', 'artist=Seller', p], { stderr: 'pipe' });
+    if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
+    await writeTags(p, { restoreComment: 'Visit https://seller.bandcamp.com' }); // a standard comment, as Bandcamp writes it
+    await pass(); await pass();
+    const bc = listAudioFiles(library2).find((f) => f.includes('BC'))!;
+    const t = await readTags(bc);
+    assert(t.booth.ORIGINAL_COMMENT === 'Visit https://seller.bandcamp.com', `the drop's comment kept on arrival, got ${JSON.stringify(t.booth)}`);
+    const noted = { ...t, comment: 'my note' };
+    const built = ingestedFromFiles([{ id: 'b', path: bc, present: true, excluded: false, ownership: 'booth', tags: noted }] as never, releaseIdForTags);
+    assert(built.tracks[0].facets?.bandcampHost === 'seller.bandcamp.com', `the Bandcamp line survives a note, got ${JSON.stringify(built.tracks[0].facets)}`);
+  }
+
   // 4. The date in the file wins over the file system's.
   const rows = [{ id: 'x', path: filed[0], present: true, excluded: false, ownership: 'booth', tags: { ...tags, booth: { ...tags.booth, DATE_ADDED: '2020-01-01T00:00:00.000Z' } } }];
   const built = ingestedFromFiles(rows as never, releaseIdForTags);

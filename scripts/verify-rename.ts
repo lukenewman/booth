@@ -23,7 +23,8 @@ import { audioFingerprint } from '../src/lib/server/library/fingerprint';
 import { addRelease, createPlaylist } from '../src/lib/server/library/playlists';
 import { writeTags } from '../src/lib/server/library/tag_writer';
 import { readTags } from '../src/lib/server/library/tags';
-import { renameRelease, renameTrack, RenameRefused } from '../src/lib/server/library/rename';
+import { renameInDatabase, renameRelease, renameTrack, RenameRefused } from '../src/lib/server/library/rename';
+import { flushOwnedWrites } from '../src/lib/server/library/ownedWrites';
 import { buildLocalResult } from '../src/lib/server/sources/local/localResult';
 import { listAudioFiles } from '../src/lib/server/sources/local/ingest';
 import { releaseIdForTags } from '../src/lib/server/sources/local/sync';
@@ -62,6 +63,7 @@ await album('Artist', 'Album', 2021, ['One', 'Two', 'Three']);
 await album('Artist', 'Linked', 2019, ['Stay']);
 await album('Artist', 'Waves', 2018, ['Wav'], 'wav');
 await album('Artist2', 'Other', 2020, ['Else']);
+await album('Artist3', 'Pair', 2017, ['P one', 'P two']);
 
 async function sync() {
   const groups = new Map<string, Listed[]>();
@@ -88,7 +90,7 @@ const takeoverDeps = { writeTags, readTags, fingerprint: audioFingerprint, freeB
 const deps = { writeTags, readTags, root: booth };
 
 await sync();
-for (const name of ['Album', 'Waves', 'Other']) {
+for (const name of ['Album', 'Waves', 'Other', 'Pair']) {
   const r = await runTakeover(db, takeoverDeps, createTakeoverRun(db, [relId(name)!]), { root: booth });
   assert(r.done === 1, `scenario: ${name} managed, got ${JSON.stringify(r)}`);
 }
@@ -166,6 +168,8 @@ console.log('ok refusals');
   assert(db.prepare(`SELECT 1 FROM source_link WHERE source = 'discogs' AND entity_kind = 'release' AND entity_id = ?`).get(album1), 'its Discogs link moved over');
   const one = db.prepare(`SELECT note FROM track WHERE release_id = ? AND CAST(position AS INTEGER) = 1`).get(album1) as { note: string | null };
   assert(one.note === 'from discogs', `the Discogs track's note moved to the local track, got ${JSON.stringify(one)}`);
+  await flushOwnedWrites(db, deps);
+  assert((await readTags(copyPaths(album1)[0])).comment === 'from discogs', 'the note the merge brought in is written into the copy');
   const c = await sync();
   assert(c.tracksDeleted === 0 && relId('Discogs Name') === album1, 'a sync keeps the merge');
   console.log('ok merge');
@@ -199,7 +203,11 @@ console.log('ok refusals');
 // --- 9. renaming a track -------------------------------------------------------------------------
 {
   const two = trackRow('Two')!;
+  const yearBefore = (await readTags(copyPaths(album1)[1])).year;
+  db.prepare(`UPDATE release SET year = 1999 WHERE id = ?`).run(album1); // a Discogs sync's pressing year
   await renameTrack(db, deps, two.id, { title: 'Two (Edit)', artist: 'Guest' });
+  assert((await readTags(copyPaths(album1)[1])).year === yearBefore, 'a track rename leaves the file\'s other names alone');
+  db.prepare(`UPDATE release SET year = ? WHERE id = ?`).run(yearBefore ?? null, album1);
   const t = trackRow('Two (Edit)');
   assert(t && t.artist === 'Guest' && t.release_id === two.release_id && t.position === two.position, `renamed, same release and position, got ${JSON.stringify(t)}`);
   const path = copyPaths(album1)[1];
@@ -228,6 +236,43 @@ console.log('ok refusals');
   assert(c.tracksDeleted === 0 && relId('Other') === other && trackRow('Else')?.id === else1.id, `back to the old names, same ids; got ${relId('Other')} ${JSON.stringify(trackRow('Else'))}`);
   assert((db.prepare(`SELECT starred_at FROM track WHERE id = ?`).get(else1.id) as { starred_at: string }).starred_at === '2026-02-02', 'the star stays');
   console.log('ok going back lists and undoes renames');
+}
+
+// --- 11. a merge the library refuses changes nothing, files included; a crash after the library's
+//         part leaves one release, not two ----------------------------------------------------------
+{
+  const pair = relId('Pair')!;
+  collate(db, 'discogs', {
+    releases: [{ externalId: 'd-2', title: 'Pair Name', artist: 'Artist3', year: 2017 }],
+    tracks: [{ externalId: 'dt-2', title: 'P one', artist: 'Artist3', position: '1', releaseExternalId: 'd-2' }],
+  });
+  const discogsPair = relId('Pair Name')!;
+  const dTrack = (db.prepare(`SELECT id FROM track WHERE release_id = ?`).get(discogsPair) as { id: string }).id;
+  const pOne = trackRow('P one')!;
+  db.prepare(`UPDATE track SET note = 'discogs note' WHERE id = ?`).run(dTrack);
+  db.prepare(`UPDATE track SET note = 'local note' WHERE id = ?`).run(pOne.id);
+  db.prepare(`UPDATE release SET vetted_at = '2026-04-04' WHERE id = ?`).run(pair);
+  addRelease(db, gig.id, pair);
+  const files = await Promise.all(copyPaths(pair).map(sha));
+  let refused: unknown = null;
+  try { await renameRelease(db, deps, pair, { title: 'Pair Name', artist: 'Artist3', year: 2017 }); } catch (e) { refused = e; }
+  assert(refused instanceof RenameRefused && refused.message.includes('note'), `refused over the notes, got ${refused}`);
+  assert(JSON.stringify(await Promise.all(copyPaths(pair).map(sha))) === JSON.stringify(files), 'no file was written');
+  let c = await sync();
+  const pairTracks = () => (db.prepare(`SELECT COUNT(*) AS n FROM track WHERE release_id = ?`).get(pair) as { n: number }).n;
+  assert(c.tracksDeleted === 0 && relId('Pair') === pair && pairTracks() === 2, `still one release with its two tracks, got ${relId('Pair')} ${pairTracks()}`);
+
+  // The library's half of a merge done, the files never written (the process died in between).
+  db.prepare(`UPDATE track SET note = NULL WHERE id = ?`).run(pOne.id);
+  renameInDatabase(db, pair, { title: 'Pair Name', artist: 'Artist3', year: 2017 }, discogsPair);
+  c = await sync();
+  const releases = (db.prepare(`SELECT id FROM release WHERE id IN (?, ?)`).all(pair, discogsPair) as { id: string }[]).map((r) => r.id);
+  assert(c.tracksDeleted === 0 && JSON.stringify(releases) === JSON.stringify([pair]), `one release left, the managed one, got ${JSON.stringify(releases)}`);
+  assert(pairTracks() === 2, `its two tracks, no duplicate, got ${pairTracks()}`);
+  assert((db.prepare(`SELECT vetted_at FROM release WHERE id = ?`).get(pair) as { vetted_at: string }).vetted_at === '2026-04-04', 'vetted kept');
+  assert(db.prepare(`SELECT 1 FROM playlist_release WHERE playlist_id = ? AND release_id = ?`).get(gig.id, pair), 'crate kept');
+  assert(db.prepare(`SELECT 1 FROM source_link WHERE source = 'discogs' AND entity_kind = 'release' AND entity_id = ?`).get(pair), 'the Discogs pairing kept');
+  console.log('ok refused merge and crashed merge');
 }
 
 console.log('PASS verify-rename');

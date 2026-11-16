@@ -36,7 +36,8 @@ export function tagDifferences(facts: BoothTrackFacts, tags: FileTags): TagDiffe
   cmp('vetted', facts.vetted ? '1' : '', b[strip(BOOTH_KEYS.vetted)]);
   cmp('Discogs release', facts.discogsReleaseId, b[strip(BOOTH_KEYS.discogsReleaseId)]);
   cmp('origin', facts.origin, b[strip(BOOTH_KEYS.origin)]);
-  if (facts.note || facts.restoreComment) cmp('comment', facts.note || facts.restoreComment, tags.comment);
+  // When the write states the star it states the note too: no note and nothing to restore means no comment.
+  if (facts.note || facts.restoreComment || facts.starred !== undefined) cmp('comment', facts.note || facts.restoreComment, tags.comment);
   if (facts.releaseKey) cmp('release key', facts.releaseKey, b[strip(BOOTH_KEYS.releaseKey)]);
   if (facts.bpm !== undefined) cmp('tempo', Math.round(facts.bpm), tags.bpm != null ? Math.round(tags.bpm) : undefined);
   return out;

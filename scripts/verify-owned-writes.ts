@@ -162,5 +162,58 @@ const pending = () => (db.prepare(`SELECT COUNT(*) AS n FROM owned_write`).get()
   console.log('ok stale copies queued');
 }
 
+// --- 9. an edit made while its file is being written isn't lost ----------------------------------
+{
+  const id = idOf('One');
+  setTrackNote(db, id, 'first'); queueOwnedWrite(db, [id]);
+  const racing = { ...deps, writeTags: (async (...a: Parameters<typeof writeTags>) => {
+    const r = await writeTags(...a);
+    await Bun.sleep(5);
+    setTrackNote(db, id, 'second'); queueOwnedWrite(db, [id]); // the edit lands mid-write
+    return r;
+  }) as typeof writeTags };
+  await flushOwnedWrites(db, racing);
+  assert(pending() === 1, `the later edit stays queued, got ${pending()}`);
+  await flushOwnedWrites(db, deps);
+  assert((await readTags(files.copy)).comment === 'second', 'and is written');
+  console.log('ok edit during a write');
+}
+
+// --- 10. a cleared note with nothing to restore counts as out of date if the file still has one -----
+{
+  const { tagDifferences } = await import('../src/lib/server/takeover/rebuild');
+  const d = tagDifferences({ starred: false }, { comment: 'leftover', booth: { STARRED: '' } } as never);
+  assert(d.some((x) => x.field === 'comment'), `a leftover comment is a difference, got ${JSON.stringify(d)}`);
+  console.log('ok leftover comment noticed');
+}
+
+// --- 11. an edit writes the edit, never names: a Discogs sync's year or artist stays out of the file ----
+{
+  const id = idOf('One');
+  const before = await readTags(files.copy);
+  // What a Discogs sync does to a paired release: its pressing year and its spelling of the artist.
+  db.prepare(`UPDATE release SET year = 1999 WHERE id = (SELECT release_id FROM track WHERE id = ?)`).run(id);
+  db.prepare(`UPDATE track SET title = 'One (Discogs)' WHERE id = ?`).run(id);
+  setTrackNote(db, id, 'after discogs'); queueOwnedWrite(db, [id]);
+  await flushOwnedWrites(db, deps);
+  const t = await readTags(files.copy);
+  assert(t.comment === 'after discogs', 'the edit is written');
+  assert(t.year === before.year && t.title === before.title, `names untouched, got year ${t.year} title ${t.title} (was ${before.year} ${before.title})`);
+  db.prepare(`DELETE FROM owned_write`).run();
+  queueStaleCopies(db);
+  assert(!db.prepare(`SELECT 1 FROM owned_write WHERE track_id = ?`).get(id), 'and a name difference alone isn\'t "out of date"');
+  console.log('ok edits never write names');
+}
+
+// --- 12. a file Booth filed itself (the drop folder) gets its own comment back when a note is cleared ---
+{
+  const { factsForTrack } = await import('../src/lib/server/takeover/engine');
+  db.prepare(`UPDATE audio_file SET copy_of = NULL, tags = json_set(tags, '$.comment', 'my note', '$.booth.ORIGINAL_COMMENT', 'Visit https://x.bandcamp.com') WHERE id = 'f-copy'`).run();
+  const f = factsForTrack(db, idOf('One (Discogs)'));
+  assert(f.restoreComment === 'Visit https://x.bandcamp.com', `the arrival comment is what comes back, got ${f.restoreComment}`);
+  db.prepare(`UPDATE audio_file SET copy_of = 'f-orig-of-copy' WHERE id = 'f-copy'`).run();
+  console.log('ok dropped file comment');
+}
+
 console.log('PASS verify-owned-writes');
 process.exit(0);

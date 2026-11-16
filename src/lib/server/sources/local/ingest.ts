@@ -135,7 +135,7 @@ export async function runInboxIngest(
       // from the moment it lands. A file Booth can't tag (WAV) is filed as it is.
       if (deps && WRITABLE.has(extname(target).toLowerCase())) {
         try {
-          await deps.writeTags(target, { dateAdded: acquiredAt(target), dateAddedOrigin: 'witnessed', origin: 'download', fingerprint });
+          await deps.writeTags(target, { dateAdded: acquiredAt(target), dateAddedOrigin: 'witnessed', origin: 'download', fingerprint, originalComment: tags.comment });
         } catch (err) {
           summary.failed.push({ path: target, error: `filed, but its tags couldn’t be written: ${err instanceof Error ? err.message : String(err)}` });
         }
@@ -245,7 +245,8 @@ export function ingestedFromFiles(
         [DATE_ADDED_ORIGIN_KEY]: 'witnessed',
         bpm: tags.bpm,
         genre: tags.genre,
-        bandcampHost: bandcampHostFrom(tags.comment),
+        // The arrival comment, kept in a Booth field: a note may since have taken the comment field.
+        bandcampHost: bandcampHostFrom(tags.booth.ORIGINAL_COMMENT || tags.comment),
         rating: tags.rating,
       }),
     });

@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { flushOwnedWritesLive } from '../library/ownedWritesLive';
 import { existsSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -70,7 +71,8 @@ function launch(db: Database, runId: string): void {
   state.running = runTakeover(db, realTakeoverDeps(), runId, { root: resolvedLibraryRoot(), shouldStop: () => state.stopRequested })
     .then((r) => { console.log(`[takeover] ${r.state}: ${r.done} taken over, ${r.failed} couldn’t be${r.error ? ` — ${r.error}` : ''}`); return r; })
     .catch((e) => { console.warn('[takeover] run failed:', e); throw e; })
-    .finally(() => { state.running = null; });
+    // Edits made while copying were queued for the copies: write them now.
+    .finally(() => { state.running = null; void flushOwnedWritesLive(db); });
   state.running.catch(() => {});
 }
 

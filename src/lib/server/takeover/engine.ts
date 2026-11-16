@@ -104,15 +104,22 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     : undefined;
   // The original's own comment (a Bandcamp URL, say), put back when the note
   // is cleared: the original's when the track already plays a copy, else its file's.
+  // Which comment comes back depends on whose file it is: a copy's original's;
+  // a file Booth filed itself, the comment it arrived with (kept in a Booth
+  // field, since its own comment field holds the note once there is one);
+  // a file read in place, its own.
   const file = db
     .prepare(
-      `SELECT COALESCE(o.tags, f.tags) AS tags FROM source_link sl JOIN audio_file f ON f.id = sl.external_id
+      `SELECT f.ownership, f.copy_of, f.tags, o.tags AS originalTags FROM source_link sl JOIN audio_file f ON f.id = sl.external_id
          LEFT JOIN audio_file o ON o.id = f.copy_of
         WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = ?`,
     )
-    .get(trackId) as { tags: string | null } | null;
-  let restoreComment: string | undefined;
-  try { restoreComment = file?.tags ? (JSON.parse(file.tags) as FileTags).comment || undefined : undefined; } catch { restoreComment = undefined; }
+    .get(trackId) as { ownership: string; copy_of: string | null; tags: string | null; originalTags: string | null } | null;
+  const parsed = (t: string | null | undefined): FileTags | null => { try { return t ? (JSON.parse(t) as FileTags) : null; } catch { return null; } };
+  const restoreComment = !file ? undefined
+    : file.copy_of ? parsed(file.originalTags)?.comment || undefined
+    : file.ownership === 'booth' ? parsed(file.tags)?.booth?.ORIGINAL_COMMENT || undefined
+    : parsed(file.tags)?.comment || undefined;
   // The tempo Booth shows (rekordbox, then analysis, then the tag, then a
   // tap): the file says what Booth says.
   const tapped = db.prepare(`SELECT tapped_bpm FROM track WHERE id = ?`).get(trackId) as { tapped_bpm: number | null } | null;
@@ -325,6 +332,10 @@ function flip(db: Database, deps: TakeoverDeps, done: Staged[], staging: string,
       swapped.set(d.job.fileId, id);
     }
     remapFindingFiles(db, swapped);
+    // An edit made while the copies were being made isn't in them: queue
+    // those tracks for a rewrite (library/ownedWrites.ts writes the queue).
+    const queue = db.prepare(`INSERT INTO owned_write (track_id) VALUES (?) ON CONFLICT(track_id) DO UPDATE SET queued_at = excluded.queued_at`);
+    for (const d of done) if (JSON.stringify(factsForTrack(db, d.job.trackId)) !== JSON.stringify(d.job.facts)) queue.run(d.job.trackId);
   })();
   const rename = deps.rename ?? renameSync;
   const placed: typeof done = [];

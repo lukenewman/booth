@@ -29,7 +29,9 @@ check('a note goes to the standard comment', analysed.comment, 'peak time');
 const starred = toTagWrite({ starred: true });
 check('a star writes full marks', starred.ratingStars, 5);
 check('POPM value for five stars', POPM_STAR_VALUES[5], 255);
-check('unstarred writes no rating at all', toTagWrite({ starred: false }).ratingStars, undefined);
+// 6b: a star taken away is cleared from the file, rating included; saying nothing about it leaves it.
+check('unstarred clears the rating', toTagWrite({ starred: false }).ratingStars, 0);
+check('no star stated writes no rating', toTagWrite({}).ratingStars, undefined);
 
 // Facts nothing standard expresses go to Booth's own fields.
 const facts = toTagWrite({
@@ -52,8 +54,8 @@ check('discogs linkage', facts.custom[BOOTH_KEYS.discogsReleaseId], '98765');
 check('rip provenance', facts.custom[BOOTH_KEYS.origin], 'vinyl');
 
 // Absent facts must not write empty fields — an empty tag is worse than none.
-check('nothing set writes nothing', toTagWrite({}), { custom: {} });
-check('false flags write nothing', toTagWrite({ starred: false, vetted: false }), { custom: {} });
+check('nothing set writes nothing', toTagWrite({}), { custom: {}, remove: [] });
+check('false flags are removed from the file', toTagWrite({ starred: false, vetted: false }), { custom: {}, remove: ['BOOTH_STARRED', 'BOOTH_VETTED', 'COMMENT'], ratingStars: 0 });
 
 // The star is carried twice on purpose: the standard field is what rekordbox
 // reads, the Booth field is what survives a rebuild on M4A (where the standard
