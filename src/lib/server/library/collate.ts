@@ -285,7 +285,7 @@ export function resolveReleaseEntity(
  * is claimed first-come, or two same-titled albums would trade it back and forth
  * on every sync and the fallback would never resolve to a stable entity.
  */
-function upsertReleaseMatchKeys(
+export function upsertReleaseMatchKeys(
   db: Database,
   entityId: string,
   r: { artist: string; album: string; year?: number | null },
