@@ -7,6 +7,7 @@ import {
   MAX_TAPPED_BPM,
 } from '$lib/server/library/annotations';
 import { recordAnnotation } from '$lib/server/backup';
+import { writeTracksSoon } from '$lib/server/library/ownedWritesLive';
 
 /**
  * PUT with { bpm } records a tapped tempo; a null bpm clears it, so there is no
@@ -34,5 +35,6 @@ export const PUT: RequestHandler = async ({ params, request }) => {
     'bpm',
     result.tappedBpm === null ? null : String(result.tappedBpm),
   );
+  writeTracksSoon(db, [params.id]);
   return json(result);
 };

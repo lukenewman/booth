@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { setTrackNote, MAX_NOTE_LENGTH } from '$lib/server/library/annotations';
 import { recordAnnotation } from '$lib/server/backup';
+import { writeTracksSoon } from '$lib/server/library/ownedWritesLive';
 
 /**
  * PUT with { note } sets it; an empty or whitespace-only note clears it, so
@@ -21,5 +22,6 @@ export const PUT: RequestHandler = async ({ params, request }) => {
   const db = getDb();
   const result = setTrackNote(db, params.id, (body.note as string | null) ?? null);
   recordAnnotation(db, 'track', params.id, 'note', result.note);
+  writeTracksSoon(db, [params.id]);
   return json(result);
 };
