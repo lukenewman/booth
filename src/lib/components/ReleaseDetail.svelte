@@ -28,6 +28,8 @@
     canPlay: boolean;
     /** Resting tempo. Null for the majority of tracks until more BPM sources land. */
     bpm?: ResolvedBpm | null;
+    /** rekordbox's key and whether it has a beat grid. Null when rekordbox has never seen the track. */
+    rekordbox?: { key: string | null; grid: boolean } | null;
   }
   interface Release {
     id: string;
@@ -165,8 +167,14 @@
    * audio to analyse, so that blank is the case worth a column.
    */
   const anyBpm = $derived(tappable || tracks.some((t) => t.bpm != null));
+  /**
+   * rekordbox's key and grid otherwise only show on the track's own pane, which
+   * nothing here led to. The cell is that way in: it opens the track's detail,
+   * whose breadcrumb comes back here. Only shown when rekordbox knows a track.
+   */
+  const anyRekordbox = $derived(tracks.some((t) => t.rekordbox));
   const trackGrid = $derived(
-    ['14px', '22px', 'minmax(0, 1fr)', anyBpm ? '40px' : null, '44px', onAddTrack ? '24px' : null].filter(Boolean).join(' '),
+    ['14px', '22px', 'minmax(0, 1fr)', anyRekordbox ? '34px' : null, anyBpm ? '40px' : null, '44px', onAddTrack ? '24px' : null].filter(Boolean).join(' '),
   );
 
   const releaseCtx = $derived({
@@ -360,7 +368,7 @@
             // being swallowed and the note editor opened instead. (Synthetic
             // dispatchEvent bubbles natively and hid this in testing.)
             const origin = e.target as HTMLElement | null;
-            if (origin?.closest('.index.playable, .star, .add-to-gig, .tap-bpm')) return;
+            if (origin?.closest('.index.playable, .star, .add-to-gig, .tap-bpm, .track-key.opens')) return;
             const wasOpen = noteOpenAtPress === t.id;
             noteOpenAtPress = null;
             if (wasOpen) { editingTrackId = null; return; }
@@ -409,6 +417,24 @@
             {/if}
           </span>
           <span class="track-title" title={t.title}>{t.title}</span>
+          {#if anyRekordbox}
+            {@const rb = t.rekordbox}
+            {#if rb && onTrackSelect}
+              <span
+                class="track-key opens"
+                role="button"
+                tabindex="-1"
+                aria-label="Open {t.title}'s detail"
+                title="rekordbox{rb.key ? ` · key ${rb.key}` : ''}{rb.grid ? ' · beat grid' : ''} — open the track"
+                onclick={(e) => { e.stopPropagation(); onTrackSelect(t.id); }}
+                onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onTrackSelect(t.id); } }}
+              >{rb.key ?? ''}{#if rb.grid}<span class="grid-mark" aria-hidden="true"></span>{/if}</span>
+            {:else if rb}
+              <span class="track-key" title="rekordbox{rb.key ? ` · key ${rb.key}` : ''}{rb.grid ? ' · beat grid' : ''}">{rb.key ?? ''}{#if rb.grid}<span class="grid-mark" aria-hidden="true"></span>{/if}</span>
+            {:else}
+              <span class="track-key"></span>
+            {/if}
+          {/if}
           {#if anyBpm}
             {@const bpm = bpmOf(t)}
             <!-- A tapped value stays a way back into the pad, so a hurried
@@ -844,6 +870,26 @@
     text-align: right;
   }
   .track-row.playing .track-title { color: var(--accent); }
+  .track-key {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .track-key.opens { cursor: pointer; }
+  .track-key.opens:hover { color: var(--accent); }
+  /* A grid is a yes/no, so it gets a dot rather than a word: present on most
+     rekordbox tracks, and the track's own pane spells it out. */
+  .grid-mark {
+    display: inline-block;
+    width: 3px; height: 3px;
+    margin-left: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.6;
+    vertical-align: middle;
+  }
   /* Resting state is near-invisible so a column of blanks doesn't shout; the
      row hover is what says it's there. */
   .tap-bpm { color: var(--text-subtle); cursor: pointer; opacity: 0.35; font-size: 10px; }

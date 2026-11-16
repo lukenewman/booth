@@ -26,6 +26,36 @@ export function missingFileTrackIds(db: Database, trackIds: string[]): Set<strin
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * What rekordbox's export knows about each track, cut down to what a tracklist
+ * row has room for: the key, and whether there is a beat grid. The grid itself
+ * is a long JSON array, so only its presence is read.
+ */
+export function rekordboxSummaryForTracks(
+  db: Database,
+  trackIds: string[],
+): Map<string, { key: string | null; grid: boolean }> {
+  const out = new Map<string, { key: string | null; grid: boolean }>();
+  if (trackIds.length === 0) return out;
+  const rows = db
+    .prepare(
+      `SELECT entity_id AS id, key, CASE WHEN key = 'key' THEN value END AS value
+         FROM source_facets
+        WHERE entity_kind = 'track' AND source = 'rekordbox' AND key IN ('key', 'grid')
+          AND entity_id IN (${trackIds.map(() => '?').join(',')})`,
+    )
+    .all(...trackIds) as { id: string; key: string; value: string | null }[];
+  for (const r of rows) {
+    const entry = out.get(r.id) ?? { key: null, grid: false };
+    if (r.key === 'grid') entry.grid = true;
+    else if (r.value) {
+      try { entry.key = JSON.parse(r.value) as string; } catch { /* leave it blank */ }
+    }
+    out.set(r.id, entry);
+  }
+  return out;
+}
+
 import { countStarredByRelease } from './annotations';
 import { genreWhere, stylesByRelease } from '../genres/filter';
 import type { GenreFilter } from '$lib/genreFilter';
@@ -430,7 +460,7 @@ export function getReleaseDetail(
   release: ReleaseRow & { artist_id: string };
   sources: SourceLinkRow[];
   facets: SourceFacetRow[];
-  tracks: Array<TrackRow & { sources: string[]; canPlay: boolean }>;
+  tracks: Array<TrackRow & { sources: string[]; canPlay: boolean; rekordbox: { key: string | null; grid: boolean } | null }>;
   genres: string[];
   styles: string[];
   genreOrigin: GenreOrigin | null;
@@ -493,6 +523,7 @@ export function getReleaseDetail(
 
   const trackBpm = resolveBpmForTracks(db, trackIds);
   const missing = missingFileTrackIds(db, trackIds);
+  const trackRekordbox = rekordboxSummaryForTracks(db, trackIds);
 
   const genreRows = db
     .prepare(`SELECT kind, name, origin FROM release_genre WHERE release_id = ? ORDER BY kind, position`)
@@ -512,6 +543,7 @@ export function getReleaseDetail(
         sources,
         canPlay: sources.some((s) => playableSources.has(s)) && !missing.has(t.id),
         bpm: trackBpm.get(t.id) ?? null,
+        rekordbox: trackRekordbox.get(t.id) ?? null,
       };
     }),
   };
