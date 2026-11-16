@@ -7,6 +7,10 @@
  *
  * Run: bun run build && bun verify scripts/verify-prod-server.ts
  */
+import { existsSync, mkdtempSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 const BUILD = './build/index.js';
 const PORT = 3999;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -23,8 +27,22 @@ if (!(await Bun.file(BUILD).exists())) {
   process.exit(1);
 }
 
+// Never the real library: a built server syncs on boot, and a build older than
+// the code can undo what the current code did. On 2026-11-16 this script ran a
+// stale build against ~/.booth/booth.db and its sync deleted 57 tracks (12
+// stars, 3 notes). It gets a scratch copy of the database, no sync, and its
+// own settings, inbox and library folders.
+const scratch = mkdtempSync(join(tmpdir(), 'booth-prod-server-'));
+const real = join(homedir(), '.booth', 'booth.db');
+const dbPath = join(scratch, 'booth.db');
+if (existsSync(real)) Bun.spawnSync(['sqlite3', real, `.backup '${dbPath}'`]);
 const proc = Bun.spawn(['bun', BUILD], {
-  env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1' },
+  env: {
+    ...process.env, PORT: String(PORT), HOST: '127.0.0.1',
+    BOOTH_NO_SYNC: '1', BOOTH_DB_PATH: dbPath,
+    BOOTH_SETTINGS_PATH: join(scratch, 'settings.env'), BOOTH_INBOX_PATH: join(scratch, 'inbox'),
+    BOOTH_LIBRARY_PATH: join(scratch, 'Booth'), BOOTH_BACKUP_PATH: join(scratch, 'backup'),
+  },
   stdout: 'pipe',
   stderr: 'pipe',
 });
