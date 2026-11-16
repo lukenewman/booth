@@ -1,7 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { readTags, type FileTags } from '../../library/tags';
 import type { FileRow } from '../../library/fileList';
+import { WRITABLE } from '../../library/migration';
+import type { BoothTrackFacts } from '../../library/tag_schema';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import type { SourceRelease, SourceTrack } from '../types';
 import { dedupePath, ingestTargetPath, isAudioFile, pickStable } from './ingest_paths';
@@ -28,6 +30,19 @@ export interface IngestSummary {
   waiting: number;
   /** Files that could not be ingested, with the reason. */
   failed: { path: string; error: string }[];
+  /** Files whose audio is already in the library, left in the drop folder's "Already in Booth" folder. */
+  alreadyHave: number;
+}
+
+/** Where a drop whose audio Booth already has waits, inside the drop folder. Never filed, never deleted. */
+export const ALREADY_IN_BOOTH = 'Already in Booth';
+
+/** With these, a drop is checked against the library and tagged on arrival (BOO-77). */
+export interface IngestDeps {
+  fingerprint(path: string): Promise<string>;
+  writeTags(path: string, facts: BoothTrackFacts): Promise<string>;
+  /** Is this audio already a present file in the library? */
+  known(fingerprint: string): boolean;
 }
 
 /**
@@ -57,7 +72,7 @@ export function listAudioFiles(root: string): string[] {
       // and anything else that is not the user's music.
       if (entry.name.startsWith('.')) continue;
       // Never read a Booth backup back in as library files.
-      if (entry.isDirectory() && entry.name === 'Booth Backup') continue;
+      if (entry.isDirectory() && (entry.name === 'Booth Backup' || entry.name === ALREADY_IN_BOOTH)) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && isAudioFile(path)) out.push(path);
@@ -74,8 +89,9 @@ export function listAudioFiles(root: string): string[] {
 export async function runInboxIngest(
   inboxRoot: string,
   libraryRoot: string,
+  deps?: IngestDeps,
 ): Promise<IngestSummary> {
-  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [] };
+  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0 };
 
   // Create the inbox rather than skipping: a folder you are supposed to drop
   // files into has to exist before anyone can drop anything into it.
@@ -91,16 +107,39 @@ export async function runInboxIngest(
   }
 
   const ready = new Set(pickStable(previousSizes, current));
+  const filedThisPass = new Set<string>();
   summary.waiting = current.size - ready.size;
 
   for (const path of ready) {
     try {
+      // Audio Booth already has isn't filed again (duplicates are found by
+      // audio, not name). It isn't deleted either: it waits in a folder of its
+      // own inside the drop folder, so a deliberate drop is never lost.
+      const fingerprint = deps ? await deps.fingerprint(path) : undefined;
+      if (deps && fingerprint && (deps.known(fingerprint) || filedThisPass.has(fingerprint))) {
+        const parked = dedupePath(join(inboxRoot, ALREADY_IN_BOOTH, basename(path)), existsSync);
+        mkdirSync(dirname(parked), { recursive: true });
+        moveFile(path, parked);
+        summary.alreadyHave++;
+        current.delete(path);
+        continue;
+      }
       const tags = await readTags(path);
       const target = dedupePath(ingestTargetPath(libraryRoot, tags, path), existsSync);
       mkdirSync(dirname(target), { recursive: true });
       moveFile(path, target);
+      if (fingerprint) filedThisPass.add(fingerprint);
       summary.ingested++;
       current.delete(path);
+      // Booth's tags on arrival: the file says when it came and where from,
+      // from the moment it lands. A file Booth can't tag (WAV) is filed as it is.
+      if (deps && WRITABLE.has(extname(target).toLowerCase())) {
+        try {
+          await deps.writeTags(target, { dateAdded: acquiredAt(target), dateAddedOrigin: 'witnessed', origin: 'download', fingerprint });
+        } catch (err) {
+          summary.failed.push({ path: target, error: `filed, but its tags couldn’t be written: ${err instanceof Error ? err.message : String(err)}` });
+        }
+      }
     } catch (err) {
       // Leave the file in the inbox: it stays visible and gets retried, which
       // is better than a silent quarantine nobody thinks to look in.
@@ -201,7 +240,8 @@ export function ingestedFromFiles(
       releaseExternalId,
       facets: pickDefined({
         origin,
-        [DATE_ADDED_KEY]: acquiredAt(file.path),
+        // The date written into the file on arrival wins; the file system's is the fallback.
+        [DATE_ADDED_KEY]: tags.booth.DATE_ADDED || acquiredAt(file.path),
         [DATE_ADDED_ORIGIN_KEY]: 'witnessed',
         bpm: tags.bpm,
         genre: tags.genre,

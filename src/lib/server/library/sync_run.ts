@@ -134,7 +134,7 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     // Without this an adapter re-parsing a frozen export reports the same clean
     // counts forever, which reads as a healthy sync (see the Apple-Music XML
     // going stale for three months, 2026-05 → 2026-08).
-    if (result.ingest && (result.ingest.tracked > 0 || result.ingest.waiting > 0 || result.ingest.failed.length > 0)) {
+    if (result.ingest && (result.ingest.tracked > 0 || result.ingest.waiting > 0 || result.ingest.failed.length > 0 || (result.ingest.alreadyHave ?? 0) > 0)) {
       summary.ingest = result.ingest;
     }
     if (result.files) summary.files = result.files;

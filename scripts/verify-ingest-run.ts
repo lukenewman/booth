@@ -177,5 +177,52 @@ rmSync(scanned.tracks[0].filePath!);
 const pruned = collate(db, 'local', await scan());
 assert(pruned.tracksDeleted === 1, `deleted file prunes its track, got ${pruned.tracksDeleted}`);
 
+// --- 6b (BOO-77): tags on arrival, nothing filed twice ----------------------
+{
+  const { audioFingerprint } = await import('../src/lib/server/library/fingerprint');
+  const { writeTags } = await import('../src/lib/server/library/tag_writer');
+  const { ingestedFromFiles } = await import('../src/lib/server/sources/local/ingest');
+  const inbox2 = join(root, 'inbox2');
+  const library2 = join(root, 'library2');
+  mkdirSync(inbox2, { recursive: true });
+  const tone = async (path: string, freq: number) => {
+    const proc = Bun.spawn(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${freq}:duration=1`, '-c:a', 'libmp3lame', '-metadata', 'title=Dropped', '-metadata', 'artist=Dropper', '-metadata', 'album=Drops', path], { stderr: 'pipe' });
+    if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
+  };
+  const have = new Set<string>();
+  const deps = { fingerprint: audioFingerprint, writeTags, known: (fp: string) => have.has(fp) };
+  const pass = () => runInboxIngest(inbox2, library2, deps);
+
+  // 1. A dropped file is filed with Booth's tags written.
+  await tone(join(inbox2, 'drop.mp3'), 440);
+  await pass(); // first sighting
+  const first = await pass();
+  const filed = listAudioFiles(library2);
+  assert(first.ingested === 1 && filed.length === 1, `filed, got ${JSON.stringify(first)} ${filed}`);
+  const tags = await readTags(filed[0]);
+  assert(tags.booth.DATE_ADDED && tags.booth.ORIGIN === 'download' && tags.booth.DATE_ADDED_ORIGIN === 'witnessed', `Booth's tags written on arrival, got ${JSON.stringify(tags.booth)}`);
+  assert(tags.booth.FINGERPRINT === (await audioFingerprint(filed[0])), 'its fingerprint is in the file');
+  have.add(await audioFingerprint(filed[0]));
+
+  // 2. The same audio dropped again under another name isn't filed twice: it waits in "Already in Booth".
+  await tone(join(inbox2, 'again.mp3'), 440);
+  await pass();
+  const second = await pass();
+  assert(second.alreadyHave === 1 && second.ingested === 0, `skipped as already in Booth, got ${JSON.stringify(second)}`);
+  assert(existsSync(join(inbox2, 'Already in Booth', 'again.mp3')), 'moved to the drop folder’s “Already in Booth” folder, not deleted');
+  assert(listAudioFiles(library2).length === 1, 'no second copy in the library');
+
+  // 3. A later pass leaves the "Already in Booth" folder alone.
+  await pass();
+  const third = await pass();
+  assert(third.ingested === 0 && third.alreadyHave === 0 && existsSync(join(inbox2, 'Already in Booth', 'again.mp3')), `left alone, got ${JSON.stringify(third)}`);
+
+  // 4. The date in the file wins over the file system's.
+  const rows = [{ id: 'x', path: filed[0], present: true, excluded: false, ownership: 'booth', tags: { ...tags, booth: { ...tags.booth, DATE_ADDED: '2020-01-01T00:00:00.000Z' } } }];
+  const built = ingestedFromFiles(rows as never, releaseIdForTags);
+  assert(built.tracks[0].facets?.dateAdded === '2020-01-01T00:00:00.000Z', `the tag's date wins, got ${JSON.stringify(built.tracks[0].facets)}`);
+  console.log('ok tags on arrival, nothing filed twice');
+}
+
 rmSync(root, { recursive: true, force: true });
 console.log('OK: ingest run');

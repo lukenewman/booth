@@ -63,6 +63,8 @@ export interface IngestReport {
   failed: { path: string; error: string }[];
   /** Total ingested files the library tree now holds. */
   tracked: number;
+  /** Drops whose audio Booth already had, left in the drop folder's "Already in Booth" folder. */
+  alreadyHave?: number;
 }
 
 export interface SyncResult {

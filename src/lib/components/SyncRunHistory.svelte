@@ -45,6 +45,7 @@
         waiting: number;
         failed: { path: string; error: string }[];
         tracked: number;
+        alreadyHave?: number;
       };
       findings?: { new: number; cleared: number; open: number };
     } | null;
@@ -204,6 +205,7 @@
     const parts: string[] = [];
     if (i.ingested) parts.push(`${i.ingested} dropped in`);
     if (i.waiting) parts.push(`${i.waiting} still copying`);
+    if (i.alreadyHave) parts.push(`${i.alreadyHave} already in Booth, left in the drop folder’s “Already in Booth” folder`);
     if (parts.length === 0) return null;
     return { text: parts.join(' · '), warn: false };
   }

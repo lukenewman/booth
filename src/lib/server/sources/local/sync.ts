@@ -8,6 +8,7 @@ import { buildLocalResult, type Catalog } from './localResult';
 import { folderIsReadable, listFolderSources } from '../../library/folders';
 import { audioFingerprint } from '../../library/fingerprint';
 import { readTags } from '../../library/tags';
+import { writeTags } from '../../library/tag_writer';
 import { normalizeFilePath } from '../../library/normalize';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import { withCompilationArtist } from './compilation';
@@ -169,11 +170,17 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
   // sync already sees them.
   const inboxRoot = resolvedInboxRoot();
   const libraryRoot = resolvedLibraryRoot();
-  const ingest = await runInboxIngest(inboxRoot, libraryRoot);
+  const db = getDb();
+  // Drops are checked against the library by audio and tagged on arrival.
+  const knownAudio = db.prepare(`SELECT 1 FROM audio_file WHERE fingerprint = ? AND present = 1 AND excluded = 0`);
+  const ingest = await runInboxIngest(inboxRoot, libraryRoot, {
+    fingerprint: audioFingerprint,
+    writeTags: (path, facts) => writeTags(path, facts),
+    known: (fp) => !!knownAudio.get(fp),
+  });
 
   // Folder sources: a folder that can't be read (an unplugged drive) is
   // offline, and keeps its tracks as they were.
-  const db = getDb();
   const folders = listFolderSources(db).map((f) => {
     const online = folderIsReadable(f.path);
     return { root: f.path, online, files: online ? listAudioFiles(f.path) : [] };
@@ -198,6 +205,7 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
       waiting: ingest.waiting,
       failed: ingest.failed,
       tracked: built.boothTracked,
+      alreadyHave: ingest.alreadyHave,
     },
   };
 }
