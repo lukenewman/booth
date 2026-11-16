@@ -1,7 +1,7 @@
 <script lang="ts">
   import SourcePanel from './SourcePanel.svelte';
   import SourceGrid from './SourceGrid.svelte';
-  import { facetLabel } from '$lib/facetLabel';
+  import { facetLabel, facetValue } from '$lib/facetLabel';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Facet { source: string; key: string; value: string; }
@@ -36,7 +36,7 @@
   function facetRowsFor(sourceId: string) {
     return facets
       .filter((f) => f.source === sourceId)
-      .map((f) => ({ key: facetLabel(f.key), value: f.value, mono: false }));
+      .map((f) => ({ key: facetLabel(f.key), value: facetValue(f.value), mono: false }));
   }
 
   const ALL_SOURCE_IDS = ['discogs', 'local'];
