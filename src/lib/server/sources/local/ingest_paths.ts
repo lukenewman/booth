@@ -91,6 +91,12 @@ export function ingestTargetPath(root: string, tags: IngestTags, sourcePath: str
   return join(root, artist, album, `${prefix}${title}${ext}`);
 }
 
+/** Where a track with no album goes: `<artist>/<title>.<ext>`, no number. */
+export function looseTargetPath(root: string, tags: IngestTags, sourcePath: string): string {
+  const ext = extname(sourcePath);
+  return join(root, segment(tags.albumArtist ?? tags.artist, 'Unknown Artist'), `${segment(tags.title, basename(sourcePath, ext))}${ext}`);
+}
+
 /** Sanitize one path segment, falling back when the tag is missing or unusable. */
 function segment(value: string | undefined, fallback: string): string {
   const cleaned = sanitizeName((value ?? '').replace(/[/\\]/g, '_'));

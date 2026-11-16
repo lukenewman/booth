@@ -15,7 +15,7 @@ export const GET: RequestHandler = () => {
   return json({ folder: { ...f, path: tildePath(f.path) }, ...takeoverStatus(db) });
 };
 
-/** POST { releaseIds, sample? } → start taking them over in the background. 400 before Booth's folder is chosen; 409 while a run is going. */
+/** POST { releaseIds, sample? } → start taking them over in the background; a loose track is `track:<id>`. 400 before Booth's folder is chosen; 409 while a run is going. */
 export const POST: RequestHandler = async ({ request }) => {
   const body = (await request.json().catch(() => ({}))) as { releaseIds?: unknown; sample?: unknown };
   const ids = Array.isArray(body.releaseIds) ? body.releaseIds.filter((x): x is string => typeof x === 'string') : [];

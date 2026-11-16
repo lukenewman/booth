@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TakeoverControl from './TakeoverControl.svelte';
   import SourcePanel from './SourcePanel.svelte';
   import TapTempo from './TapTempo.svelte';
   import { PITCH_RANGES } from '$lib/pitch';
@@ -142,6 +143,10 @@
   {:else}
     <div class="title" title={onRename ? 'Let Booth manage this release to rename it' : undefined}>{track.title}</div>
     <div class="artist">{track.artist} · {durationLabel(track.duration_ms)}</div>
+  {/if}
+  {#if !release}
+    <!-- A track with no release is managed on its own. -->
+    <TakeoverControl releaseId={`track:${track.id}`} onState={(st) => (managed = st.owned > 0 && st.inPlace === 0)} />
   {/if}
 
   {#if shownBpm}

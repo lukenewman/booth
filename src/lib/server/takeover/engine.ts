@@ -9,7 +9,7 @@ import { resolveBpm, tappedBpmFacets } from '../library/bpm';
 import { WRITABLE } from '../library/migration';
 import type { BoothTrackFacts } from '../library/tag_schema';
 import type { FileTags } from '../library/tags';
-import { dedupePath, ingestTargetPath } from '../sources/local/ingest_paths';
+import { dedupePath, ingestTargetPath, looseTargetPath } from '../sources/local/ingest_paths';
 import { tagDifferences } from './rebuild';
 
 /**
@@ -141,8 +141,18 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
   };
 }
 
-/** The files of a release still read in place, or why it can't be taken over. */
+/**
+ * A takeover unit: a release id, or `track:<id>` for a track with no release
+ * (spec: a loose track counts as a release of its own). Returns the SQL test
+ * on the track table aliased `t`, and its parameter.
+ */
+export function unitFilter(unit: string): [string, string] {
+  return unit.startsWith('track:') ? ['t.id = ? AND t.release_id IS NULL', unit.slice('track:'.length)] : ['t.release_id = ?', unit];
+}
+
+/** The files of a release (or a loose track) still read in place, or why it can't be taken over. */
 function jobsFor(db: Database, releaseId: string): { jobs: FileJob[] } | { problem: string } {
+  const [where, param] = unitFilter(releaseId);
   const rows = db
     .prepare(
       `SELECT t.id AS trackId, f.id AS fileId, f.path, f.present, f.excluded, f.ownership, f.fingerprint,
@@ -150,10 +160,10 @@ function jobsFor(db: Database, releaseId: string): { jobs: FileJob[] } | { probl
          FROM track t
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
          JOIN audio_file f ON f.id = sl.external_id
-        WHERE t.release_id = ?
+        WHERE ${where}
         ORDER BY t.position, t.title`,
     )
-    .all(releaseId) as { trackId: string; fileId: string; path: string; present: number; excluded: number; ownership: string; fingerprint: string | null; hasCopy: number | null }[];
+    .all(param) as { trackId: string; fileId: string; path: string; present: number; excluded: number; ownership: string; fingerprint: string | null; hasCopy: number | null }[];
   if (!rows.length) return { problem: 'This release has no files Booth can read.' };
   const jobs: FileJob[] = [];
   for (const r of rows) {
@@ -244,10 +254,9 @@ async function takeOverRelease(db: Database, deps: TakeoverDeps, runId: string, 
   const done: Staged[] = [];
   try {
     for (const job of jobs) {
-      const target = ingestTargetPath(root, {
-        albumArtist: job.facts.names?.albumArtist, artist: job.facts.names?.artist, album: job.facts.names?.album,
-        title: job.facts.names?.title, trackNumber: job.facts.names?.trackNumber,
-      }, job.source);
+      const names = { albumArtist: job.facts.names?.albumArtist, artist: job.facts.names?.artist, album: job.facts.names?.album, title: job.facts.names?.title, trackNumber: job.facts.names?.trackNumber };
+      // A track with no album lands beside its artist's albums: <artist>/<title>.
+      const target = names.album ? ingestTargetPath(root, names, job.source) : looseTargetPath(root, names, job.source);
       const final = claimTarget(target, claimed);
       const staged = join(staging, relative(root, final));
       mkdirSync(dirname(staged), { recursive: true });

@@ -7,7 +7,7 @@ import { listFolderSources } from '../library/folders';
 import { withLibraryLock } from '../library/lock';
 import { normalizeArtistName } from '../library/normalize';
 import type { FileTags } from '../library/tags';
-import { factsForTrack, TakeoverError } from './engine';
+import { factsForTrack, TakeoverError, unitFilter } from './engine';
 import { tagDifferences, type TagDifference } from './rebuild';
 
 /**
@@ -23,6 +23,7 @@ import { tagDifferences, type TagDifference } from './rebuild';
 interface CopyRow { trackId: string; copyId: string; copyPath: string; originalId: string; originalPath: string; originalFingerprint: string | null; copyTags: string | null; originalTags: string | null }
 
 function copiesOf(db: Database, releaseId: string): CopyRow[] {
+  const [where, param] = unitFilter(releaseId);
   return db
     .prepare(
       `SELECT t.id AS trackId, c.id AS copyId, c.path AS copyPath, o.id AS originalId, o.path AS originalPath, o.fingerprint AS originalFingerprint,
@@ -33,9 +34,9 @@ function copiesOf(db: Database, releaseId: string): CopyRow[] {
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
          JOIN audio_file c ON c.id = sl.external_id AND c.copy_of IS NOT NULL AND c.ownership = 'booth'
          JOIN audio_file o ON o.id = c.copy_of
-        WHERE t.release_id = ?`,
+        WHERE ${where}`,
     )
-    .all(releaseId) as CopyRow[];
+    .all(param) as CopyRow[];
 }
 
 export interface UndoPreview {

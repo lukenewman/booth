@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { unitFilter } from './engine';
 
 /** What the takeover panel and a release's detail show. */
 export interface TakeoverStatus {
@@ -41,15 +42,16 @@ export function takeoverStatus(db: Database): TakeoverStatus {
 
 /** One release: how many of its files are Booth's copies, how many are read in place, and where those live. */
 export function releaseTakeoverState(db: Database, releaseId: string): { owned: number; inPlace: number; missing: number; linkedAt: string[] } {
+  const [where, param] = unitFilter(releaseId);
   const rows = db
     .prepare(
       `SELECT f.copy_of IS NOT NULL AS owned, f.present, f.path
          FROM track t
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
          JOIN audio_file f ON f.id = sl.external_id
-        WHERE t.release_id = ?`,
+        WHERE ${where}`,
     )
-    .all(releaseId) as { owned: number; present: number; path: string }[];
+    .all(param) as { owned: number; present: number; path: string }[];
   const folders = (db.prepare(`SELECT path FROM folder_source`).all() as { path: string }[]).map((r) => r.path);
   return {
     owned: rows.filter((r) => r.owned).length,

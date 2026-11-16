@@ -79,15 +79,18 @@ export function startTakeover(db: Database, releaseIds: string[], opts: { sample
   resumeOnce(db);
   if (state.running) return null;
   const runId = createTakeoverRun(db, releaseIds, opts);
-  const ph = releaseIds.map(() => '?').join(',');
+  // Releases by id; loose tracks by their `track:<id>` unit.
+  const releases = releaseIds.filter((u) => !u.startsWith('track:'));
+  const tracks = releaseIds.filter((u) => u.startsWith('track:')).map((u) => u.slice('track:'.length));
+  const ph = (xs: string[]) => xs.map(() => '?').join(',') || 'NULL';
   const bytes = (db
     .prepare(
       `SELECT COALESCE(SUM(f.size), 0) AS n FROM track t
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
          JOIN audio_file f ON f.id = sl.external_id
-        WHERE t.release_id IN (${ph}) AND f.copy_of IS NULL AND f.ownership = 'in_place'`,
+        WHERE (t.release_id IN (${ph(releases)}) OR t.id IN (${ph(tracks)})) AND f.copy_of IS NULL AND f.ownership = 'in_place'`,
     )
-    .get(...releaseIds) as { n: number }).n;
+    .get(...releases, ...tracks) as { n: number }).n;
   db.prepare(`UPDATE takeover_run SET bytes_total = ? WHERE id = ?`).run(bytes, runId);
   launch(db, runId);
   return runId;

@@ -77,7 +77,7 @@
       {#if copying}
         <span class="muted"><span class="spinner" aria-hidden="true"></span>Copying into Booth’s folder…</span>
       {:else if !s.missing}
-        <button class="link" disabled={busy} onclick={manage}>let Booth manage this release</button>
+        <button class="link" disabled={busy} onclick={manage}>let Booth manage this {releaseId.startsWith('track:') ? 'track' : 'release'}</button>
         <button class="link" onclick={() => (showWhy = !showWhy)}>why?</button>
       {/if}
     {/if}
