@@ -12,10 +12,11 @@ import { restoreOrphanedCopies } from '../../library/findings';
  *
  * Files come from two places: locations a catalog lists (Music.app today) and
  * Booth's own folder. Every file becomes at most one track, keyed by its
- * file-list id. Where a catalog lists the file, the catalog's names and facets
- * are used, exactly as before this existed. Switching names to the file's own
- * tags comes later, with findings for the cases where they disagree. A file in
- * Booth's folder that no catalog lists is built from its tags.
+ * file-list id. Where a catalog lists the file, the catalog's facets are used,
+ * and its names too, unless the file is a managed copy carrying Booth's tags:
+ * then the copy's own names win (a rename lives in the file), and its release
+ * key keeps it on the same release whatever it's called. A file in Booth's
+ * folder that no catalog lists is built from its tags.
  *
  * Catalog-listed files that are missing on disk are still emitted, as they
  * were before, so their tracks and everything attached to them stay. A file
@@ -121,15 +122,30 @@ export async function buildLocalResult(
     return (c && (files.get(c.path) ?? fileByPath(db, c.path) ?? undefined)) || f;
   };
 
+  // A managed copy carrying Booth's tags is named by them: what Booth wrote
+  // into the file is what Booth shows, so a rename lives in the file. Its
+  // release is the one its release key names, whatever it's called now.
+  const catalogReleases = new Map(catalogs.flatMap((c) => c.releases.map((r) => [r.externalId, r] as const)));
+  const ownedReleases = new Map<string, SourceRelease>();
   for (const c of catalogs) {
     for (const r of c.releases) if (!releases.has(r.externalId)) releases.set(r.externalId, r);
     for (const ct of c.tracks) {
       const file = standIn(files.get(ct.path));
       if (!file || file.excluded || emitted.has(file.id)) continue;
       emitted.add(file.id);
-      tracks.push({ ...ct.track, externalId: file.id, durableId: true, filePath: file.path });
+      const owned = ownedNames(file, input.groupIdFor);
+      if (!owned) {
+        tracks.push({ ...ct.track, externalId: file.id, durableId: true, filePath: file.path });
+        continue;
+      }
+      tracks.push({ ...ct.track, ...owned.track, externalId: file.id, durableId: true, filePath: file.path });
+      if (owned.release) {
+        const fromCatalog = catalogReleases.get(owned.release.externalId) ?? (ct.track.releaseExternalId ? catalogReleases.get(ct.track.releaseExternalId) : undefined);
+        ownedReleases.set(owned.release.externalId, { ...fromCatalog, ...owned.release, facets: fromCatalog?.facets ?? {} });
+      }
     }
   }
+  for (const [id, r] of ownedReleases) releases.set(id, r);
 
   const unlisted = (rows: (FileRow | undefined)[]) => {
     const out: FileRow[] = [];
@@ -181,5 +197,16 @@ export async function buildLocalResult(
     fileIds: [...new Set([...files.values()].map((f) => f.id))],
     folders: folders.map((f) => ({ root: f.root, files: f.online ? f.files.length : f.kept.length, online: f.online })),
     offlineFileIds: offlineRows.map((f) => f.id),
+  };
+}
+
+/** A managed copy's own names, when it carries Booth's tags; otherwise null and the catalog's names stand. */
+function ownedNames(file: FileRow, groupIdFor: (t: FileTags) => string | undefined): { track: Partial<SourceTrack>; release: SourceRelease | null } | null {
+  const t = file.tags;
+  if (file.ownership !== 'booth' || !t || !t.title || !Object.keys(t.booth).length) return null;
+  const releaseExternalId = t.booth.RELEASE_KEY || groupIdFor(t);
+  return {
+    track: { title: t.title, artist: (t.artist ?? '').trim(), album: t.album, position: t.trackNumber != null ? String(t.trackNumber) : undefined, releaseExternalId },
+    release: releaseExternalId && t.album ? { externalId: releaseExternalId, title: t.album, artist: (t.albumArtist ?? t.artist ?? '').trim(), year: t.year } : null,
   };
 }
