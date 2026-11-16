@@ -84,15 +84,19 @@
   .dot.discogs   { background: var(--src-discogs); }
   .dot.local    { background: var(--src-local); }
 
-  .body { padding: 8px 11px 10px; font-size: 12px; }
-  .row {
+  /* One grid for the whole body, not one per row, so the label column sizes
+     to the longest label (up to 30%, wrapping past that) and stays aligned. */
+  .body {
+    padding: 8px 11px 10px; font-size: 12px;
     display: grid;
-    grid-template-columns: 78px 1fr;
-    gap: 12px;
-    padding: 2px 0;
+    grid-template-columns: fit-content(30%) 1fr;
+    column-gap: 12px;
   }
-  .key { color: var(--text-subtle); font-size: 11px; }
+  .row { display: contents; }
+  .key, .value { padding: 2px 0; }
+  .key { color: var(--text-subtle); font-size: 11px; overflow-wrap: anywhere; }
   .value {
+    min-width: 0;
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -102,5 +106,5 @@
     font-family: var(--font-mono);
     font-size: 11.5px;
   }
-  .empty { color: var(--text-subtle); font-size: 11px; }
+  .empty { grid-column: 1 / -1; color: var(--text-subtle); font-size: 11px; }
 </style>

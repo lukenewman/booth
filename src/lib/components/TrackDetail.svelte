@@ -3,6 +3,7 @@
   import TapTempo from './TapTempo.svelte';
   import { PITCH_RANGES } from '$lib/pitch';
   import { bpmProviderLabel, formatBpm, formatBpmRange, type ResolvedBpm } from '$lib/bpm';
+  import { facetLabel } from '$lib/facetLabel';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Facet { source: string; key: string; value: string; }
@@ -57,13 +58,13 @@
   }
 
   function facetRowsFor(sourceId: string) {
-    const monoKeys = new Set(['file', 'file path', 'external id', 'bitrate', 'samplerate', 'date added', 'added']);
+    const monoKeys = new Set(['bitRate', 'sampleRate']);
     return facets
       .filter((f) => f.source === sourceId)
       .map((f) => ({
-        key: f.key.toLowerCase(),
+        key: facetLabel(f.key),
         value: f.value,
-        mono: monoKeys.has(f.key.toLowerCase()),
+        mono: monoKeys.has(f.key),
       }));
   }
 
