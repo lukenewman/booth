@@ -74,15 +74,26 @@ export async function writeTags(
     // away rather than damage. Writing in place still works: source and dest
     // being equal just means the temp file is renamed back over it.
     await Bun.write(tmpPath, Bun.file(sourcePath));
+    // applyTags drops a rating it wasn't given. A write that says nothing
+    // about the star (the drop folder's) keeps the file's own.
+    let keptRatings: { rating: number }[] | undefined;
+    if (write.ratingStars === undefined) {
+      const src = await (await lib()).open(new Uint8Array(await Bun.file(sourcePath).arrayBuffer()));
+      try { keptRatings = src.getRatings(); } finally { src.dispose(); }
+    }
     const tagged = await applyTags(tmpPath, tagInput as Parameters<typeof applyTags>[1]);
 
     let bytes = new Uint8Array(tagged);
-    if (write.ratingStars !== undefined) {
+    if (write.ratingStars !== undefined || write.remove.length || keptRatings?.length) {
       const file = await (await lib()).open(bytes);
       try {
+        // applyTags only adds: a flag turned off or a cleared comment has to be removed.
+        for (const key of write.remove) file.removeProperty(key);
         // POPM_STAR_VALUES, not the library's toPopm(), which returns 255 for one
         // star and 0 for the rest.
-        file.setRating(POPM_STAR_VALUES[write.ratingStars]);
+        if (write.ratingStars !== undefined) file.setRating(POPM_STAR_VALUES[write.ratingStars]);
+        // Read back as 0–1, written as the raw 0–255 byte.
+        else if (keptRatings?.length) file.setRating(Math.round(keptRatings[0].rating * 255));
         file.save();
         bytes = new Uint8Array(file.getFileBuffer());
       } finally {

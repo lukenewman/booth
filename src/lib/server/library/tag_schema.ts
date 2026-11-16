@@ -25,6 +25,7 @@ export const BOOTH_KEYS = {
   fingerprint: 'BOOTH_FINGERPRINT',
   discogsReleaseId: 'BOOTH_DISCOGS_RELEASE_ID',
   origin: 'BOOTH_ORIGIN',
+  releaseKey: 'BOOTH_RELEASE_KEY',
 } as const;
 
 /**
@@ -66,6 +67,10 @@ export interface BoothTrackFacts {
   discogsReleaseId?: string;
   /** 'vinyl' for rips written by the recording feature. */
   origin?: string;
+  /** The release's local external id, so a rename never changes which release a copy belongs to. */
+  releaseKey?: string;
+  /** The comment to write when there's no note: the original file's own (a Bandcamp URL, say). */
+  restoreComment?: string;
 }
 
 export interface TagWrite {
@@ -75,6 +80,8 @@ export interface TagWrite {
   /** 0..5; undefined means "write no rating", which is not the same as zero stars. */
   ratingStars?: number;
   custom: Record<string, string>;
+  /** Property keys to delete: a flag turned off, a note cleared with nothing to restore. */
+  remove: string[];
 }
 
 export function toTagWrite(facts: BoothTrackFacts): TagWrite {
@@ -89,15 +96,21 @@ export function toTagWrite(facts: BoothTrackFacts): TagWrite {
   put(BOOTH_KEYS.fingerprint, facts.fingerprint);
   put(BOOTH_KEYS.discogsReleaseId, facts.discogsReleaseId);
   put(BOOTH_KEYS.origin, facts.origin);
-  // Flags are written only when true. A "0" would claim the user actively
-  // un-starred something, which is a different fact from never having starred it.
-  if (facts.starred) put(BOOTH_KEYS.starred, '1');
-  if (facts.vetted) put(BOOTH_KEYS.vetted, '1');
+  put(BOOTH_KEYS.releaseKey, facts.releaseKey);
+  // A flag is written when true and removed when false, so a copy never
+  // claims a star that was taken away. Left out entirely, it isn't touched.
+  const remove: string[] = [];
+  if (facts.starred) put(BOOTH_KEYS.starred, '1'); else if (facts.starred === false) remove.push(BOOTH_KEYS.starred);
+  if (facts.vetted) put(BOOTH_KEYS.vetted, '1'); else if (facts.vetted === false) remove.push(BOOTH_KEYS.vetted);
 
-  const write: TagWrite = { custom };
+  const write: TagWrite = { custom, remove };
   if (facts.names) write.names = facts.names;
-  if (facts.note) write.comment = facts.note;
+  const comment = facts.note || facts.restoreComment;
+  if (comment) write.comment = comment;
+  // Saying anything about the star means the note is Booth's to say too: a
+  // cleared note with nothing to restore leaves no comment behind.
+  else if (facts.starred !== undefined) remove.push('COMMENT');
   if (facts.bpm !== undefined) write.bpm = facts.bpm;
-  if (facts.starred) write.ratingStars = 5;
+  if (facts.starred !== undefined) write.ratingStars = facts.starred ? 5 : 0;
   return write;
 }

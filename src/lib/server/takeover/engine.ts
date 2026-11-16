@@ -5,6 +5,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { ulid } from 'ulid';
 import { remapFindingFiles } from '../library/findings';
 import { withLibraryLock } from '../library/lock';
+import { resolveBpm, tappedBpmFacets } from '../library/bpm';
 import { WRITABLE } from '../library/migration';
 import type { BoothTrackFacts } from '../library/tag_schema';
 import type { FileTags } from '../library/tags';
@@ -98,6 +99,25 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     ? (db.prepare(`SELECT external_id FROM source_link WHERE source = 'discogs' AND entity_kind = 'release' AND entity_id = ?`).get(t.release_id) as { external_id: string } | null)
     : null;
   const no = t.position != null ? Number.parseInt(t.position, 10) : NaN;
+  const releaseKey = t.release_id
+    ? (db.prepare(`SELECT external_id FROM source_link WHERE source = 'local' AND entity_kind = 'release' AND entity_id = ?`).get(t.release_id) as { external_id: string } | null)?.external_id
+    : undefined;
+  // The original's own comment (a Bandcamp URL, say), put back when the note
+  // is cleared: the original's when the track already plays a copy, else its file's.
+  const file = db
+    .prepare(
+      `SELECT COALESCE(o.tags, f.tags) AS tags FROM source_link sl JOIN audio_file f ON f.id = sl.external_id
+         LEFT JOIN audio_file o ON o.id = f.copy_of
+        WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = ?`,
+    )
+    .get(trackId) as { tags: string | null } | null;
+  let restoreComment: string | undefined;
+  try { restoreComment = file?.tags ? (JSON.parse(file.tags) as FileTags).comment || undefined : undefined; } catch { restoreComment = undefined; }
+  // The tempo Booth shows (rekordbox, then analysis, then the tag, then a
+  // tap): the file says what Booth says.
+  const tapped = db.prepare(`SELECT tapped_bpm FROM track WHERE id = ?`).get(trackId) as { tapped_bpm: number | null } | null;
+  const facetRows = db.prepare(`SELECT source, key, value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ?`).all(trackId) as { source: string; key: string; value: string }[];
+  const shown = resolveBpm([...facetRows, ...tappedBpmFacets(tapped?.tapped_bpm)]);
   return {
     names: {
       title: t.title,
@@ -113,9 +133,11 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     starred: t.starred_at != null,
     note: t.note ?? undefined,
     vetted: t.vetted_at != null,
-    bpm: typeof facet.bpmAnalyzed === 'number' ? facet.bpmAnalyzed : undefined,
+    bpm: shown?.value ?? (typeof facet.bpmAnalyzed === 'number' ? facet.bpmAnalyzed : undefined),
     origin: str(facet.origin),
     discogsReleaseId: discogs?.external_id,
+    releaseKey,
+    restoreComment,
   };
 }
 

@@ -120,6 +120,22 @@ db.prepare(`UPDATE track SET starred_at = '2026-01-01', note = 'peak time' WHERE
 addTrack(db, createPlaylist(db, 'Set').id, one.id);
 const origBefore = originals();
 
+// --- 6b: the facts carry the tempo Booth shows -----------------------------------------
+{
+  const { factsForTrack } = await import('../src/lib/server/takeover/engine');
+  const id = (db.prepare(`SELECT id FROM track WHERE title = 'One'`).get() as { id: string }).id;
+  const put = db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, ?, ?, ?)`);
+  put.run(id, 'local', 'bpmAnalyzed', '122');
+  db.prepare(`UPDATE track SET tapped_bpm = 130 WHERE id = ?`).run(id);
+  assert(factsForTrack(db, id).bpm === 122, `analysis outranks a tap, got ${factsForTrack(db, id).bpm}`);
+  put.run(id, 'rekordbox', 'bpm', '123.45');
+  assert(factsForTrack(db, id).bpm === 123.45, `rekordbox outranks analysis, got ${factsForTrack(db, id).bpm}`);
+  db.prepare(`DELETE FROM source_facets WHERE entity_id = ? AND key IN ('bpm', 'bpmAnalyzed')`).run(id);
+  assert(factsForTrack(db, id).bpm === 130, `a tap fills the gap, got ${factsForTrack(db, id).bpm}`);
+  db.prepare(`UPDATE track SET tapped_bpm = NULL WHERE id = ?`).run(id);
+  console.log('ok shown tempo');
+}
+
 // --- a release is taken over ----------------------------------------------------------
 {
   const before = snapshot();
@@ -136,6 +152,8 @@ const origBefore = originals();
   assert(s.collate.tracksDeleted === 0 && snapshot() === before && fileOfTrack('One').id === f1.id, 'a sync afterwards changes nothing');
   assert(listOpenFindings(db).length === 0, `and raises nothing, got ${JSON.stringify(listOpenFindings(db))}`);
   assert(stagingLeft() === 0, 'no staging left behind');
+  const relKey = (db.prepare(`SELECT external_id FROM source_link WHERE source = 'local' AND entity_kind = 'release' AND entity_id = ?`).get(releaseOf('One')) as { external_id: string }).external_id;
+  assert(tags.booth.RELEASE_KEY === relKey, `the copy carries its release's key, got ${tags.booth.RELEASE_KEY} want ${relKey}`);
   console.log('ok take over');
 
   // Again: already taken over, so no second copy.

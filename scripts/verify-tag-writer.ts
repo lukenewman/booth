@@ -118,6 +118,30 @@ try {
 check('a missing source throws TagWriteError', errored instanceof TagWriteError, true);
 check('...and writes no destination', existsSync(join(tmp, 'missing.mp3')), false);
 
+// --- 6b: clearing what's gone (2026-11-15) ------------------------------------
+for (const [name, codec] of [['clear.mp3', 'libmp3lame'], ['clear.m4a', 'aac'], ['clear.flac', 'flac']] as const) {
+  const path = await tone(name, codec);
+  await writeTags(path, { starred: true, vetted: true, note: 'warm-up', releaseKey: 'itunes-album:abc', restoreComment: 'https://x.bandcamp.com' });
+  let t = await readTags(path);
+  check(`${name}: starred, vetted, note and release key written`, [t.booth.STARRED, t.booth.VETTED, t.comment, t.booth.RELEASE_KEY], ['1', '1', 'warm-up', 'itunes-album:abc']);
+  await writeTags(path, { starred: false, vetted: false, releaseKey: 'itunes-album:abc', restoreComment: 'https://x.bandcamp.com' });
+  t = await readTags(path);
+  check(`${name}: un-starred and un-vetted are gone`, [t.booth.STARRED ?? null, t.booth.VETTED ?? null], [null, null]);
+  check(`${name}: a cleared note gives the original's comment back`, t.comment, 'https://x.bandcamp.com');
+  check(`${name}: rating cleared`, t.rating ?? 0, 0);
+  check(`${name}: release key kept`, t.booth.RELEASE_KEY, 'itunes-album:abc');
+  await writeTags(path, { starred: false });
+  t = await readTags(path);
+  check(`${name}: no note and nothing to restore: no comment`, t.comment ?? null, null);
+}
+// A write that says nothing about the star (the drop folder) leaves a file's own rating alone.
+{
+  const path = await tone('keep-rating.mp3', 'libmp3lame');
+  await writeTags(path, { starred: true });
+  await writeTags(path, { dateAdded: '2021-01-01T00:00:00Z' });
+  check('a write without a star leaves the rating', (await readTags(path)).rating, 100);
+}
+
 rmSync(tmp, { recursive: true, force: true });
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);
