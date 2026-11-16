@@ -7,7 +7,7 @@
   import { onDestroy } from 'svelte';
   import ManagedWhy from './ManagedWhy.svelte';
 
-  let { releaseId }: { releaseId: string } = $props();
+  let { releaseId, onState }: { releaseId: string; onState?: (s: { owned: number; inPlace: number }) => void } = $props();
 
   interface State { owned: number; inPlace: number; missing: number; linkedAt: string[]; folder: string; undo: { files: { copy: string; original: string }[]; lost: string[] } | null }
   let s = $state<State | null>(null);
@@ -24,6 +24,7 @@
     stopWatching();
     s = null; confirming = false; problem = null; showWhy = false;
     try { s = await fetch(`/api/takeover/release/${id}`).then((r) => r.json()); } catch { s = null; }
+    if (s && id === releaseId) onState?.({ owned: s.owned, inPlace: s.inPlace });
   }
   $effect(() => { void load(releaseId); });
   onDestroy(stopWatching);
@@ -64,7 +65,7 @@
     {#if s.owned && !s.inPlace}
       <span class="badge managed" title={`Booth manages these files, in ${s.folder}`}>Managed</span>
       {#if confirming}
-        <span class="confirm">Go back to the linked files? Booth deletes its {s.owned} cop{s.owned === 1 ? 'y' : 'ies'}; stars, notes and playlists stay.{#if s.undo?.lost.length} Lost: {s.undo.lost.join(', ')}.{/if}
+        <span class="confirm">Go back to the linked files? Booth deletes its {s.owned} cop{s.owned === 1 ? 'y' : 'ies'}; stars, notes and playlists stay.{#if s.undo?.lost.length}{" "}Names you changed go back: {s.undo.lost.join(', ')}.{/if}
           <button disabled={busy} onclick={goBack}>Go back</button>
           <button class="link" onclick={() => (confirming = false)}>cancel</button></span>
       {:else}

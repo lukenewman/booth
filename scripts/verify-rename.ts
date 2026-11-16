@@ -210,5 +210,25 @@ console.log('ok refusals');
   console.log('ok track rename');
 }
 
+// --- 10. going back lists the names it undoes, then undoes them ---------------------------------
+{
+  const { undoPreview, undoRelease } = await import('../src/lib/server/takeover/undo');
+  const other = relId('Other')!;
+  const else1 = trackRow('Else')!;
+  db.prepare(`UPDATE track SET starred_at = '2026-02-02' WHERE id = ?`).run(else1.id);
+  await renameRelease(db, deps, other, { title: 'Other (Remaster)', artist: 'Artist2', year: 2020 });
+  await renameTrack(db, deps, else1.id, { title: 'Else (Edit)', artist: 'Artist2' });
+  // The original file spells the artist differently from Music.app (as Coda EP's does in the real
+  // library): going back shows Music.app's spelling, so that's no loss.
+  db.prepare(`UPDATE audio_file SET tags = json_set(tags, '$.artist', 'Somebody Else', '$.albumArtist', 'Somebody Else') WHERE id IN (SELECT copy_of FROM audio_file WHERE copy_of IS NOT NULL)`).run();
+  const lost = undoPreview(db, other).lost;
+  assert(JSON.stringify(lost) === JSON.stringify(['album “Other (Remaster)” → “Other”', '“Else (Edit)” → “Else”']), `lists the renames, got ${JSON.stringify(lost)}`);
+  await undoRelease(db, { fingerprint: audioFingerprint }, other, { root: booth });
+  const c = await sync();
+  assert(c.tracksDeleted === 0 && relId('Other') === other && trackRow('Else')?.id === else1.id, `back to the old names, same ids; got ${relId('Other')} ${JSON.stringify(trackRow('Else'))}`);
+  assert((db.prepare(`SELECT starred_at FROM track WHERE id = ?`).get(else1.id) as { starred_at: string }).starred_at === '2026-02-02', 'the star stays');
+  console.log('ok going back lists and undoes renames');
+}
+
 console.log('PASS verify-rename');
 process.exit(0);

@@ -28,6 +28,7 @@
     bpm = null,
     sourceMeta,
     onReleaseSelect,
+    onRename,
   }: {
     track: Track;
     sources: SourceLink[];
@@ -36,7 +37,36 @@
     bpm?: ResolvedBpm | null;
     sourceMeta: SourceMeta[];
     onReleaseSelect?: (releaseId: string) => void;
+    /** Rename a managed track (written into its file). Resolves to the reason when it couldn't be done. */
+    onRename?: (trackId: string, next: { title: string; artist: string }) => Promise<string | null>;
   } = $props();
+
+  // Renaming is offered when the track's file is Booth's own (a managed
+  // release, or a loose track Booth manages): its names live in that file.
+  let managed = $state(false);
+  let renaming = $state(false);
+  let renameProblem = $state<string | null>(null);
+  let draft = $state({ title: '', artist: '' });
+  $effect(() => {
+    const unit = release ? release.id : `track:${track.id}`;
+    managed = false; renaming = false; renameProblem = null;
+    fetch(`/api/takeover/release/${encodeURIComponent(unit)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st) => { if (st && unit === (release ? release.id : `track:${track.id}`)) managed = st.owned > 0 && st.inPlace === 0; })
+      .catch(() => {});
+  });
+  async function commitRename() {
+    const next = { title: draft.title.trim(), artist: draft.artist.trim() };
+    if (!next.title || !next.artist) { renameProblem = 'A track needs a title and an artist.'; return; }
+    if (next.title === track.title && next.artist === track.artist) { renaming = false; return; }
+    renameProblem = (await onRename?.(track.id, next)) ?? null;
+    if (!renameProblem) renaming = false;
+  }
+  const renameKeys = (e: KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') void commitRename();
+    if (e.key === 'Escape') renaming = false;
+  };
 
   /**
    * A tap saved here should show immediately rather than waiting for the pane
@@ -96,8 +126,23 @@
     </button>
   {/if}
 
-  <div class="title">{track.title}</div>
-  <div class="artist">{track.artist} · {durationLabel(track.duration_ms)}</div>
+  {#if renaming}
+    <!-- svelte-ignore a11y_autofocus -->
+    <input class="title rename-input" bind:value={draft.title} autofocus aria-label="Track title" onkeydown={renameKeys} />
+    <input class="artist rename-input" bind:value={draft.artist} aria-label="Track artist" onkeydown={renameKeys} />
+    <div class="rename-actions">
+      <button type="button" class="rename-save" onclick={() => void commitRename()}>Rename</button>
+      <button type="button" class="rename-cancel" onclick={() => (renaming = false)}>cancel</button>
+      <span class="rename-note">Written into its file.</span>
+    </div>
+    {#if renameProblem}<div class="rename-problem">{renameProblem}</div>{/if}
+  {:else if onRename && managed}
+    <button type="button" class="title title-edit" title="Rename (written into its file)" onclick={() => { draft = { title: track.title, artist: track.artist }; renaming = true; }}>{track.title}</button>
+    <div class="artist">{track.artist} · {durationLabel(track.duration_ms)}</div>
+  {:else}
+    <div class="title" title={onRename ? 'Let Booth manage this release to rename it' : undefined}>{track.title}</div>
+    <div class="artist">{track.artist} · {durationLabel(track.duration_ms)}</div>
+  {/if}
 
   {#if shownBpm}
     <!-- The detail pane is the one surface with room to answer "what can I mix
@@ -185,6 +230,14 @@
     line-height: 1.3;
   }
   .artist { color: var(--text-muted); font-size: 13px; margin-bottom: 14px; }
+  .title-edit { background: none; border: 0; padding: 0; text-align: left; font-family: inherit; cursor: text; border-bottom: 1px dashed transparent; display: block; }
+  .title-edit:hover { border-bottom-color: var(--text-subtle); }
+  .rename-input { display: block; width: 100%; background: var(--bg-input); border: 1px solid var(--accent); border-radius: 4px; padding: 1px 6px; font-family: inherit; outline: none; color: var(--text); margin-bottom: 4px; }
+  .rename-actions { display: flex; gap: 8px; align-items: baseline; margin-bottom: 12px; font-size: 12px; flex-wrap: wrap; }
+  .rename-save { font: inherit; font-size: 12px; cursor: pointer; border-radius: var(--radius); padding: 2px 8px; background: var(--bg-input); border: 1px solid var(--accent); color: var(--accent); }
+  .rename-cancel { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; text-decoration: underline; }
+  .rename-note { color: var(--text-subtle); font-size: 11px; }
+  .rename-problem { color: var(--danger); font-size: 12px; margin-bottom: 8px; }
   .tempo {
     background: var(--bg-raised);
     border: 1px solid var(--border);

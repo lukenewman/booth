@@ -921,6 +921,52 @@ export function createExplorerController() {
   }
 
   /**
+   * Rename a managed release: the names go into its files (BOO-112). A name
+   * that is the record's Discogs copy merges the two, and the release lives on
+   * under the surviving id, so each pane showing it reloads by that id and the
+   * merged-away row leaves the list. Returns the reason when it can't be done.
+   */
+  async function renameRelease(releaseId: string, next: { title: string; artist: string; year: number | null }): Promise<string | null> {
+    const res = await fetch(`/api/library/releases/${encodeURIComponent(releaseId)}/name`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+    if (!res.ok) return (await res.json().catch(() => null))?.error ?? 'Couldn’t rename.';
+    const { releaseId: id, mergedId } = (await res.json()) as { releaseId: string; mergedId: string | null };
+    const gone = new Set([releaseId, mergedId].filter((x): x is string => !!x && x !== id));
+    const detail = await (await fetch(`/api/library/releases/${encodeURIComponent(id)}`)).json();
+    const shown = (rid: string | undefined) => rid === releaseId || (!!rid && gone.has(rid)) || rid === id;
+    if (shown(detailData?.release?.id)) {
+      if (explorerState.id !== id) explorerState.setEntity(id);
+      detailData = detail;
+    }
+    if (plDetail?.kind === 'release' && shown(plDetail.data?.release?.id)) plDetail = { kind: 'release', data: detail };
+    listItems = listItems
+      .filter((it) => !gone.has(it.id))
+      .map((it) => (it.id === id ? { ...it, title: detail.release.title, artist: detail.release.artist } : it));
+    if (playlists.openPlaylist) void playlists.loadPlaylist(playlists.openPlaylist.id);
+    toast.show(mergedId ? 'Renamed, and merged with the Discogs copy' : 'Renamed', { kind: 'success' });
+    return null;
+  }
+
+  /** Rename a managed track (title and artist, written into its file). Returns the reason when it can't be done. */
+  async function renameTrack(trackId: string, next: { title: string; artist: string }): Promise<string | null> {
+    const res = await fetch(`/api/library/tracks/${encodeURIComponent(trackId)}/name`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+    if (!res.ok) return (await res.json().catch(() => null))?.error ?? 'Couldn’t rename.';
+    if (detailKind === 'track' && detailData?.track?.id === trackId) {
+      detailData = { ...detailData, track: { ...detailData.track, title: next.title, artist: next.artist } };
+    }
+    listItems = listItems.map((it) => (it.id === trackId ? { ...it, title: next.title, artist: next.artist } : it));
+    toast.show('Renamed', { kind: 'success' });
+    return null;
+  }
+
+  /**
    * Tag a release from the playlist view's detail pane (plDetail), which has
    * no queue to advance — save, then reload that pane.
    */
@@ -1030,5 +1076,7 @@ export function createExplorerController() {
     tagAndAdvance,
     tagPlaylistRelease,
     setReleaseCover,
+    renameRelease,
+    renameTrack,
   };
 }

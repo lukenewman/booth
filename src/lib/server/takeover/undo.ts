@@ -5,6 +5,7 @@ import { isUnder } from '../library/fileList';
 import { remapFindingFiles } from '../library/findings';
 import { listFolderSources } from '../library/folders';
 import { withLibraryLock } from '../library/lock';
+import { normalizeArtistName } from '../library/normalize';
 import type { FileTags } from '../library/tags';
 import { factsForTrack, TakeoverError } from './engine';
 import { tagDifferences, type TagDifference } from './rebuild';
@@ -19,12 +20,15 @@ import { tagDifferences, type TagDifference } from './rebuild';
  * facts on the track and are untouched.
  */
 
-interface CopyRow { trackId: string; copyId: string; copyPath: string; originalId: string; originalPath: string; originalFingerprint: string | null }
+interface CopyRow { trackId: string; copyId: string; copyPath: string; originalId: string; originalPath: string; originalFingerprint: string | null; copyTags: string | null; originalTags: string | null }
 
 function copiesOf(db: Database, releaseId: string): CopyRow[] {
   return db
     .prepare(
-      `SELECT t.id AS trackId, c.id AS copyId, c.path AS copyPath, o.id AS originalId, o.path AS originalPath, o.fingerprint AS originalFingerprint
+      `SELECT t.id AS trackId, c.id AS copyId, c.path AS copyPath, o.id AS originalId, o.path AS originalPath, o.fingerprint AS originalFingerprint,
+              c.tags AS copyTags,
+              -- What going back shows: the catalog's names for the original, else its own tags.
+              COALESCE((SELECT ce.names FROM catalog_entry ce WHERE ce.file_id = o.id AND ce.names IS NOT NULL LIMIT 1), o.tags) AS originalTags
          FROM track t
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
          JOIN audio_file c ON c.id = sl.external_id AND c.copy_of IS NOT NULL AND c.ownership = 'booth'
@@ -36,12 +40,38 @@ function copiesOf(db: Database, releaseId: string): CopyRow[] {
 
 export interface UndoPreview {
   files: { copy: string; original: string }[];
-  /** What exists only in the copies and goes with them. Empty until Booth writes edits into owned files (6b). */
+  /** Names that exist only in the copies (renames) and go back to the originals'. */
   lost: string[];
 }
 
 export function undoPreview(db: Database, releaseId: string): UndoPreview {
-  return { files: copiesOf(db, releaseId).map((r) => ({ copy: r.copyPath, original: r.originalPath })), lost: [] };
+  const rows = copiesOf(db, releaseId);
+  return { files: rows.map((r) => ({ copy: r.copyPath, original: r.originalPath })), lost: renamesIn(rows) };
+}
+
+/**
+ * What a rename changed: each copy's names against what going back shows
+ * (Music.app's names for the original, or the original's own tags for a
+ * folder's file), release names once, track names per track. A copy or
+ * original with no names on record says nothing.
+ */
+function renamesIn(rows: CopyRow[]): string[] {
+  const parse = (t: string | null): FileTags | null => { try { return t ? (JSON.parse(t) as FileTags) : null; } catch { return null; } };
+  const release = new Set<string>();
+  const tracks: string[] = [];
+  for (const r of [...rows].sort((a, b) => (parse(a.copyTags)?.trackNumber ?? 0) - (parse(b.copyTags)?.trackNumber ?? 0))) {
+    const c = parse(r.copyTags), o = parse(r.originalTags);
+    if (!c || !o || !Object.keys(c.booth ?? {}).length) continue;
+    const differs = (a: unknown, b: unknown) => a != null && b != null && String(a) !== String(b);
+    // Artists are one artist however they're spaced or cased (Booth matches them so), so only a real change counts.
+    const artistDiffers = (a: string | undefined, b: string | undefined) => differs(a, b) && normalizeArtistName(a!) !== normalizeArtistName(b!);
+    if (differs(c.album, o.album)) release.add(`album “${c.album}” → “${o.album}”`);
+    if (artistDiffers(c.albumArtist, o.albumArtist ?? o.artist)) release.add(`album artist “${c.albumArtist}” → “${o.albumArtist ?? o.artist}”`);
+    if (differs(c.year, o.year)) release.add(`year ${c.year} → ${o.year}`);
+    if (differs(c.title, o.title)) tracks.push(`“${c.title}” → “${o.title}”`);
+    if (artistDiffers(c.artist, o.artist)) tracks.push(`artist of “${c.title}”: “${c.artist}” → “${o.artist}”`);
+  }
+  return [...release, ...tracks];
 }
 
 export async function undoRelease(db: Database, deps: { fingerprint(path: string): Promise<string> }, releaseId: string, opts: { root: string }): Promise<void> {

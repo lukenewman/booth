@@ -23,7 +23,7 @@ import { setTrackStar, setTrackNote } from '../src/lib/server/library/annotation
 import { withLibraryLock } from '../src/lib/server/library/lock';
 import { writeTags } from '../src/lib/server/library/tag_writer';
 import { readTags } from '../src/lib/server/library/tags';
-import { flushOwnedWrites, queueMissingReleaseKeys, queueOwnedWrite } from '../src/lib/server/library/ownedWrites';
+import { flushOwnedWrites, queueOwnedWrite, queueStaleCopies } from '../src/lib/server/library/ownedWrites';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -137,21 +137,29 @@ const pending = () => (db.prepare(`SELECT COUNT(*) AS n FROM owned_write`).get()
   console.log('ok file row');
 }
 
-// --- 8. copies without a release key are queued for one ------------------------------------------
+// --- 8. copies whose tags disagree with Booth (no release key yet, a cut-off tempo) are queued -----
 {
   // The copy has its key now (written above); a second copy without one is queued, the first isn't.
   const bare = join(root, 'Artist/Album/05 Five.mp3');
   copyFileSync(files.original, bare);
+  await writeTags(bare, { dateAdded: '2020-01-01T00:00:00.000Z' }); // Booth's tags, as 6a wrote them: no release key
   db.prepare(`INSERT INTO audio_file (id, path, ownership, copy_of, tags, present) VALUES ('f-bare', ?, 'booth', 'f-original', ?, 1)`).run(bare, JSON.stringify(await readTags(bare)));
   collate(db, 'local', {
     releases: [{ externalId: 'itunes-album:rel', title: 'Album', artist: 'Artist', year: 2021 }],
     tracks: [...kinds.map(([k, title], i) => ({ externalId: `f-${k}`, durableId: true, title, artist: 'Artist', album: 'Album', position: String(i + 1), filePath: files[k], releaseExternalId: 'itunes-album:rel' })),
       { externalId: 'f-bare', durableId: true, title: 'Five', artist: 'Artist', album: 'Album', position: '5', filePath: bare, releaseExternalId: 'itunes-album:rel' }],
   });
-  const n = queueMissingReleaseKeys(db);
-  const queued = (db.prepare(`SELECT track_id FROM owned_write`).all() as { track_id: string }[]).map((r) => r.track_id);
+  let n = queueStaleCopies(db);
+  let queued = (db.prepare(`SELECT track_id FROM owned_write`).all() as { track_id: string }[]).map((r) => r.track_id);
   assert(queued.includes(idOf('Five')) && !queued.includes(idOf('One')), `only the copy without a key is queued, got ${n}: ${JSON.stringify(queued)}`);
-  console.log('ok release key backfill');
+  db.prepare(`DELETE FROM owned_write`).run();
+  // One's file says 122 where Booth shows rekordbox's 122.6.
+  db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'bpm', '122.6')`).run(idOf('One'));
+  db.prepare(`UPDATE audio_file SET tags = json_set(tags, '$.bpm', 122) WHERE id = 'f-copy'`).run();
+  n = queueStaleCopies(db);
+  queued = (db.prepare(`SELECT track_id FROM owned_write`).all() as { track_id: string }[]).map((r) => r.track_id);
+  assert(queued.includes(idOf('One')), `a copy whose tempo disagrees is queued, got ${n}: ${JSON.stringify(queued)}`);
+  console.log('ok stale copies queued');
 }
 
 console.log('PASS verify-owned-writes');

@@ -36,5 +36,6 @@
   onSaveTags={searchHit ? undefined : actions.onSaveTags}
   onRecord={searchHit ? undefined : actions.onRecord}
   onSetCover={searchHit ? undefined : actions.onSetCover}
+  onRename={searchHit ? undefined : actions.onRename}
   tappable={searchHit ? false : actions.tappable}
 />

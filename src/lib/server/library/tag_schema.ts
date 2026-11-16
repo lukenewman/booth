@@ -110,7 +110,8 @@ export function toTagWrite(facts: BoothTrackFacts): TagWrite {
   // Saying anything about the star means the note is Booth's to say too: a
   // cleared note with nothing to restore leaves no comment behind.
   else if (facts.starred !== undefined) remove.push('COMMENT');
-  if (facts.bpm !== undefined) write.bpm = facts.bpm;
+  // The tempo field holds whole numbers; a fractional tempo (rekordbox's) would be cut, not rounded.
+  if (facts.bpm !== undefined) write.bpm = Math.round(facts.bpm);
   if (facts.starred !== undefined) write.ratingStars = facts.starred ? 5 : 0;
   return write;
 }

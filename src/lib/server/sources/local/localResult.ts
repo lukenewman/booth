@@ -94,7 +94,18 @@ export async function buildLocalResult(
   const boothOffline = boothKept.length > 0;
   const offlineRows = [...folders.flatMap((f) => f.kept), ...boothKept];
 
-  const refsOf = (c: Catalog): CatalogRef[] => c.tracks.map((t) => ({ catalogId: t.catalogId, path: t.path }));
+  const refsOf = (c: Catalog): CatalogRef[] => {
+    const rel = new Map(c.releases.map((r) => [r.externalId, r]));
+    return c.tracks.map((t) => {
+      const r = t.track.releaseExternalId ? rel.get(t.track.releaseExternalId) : undefined;
+      const no = t.track.position != null ? Number.parseInt(t.track.position, 10) : NaN;
+      return {
+        catalogId: t.catalogId,
+        path: t.path,
+        names: { title: t.track.title, artist: t.track.artist, album: t.track.album, albumArtist: r?.artist, year: r?.year ?? undefined, trackNumber: Number.isFinite(no) ? no : undefined },
+      };
+    });
+  };
 
   let catalogMoves = 0;
   for (const c of catalogs) catalogMoves += applyCatalogMoves(db, c.id, refsOf(c));

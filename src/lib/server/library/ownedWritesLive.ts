@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { resolvedLibraryRoot } from '../sources/local/ingest_env';
-import { flushOwnedWrites, queueMissingReleaseKeys, queueOwnedWrite, queueReleaseOwnedWrite } from './ownedWrites';
+import { flushOwnedWrites, queueStaleCopies, queueOwnedWrite, queueReleaseOwnedWrite } from './ownedWrites';
 import { writeTags } from './tag_writer';
 import { readTags } from './tags';
 
@@ -27,11 +27,11 @@ export function writeReleaseSoon(db: Database, releaseId: string): void {
 
 const g = globalThis as typeof globalThis & { __boothOwnedWritesResumed?: boolean };
 
-/** At server start, once: copies made before the release key existed get one, and anything left queued is written. */
+/** At server start, once: managed copies that disagree with Booth are rewritten, along with anything left queued. */
 export function resumeOwnedWritesOnce(db: Database): void {
   if (g.__boothOwnedWritesResumed) return;
   g.__boothOwnedWritesResumed = true;
-  const n = queueMissingReleaseKeys(db);
-  if (n) console.log(`[owned-writes] ${n} managed cop${n === 1 ? 'y needs' : 'ies need'} a release key`);
+  const n = queueStaleCopies(db);
+  if (n) console.log(`[owned-writes] ${n} managed cop${n === 1 ? 'y is' : 'ies are'} out of date`);
   void flushOwnedWritesLive(db);
 }

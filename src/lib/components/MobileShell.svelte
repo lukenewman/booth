@@ -198,6 +198,7 @@
           recordDisabled={true}
           onSaveTags={c.tagAndAdvance}
           onSetCover={c.setReleaseCover}
+            onRename={c.renameRelease}
         />
       {:else if detailKind === 'track' && detailData}
         <TrackDetail
@@ -208,6 +209,7 @@
           bpm={detailData.bpm}
           sourceMeta={sourceMetaForDetail}
           onReleaseSelect={(id) => explorerState.setEntity(id)}
+          onRename={c.renameTrack}
         />
       {:else if detailKind === 'artist' && detailData}
         <ArtistDetail

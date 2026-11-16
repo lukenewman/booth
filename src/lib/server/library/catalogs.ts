@@ -14,7 +14,11 @@ import type { FileRow } from './fileList';
 export interface CatalogRef {
   catalogId: string;
   path: string;
+  /** What the catalog calls the file, kept so going back from a managed copy knows what it returns to. */
+  names?: CatalogNames;
 }
+
+export interface CatalogNames { title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; trackNumber?: number }
 
 /**
  * Before scanning: where a catalog lists a known id at a new location, carry
@@ -72,8 +76,8 @@ export function recordCatalogEntries(
 ): void {
   const stamp = new Date().toISOString();
   const upsert = db.prepare(
-    `INSERT INTO catalog_entry (catalog, catalog_id, file_id, location, seen_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(catalog, catalog_id) DO UPDATE SET file_id = excluded.file_id, location = excluded.location, seen_at = excluded.seen_at`,
+    `INSERT INTO catalog_entry (catalog, catalog_id, file_id, location, seen_at, names) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(catalog, catalog_id) DO UPDATE SET file_id = excluded.file_id, location = excluded.location, seen_at = excluded.seen_at, names = excluded.names`,
   );
   // Swept by id, not by timestamp: two runs inside one millisecond would
   // share a stamp and the sweep would keep listings that are gone.
@@ -82,7 +86,7 @@ export function recordCatalogEntries(
   db.transaction(() => {
     for (const r of refs) {
       const file = files.get(r.path);
-      if (file) upsert.run(catalog, r.catalogId, file.id, r.path, stamp);
+      if (file) upsert.run(catalog, r.catalogId, file.id, r.path, stamp, r.names ? JSON.stringify(r.names) : null);
     }
     for (const { catalog_id } of db.prepare(`SELECT catalog_id FROM catalog_entry WHERE catalog = ?`).all(catalog) as { catalog_id: string }[]) {
       if (!listed.has(catalog_id)) drop.run(catalog, catalog_id);

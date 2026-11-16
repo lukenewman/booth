@@ -2,10 +2,11 @@ import type { Database } from 'bun:sqlite';
 import { statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { factsForTrack } from '../takeover/engine';
+import { tagDifferences } from '../takeover/rebuild';
 import { withLibraryLock } from './lock';
 import { WRITABLE } from './migration';
 import type { writeTags as WriteTags } from './tag_writer';
-import type { readTags as ReadTags } from './tags';
+import type { FileTags, readTags as ReadTags } from './tags';
 
 /**
  * Edits to a managed release (star, note, vetted, tempo) written into its
@@ -87,17 +88,28 @@ export async function flushOwnedWrites(db: Database, deps: OwnedWriteDeps): Prom
   return out;
 }
 
-/** Managed copies made before the release key existed get one written. Returns how many were queued. */
-export function queueMissingReleaseKeys(db: Database): number {
-  const ids = (
-    db
-      .prepare(
-        `SELECT sl.entity_id AS id FROM audio_file c
-           JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
-          WHERE c.copy_of IS NOT NULL AND (c.tags IS NULL OR json_extract(c.tags, '$.booth.RELEASE_KEY') IS NULL)`,
-      )
-      .all() as { id: string }[]
-  ).map((r) => r.id);
-  queueOwnedWrite(db, ids);
-  return ids.length;
+/**
+ * Managed copies whose tags no longer say what Booth knows (made before the
+ * release key existed, a tempo written cut off, a rekordbox import since)
+ * get rewritten. Compared against each copy's cached tags, so nothing is read
+ * from disk. Returns how many were queued.
+ */
+export function queueStaleCopies(db: Database): number {
+  const rows = db
+    .prepare(
+      `SELECT sl.entity_id AS id, c.tags FROM audio_file c
+         JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
+        WHERE c.copy_of IS NOT NULL AND c.ownership = 'booth'`,
+    )
+    .all() as { id: string; tags: string | null }[];
+  const stale: string[] = [];
+  for (const r of rows) {
+    let tags: FileTags | null = null;
+    try { tags = r.tags ? (JSON.parse(r.tags) as FileTags) : null; } catch { tags = null; }
+    // A copy with no Booth tags at all (a WAV copied as it was) has nothing to bring up to date.
+    if (!tags || !Object.keys(tags.booth ?? {}).length) continue;
+    if (tagDifferences(factsForTrack(db, r.id), tags).length) stale.push(r.id);
+  }
+  queueOwnedWrite(db, stale);
+  return stale.length;
 }

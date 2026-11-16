@@ -134,6 +134,13 @@ for (const [name, codec] of [['clear.mp3', 'libmp3lame'], ['clear.m4a', 'aac'], 
   t = await readTags(path);
   check(`${name}: no note and nothing to restore: no comment`, t.comment ?? null, null);
 }
+// A fractional tempo (rekordbox's) is written rounded: the tempo field holds whole numbers, and a
+// truncated 122.6 would read back as 122 where Booth expects 123.
+{
+  const path = await tone('frac.mp3', 'libmp3lame');
+  await writeTags(path, { bpm: 122.6 });
+  check('a fractional tempo is written rounded', (await readTags(path)).bpm, 123);
+}
 // A write that says nothing about the star (the drop folder) leaves a file's own rating alone.
 {
   const path = await tone('keep-rating.mp3', 'libmp3lame');

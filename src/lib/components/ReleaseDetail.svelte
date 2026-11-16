@@ -69,6 +69,7 @@
     autoEditTags = false,
     stylesFilter = true,
     onSetCover,
+    onRename,
     tappable = true,
     onBpmSaved,
   }: {
@@ -102,11 +103,43 @@
     stylesFilter?: boolean;
     /** Set (a file) or clear (null) a hand-picked cover. Absent where covers can't be changed. */
     onSetCover?: (releaseId: string, file: File | null) => void;
+    /** Rename a managed release (written into its files). Resolves to the reason when it couldn't be done. Absent where releases can't be renamed. */
+    onRename?: (releaseId: string, next: { title: string; artist: string; year: number | null }) => Promise<string | null>;
     /** Empty BPM cells open a tap pad. Off for things that aren't library tracks (Discogs search hits). */
     tappable?: boolean;
     /** After a tapped BPM is saved, so a surface showing the same track elsewhere (a gig sketch) can refresh. */
     onBpmSaved?: (trackId: string, bpm: number) => void;
   } = $props();
+
+  // Renaming is offered on managed releases only: their names live in Booth's
+  // own files. TakeoverControl knows which this is and reports it.
+  let managed = $state(false);
+  let renaming = $state(false);
+  let renameProblem = $state<string | null>(null);
+  let draft = $state({ title: '', artist: '' });
+  $effect(() => {
+    release.id;
+    renaming = false;
+    renameProblem = null;
+    managed = false;
+  });
+  function startRename() {
+    draft = { title: release.title, artist: release.artist };
+    renameProblem = null;
+    renaming = true;
+  }
+  async function commitRename() {
+    const next = { title: draft.title.trim(), artist: draft.artist.trim(), year: release.year ?? null };
+    if (!next.title || !next.artist) { renameProblem = 'A release needs a title and an artist.'; return; }
+    if (next.title === release.title && next.artist === release.artist) { renaming = false; return; }
+    renameProblem = (await onRename?.(release.id, next)) ?? null;
+    if (!renameProblem) renaming = false;
+  }
+  const renameKeys = (e: KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') void commitRename();
+    if (e.key === 'Escape') renaming = false;
+  };
 
   let coverInput: HTMLInputElement | undefined = $state();
   let coverDropOver = $state(false);
@@ -289,14 +322,33 @@
   <PhotoViewer {photos} bind:index={photoIndex} title={release.title} />
   <div class="release-header">
     <div class="title-row">
-      <div class="title">{release.title}</div>
+      {#if renaming}
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="title title-input" bind:value={draft.title} autofocus aria-label="Release title" onkeydown={renameKeys} />
+      {:else if onRename && managed}
+        <button type="button" class="title title-edit" title="Rename (written into its files)" onclick={startRename}>{release.title}</button>
+      {:else if onRename}
+        <div class="title" title="Let Booth manage this release to rename it">{release.title}</div>
+      {:else}
+        <div class="title">{release.title}</div>
+      {/if}
       <!-- Inline with the title rather than stacked under the header: which
            sources contribute is an attribute of the release, and it reads as
            one fact alongside the name instead of a separate block. -->
       <SourceGrid present={sources.map((src) => src.source)} />
     </div>
-    <div class="artist">{release.artist}{release.year ? ` · ${release.year}` : ''}</div>
-    <TakeoverControl releaseId={release.id} />
+    {#if renaming}
+      <input class="artist artist-input" bind:value={draft.artist} aria-label="Release artist" onkeydown={renameKeys} />
+      <div class="rename-actions">
+        <button type="button" class="rename-save" onclick={() => void commitRename()}>Rename</button>
+        <button type="button" class="rename-cancel" onclick={() => (renaming = false)}>cancel</button>
+        <span class="rename-note">Written into its files; they stay where they are.</span>
+      </div>
+      {#if renameProblem}<div class="rename-problem">{renameProblem}</div>{/if}
+    {:else}
+      <div class="artist">{release.artist}{release.year ? ` · ${release.year}` : ''}</div>
+    {/if}
+    <TakeoverControl releaseId={release.id} onState={(st) => (managed = st.owned > 0 && st.inPlace === 0)} />
     {#if release.label || release.catno || release.country || release.format}
       <div class="release-meta">
         {[
@@ -693,6 +745,21 @@
     line-height: 1.3;
   }
   .release-header { margin-bottom: 14px; }
+  .title-edit {
+    background: none; border: 0; padding: 0; text-align: left; font-family: inherit;
+    cursor: text; border-bottom: 1px dashed transparent;
+  }
+  .title-edit:hover { border-bottom-color: var(--text-subtle); }
+  .title-input, .artist-input {
+    width: 100%; background: var(--bg-input); border: 1px solid var(--accent-border, var(--accent));
+    border-radius: 4px; padding: 1px 6px; font-family: inherit; outline: none; color: var(--text);
+  }
+  .artist-input { font-size: 12px; margin-top: 4px; }
+  .rename-actions { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; font-size: 12px; flex-wrap: wrap; }
+  .rename-save { font: inherit; font-size: 12px; cursor: pointer; border-radius: var(--radius); padding: 2px 8px; background: var(--bg-input); border: 1px solid var(--accent); color: var(--accent); }
+  .rename-cancel { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; text-decoration: underline; }
+  .rename-note { color: var(--text-subtle); font-size: 11px; }
+  .rename-problem { color: var(--danger); font-size: 12px; margin-top: 4px; }
   .artist {
     color: var(--text-muted);
     font-size: 13px;
