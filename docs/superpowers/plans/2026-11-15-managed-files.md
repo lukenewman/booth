@@ -71,7 +71,7 @@
   - `TagWrite.remove: string[]`: property keys to delete (`BOOTH_STARRED`, `BOOTH_VETTED`, `COMMENT`).
   - `TagWrite.ratingStars` is now always set: 5 when starred, 0 otherwise.
   - `BOOTH_KEYS.releaseKey = 'BOOTH_RELEASE_KEY'`.
-  - `factsForTrack(db, trackId)` additionally returns `releaseKey` (the release's local `source_link.external_id`), `restoreComment` (the original's cached `tags.comment`, if the track's file is a copy), and `bpm` = the tempo Booth shows (`resolveBpm` over the track's facets plus its tapped tempo), replacing `bpmAnalyzed`.
+  - `factsForTrack(db, trackId)` additionally returns `releaseKey` (the release's local `source_link.external_id`), `restoreComment` (the original's cached `tags.comment`, if the track's file is a copy), and `bpm` = the tempo Booth shows (`resolveBpm` over the track's facets plus its tapped tempo, whose precedence is rekordbox → Booth's analysis → Music.app tag → tap), replacing `bpmAnalyzed`. The file says what Booth shows; changing that order (e.g. letting a better analysis outrank rekordbox) is the analysis project's call, and files follow on their next write.
 
 - [ ] **Step 1: Write the failing test.** Append to `scripts/verify-tag-writer.ts`, before its final failure check, using the file's existing `tone()` helper and `check()`:
 
@@ -160,7 +160,7 @@ In `engine.ts` `factsForTrack`:
     .get(trackId) as { tags: string | null } | null;
   let restoreComment: string | undefined;
   try { restoreComment = original?.tags ? (JSON.parse(original.tags) as FileTags).comment || undefined : undefined; } catch { restoreComment = undefined; }
-  // The tempo Booth shows (rekordbox, then tapped, then analysed), not only the analysis.
+  // The tempo Booth shows (rekordbox, then analysis, then the tag, then a tap), not only the analysis.
   const tapped = db.prepare(`SELECT tapped_bpm FROM track WHERE id = ?`).get(trackId) as { tapped_bpm: number | null };
   const facetRows = db.prepare(`SELECT source, key, value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ?`).all(trackId) as FacetLike[];
   const shown = resolveBpm([...facetRows, ...tappedBpmFacets(tapped.tapped_bpm)]);
