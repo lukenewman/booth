@@ -52,6 +52,11 @@ export function importRekordbox(db: Database, xmlPath: string, tracks: Rekordbox
        -- rekordbox still names the original of a release Booth took over.
        SELECT o.path, sl.entity_id FROM audio_file o
          JOIN audio_file c ON c.copy_of = o.id AND c.excluded = 0
+         JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
+       UNION ALL
+       -- rekordbox still names a handed-over original's old path until it is relocated.
+       SELECT h.from_path, sl.entity_id FROM handover_file h
+         JOIN audio_file c ON c.copy_of = h.original_id AND c.excluded = 0
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id`,
     )
     .all() as { path: string; entity_id: string }[]) {
@@ -78,7 +83,8 @@ export function importRekordbox(db: Database, xmlPath: string, tracks: Rekordbox
     summary.matched++;
     if (t.grid.length) summary.withGrid++;
     if (t.cues.length) summary.withCues++;
-    factsByTrack.set(trackId, factsOf(t));
+    // Where rekordbox has the file: tells whether it was relocated to Booth's copy after hand-over.
+    factsByTrack.set(trackId, { ...factsOf(t), location: t.path });
   }
 
   const existing = db.prepare(`SELECT entity_id, key FROM source_facets WHERE entity_kind = 'track' AND source = ?`).all(SOURCE) as { entity_id: string; key: string }[];

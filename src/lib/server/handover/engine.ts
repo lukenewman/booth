@@ -124,3 +124,9 @@ export function recoverHandover(db: Database): number {
   }
   return rows.length;
 }
+
+/** Old path → kept path for every original handed over, keyed NFC: exports made before hand-over still list the old paths. */
+export function handedOverPaths(db: Database): Map<string, string> {
+  const rows = db.prepare(`SELECT from_path, kept_path FROM handover_file WHERE state = 'kept'`).all() as { from_path: string; kept_path: string }[];
+  return new Map(rows.map((r) => [r.from_path.normalize('NFC'), r.kept_path]));
+}

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { audioFingerprint } from '../library/fingerprint';
 import { listFolderSources } from '../library/folders';
-import { resolvedInboxRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
+import { resolvedInboxRoot, resolvedKeptRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
 import { listDestinations, markInterruptedRuns, MUSIC_APP_PLACE, namePlaces, runLibraryBackup, type BackupDeps, type BackupResult, type Place } from './library';
 
 /**
@@ -22,7 +22,7 @@ const state: RunnerState = (g.__boothBackup ??= { running: null, stopRequested: 
 
 /** Places the music lives: a destination inside one is refused, one on the same disk is flagged. */
 export function libraryRoots(db: Database): string[] {
-  return [join(homedir(), 'Music'), resolvedLibraryRoot(), resolvedInboxRoot(), join(homedir(), '.booth'), ...listFolderSources(db).map((f) => f.path)];
+  return [join(homedir(), 'Music'), resolvedLibraryRoot(), resolvedInboxRoot(), resolvedKeptRoot(), join(homedir(), '.booth'), ...listFolderSources(db).map((f) => f.path)];
 }
 
 /**
@@ -31,7 +31,8 @@ export function libraryRoots(db: Database): string[] {
  * (so adding a folder never renames an earlier one's copies).
  */
 export function backupPlaces(db: Database): Place[] {
-  const fixed: Place[] = [{ name: 'Booth', path: resolvedLibraryRoot() }, { name: 'Booth Inbox', path: resolvedInboxRoot() }, MUSIC_APP_PLACE];
+  // Handed-over originals keep their own place, so moving them there doesn't copy them again under "Other".
+  const fixed: Place[] = [{ name: 'Booth', path: resolvedLibraryRoot() }, { name: 'Booth Inbox', path: resolvedInboxRoot() }, { name: 'Kept Originals', path: resolvedKeptRoot() }, MUSIC_APP_PLACE];
   return [...fixed, ...namePlaces(listFolderSources(db), [...fixed.map((f) => f.name), 'Other'])];
 }
 

@@ -6,6 +6,7 @@ import type { SourceRelease, SourceTrack } from '../types';
 import { DATE_ADDED_KEY } from './date_overlay';
 import { ingestedFromFiles } from './ingest';
 import { restoreOrphanedCopies } from '../../library/findings';
+import { handedOverPaths } from '../../handover/engine';
 
 /**
  * The local source's result, built from the file list.
@@ -75,7 +76,13 @@ export async function buildLocalResult(
     if (!s) { s = known.get(k) ?? path; chosen.set(k, s); }
     return s;
   };
-  const catalogs = input.catalogs.map((c) => ({ ...c, tracks: c.tracks.map((t) => ({ ...t, path: canon(t.path) })) }));
+  // A handed-over original lives in the kept folder now, but an export made
+  // before hand-over still lists its old path. Read that as the original, so
+  // the track resolves to Booth's copy as before; a new row for the old path
+  // would be a phantom missing file and a second claim on the track.
+  const handedOver = handedOverPaths(db);
+  const viaHandover = (path: string) => handedOver.get(path.normalize('NFC')) ?? path;
+  const catalogs = input.catalogs.map((c) => ({ ...c, tracks: c.tracks.map((t) => ({ ...t, path: canon(viaHandover(t.path)) })) }));
   const boothFiles = input.boothFiles.map(canon);
   // A folder that can't be read is offline. So is one that reads as empty
   // while tracks still come from it: an empty mount point (drive not
