@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { factsForTrack } from '../takeover/engine';
 import { tagDifferences } from '../takeover/rebuild';
+import { folderIsReadable } from './folders';
 import { withLibraryLock } from './lock';
 import { WRITABLE } from './migration';
 import type { BoothTrackFacts } from './tag_schema';
@@ -66,8 +67,21 @@ export async function refreshFileRow(db: Database, fileId: string, path: string,
   db.prepare(`UPDATE audio_file SET size = ?, mtime_ms = ?, tags = ? WHERE id = ?`).run(st.size, Math.floor(st.mtimeMs), JSON.stringify(tags), fileId);
 }
 
-export async function flushOwnedWrites(db: Database, deps: OwnedWriteDeps): Promise<{ written: number; skipped: number; failed: { trackId: string; error: string }[] }> {
-  const out = { written: 0, skipped: 0, failed: [] as { trackId: string; error: string }[] };
+export async function flushOwnedWrites(db: Database, deps: OwnedWriteDeps): Promise<{ written: number; skipped: number; failed: { trackId: string; error: string }[]; offline?: true }> {
+  const out: { written: number; skipped: number; failed: { trackId: string; error: string }[]; offline?: true } = { written: 0, skipped: 0, failed: [] };
+  // Booth's folder unplugged (an external drive): everything waits, untouched,
+  // for it to come back. Writing now would fail every file and use up its tries,
+  // and its copies would read as "not Booth's to write" and be dropped.
+  const waitingOnCopies = db
+    .prepare(
+      `SELECT 1 FROM owned_write w JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = w.track_id
+         JOIN audio_file f ON f.id = sl.external_id WHERE f.ownership = 'booth' LIMIT 1`,
+    )
+    .get();
+  if (waitingOnCopies && !folderIsReadable(deps.root)) {
+    out.offline = true;
+    return out;
+  }
   await withLibraryLock(async () => {
     const rows = db.prepare(`SELECT track_id, attempts, queued_at FROM owned_write ORDER BY queued_at`).all() as { track_id: string; attempts: number; queued_at: string }[];
     const fileOf = db.prepare(
@@ -140,4 +154,23 @@ export function fileWriteStatus(db: Database, gaveUp: { trackId: string; error: 
   const titleOf = db.prepare(`SELECT title FROM track WHERE id = ?`);
   const failed = [...waiting, ...gaveUp].map((f) => ({ ...f, title: (titleOf.get(f.trackId) as { title: string } | null)?.title ?? 'a track no longer in the library' }));
   return { pending, failed };
+}
+
+const watch = globalThis as typeof globalThis & { __boothFolderWatch?: ReturnType<typeof setInterval> | null };
+
+/**
+ * Call `onBack` once, as soon as Booth's folder can be read again (an external
+ * drive plugged back in). One watch at a time; a new call replaces the last.
+ */
+export function whenFolderReturns(root: string, onBack: () => void, everyMs = 30_000): void {
+  if (watch.__boothFolderWatch) clearInterval(watch.__boothFolderWatch);
+  watch.__boothFolderWatch = null;
+  const check = () => {
+    if (!folderIsReadable(root)) return false;
+    if (watch.__boothFolderWatch) clearInterval(watch.__boothFolderWatch);
+    watch.__boothFolderWatch = null;
+    onBack();
+    return true;
+  };
+  if (!check()) watch.__boothFolderWatch = setInterval(check, everyMs);
 }

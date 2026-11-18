@@ -23,7 +23,7 @@ import { setTrackStar, setTrackNote } from '../src/lib/server/library/annotation
 import { withLibraryLock } from '../src/lib/server/library/lock';
 import { writeTags } from '../src/lib/server/library/tag_writer';
 import { readTags } from '../src/lib/server/library/tags';
-import { fileWriteStatus, flushOwnedWrites, queueOwnedWrite, queueStaleCopies, refreshFileRow } from '../src/lib/server/library/ownedWrites';
+import { whenFolderReturns, fileWriteStatus, flushOwnedWrites, queueOwnedWrite, queueStaleCopies, refreshFileRow } from '../src/lib/server/library/ownedWrites';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -245,6 +245,36 @@ const pending = () => (db.prepare(`SELECT COUNT(*) AS n FROM owned_write`).get()
   st = fileWriteStatus(db, []);
   assert(st.pending === 0 && st.failed.length === 0, `saved, got ${JSON.stringify(st)}`);
   console.log('ok file write status');
+}
+
+// --- 15. Booth's folder unplugged: edits wait without using up their tries, and go in when it's back (BOO-118) --
+{
+  db.prepare(`DELETE FROM owned_write`).run();
+  const id = idOf('One (Discogs)');
+  setTrackNote(db, id, 'while unplugged'); queueOwnedWrite(db, [id]);
+  let r = await flushOwnedWrites(db, { ...deps, root: join(tmp, 'Unplugged') });
+  const row = db.prepare(`SELECT attempts FROM owned_write WHERE track_id = ?`).get(id) as { attempts: number } | null;
+  assert(r.offline === true && r.written === 0 && r.failed.length === 0 && row?.attempts === 0, `waits, no try used; got ${JSON.stringify(r)} ${JSON.stringify(row)}`);
+  r = await flushOwnedWrites(db, deps);
+  assert(!r.offline && r.written === 1 && pending() === 0 && (await readTags(files.copy)).comment === 'while unplugged', `written once it's back; got ${JSON.stringify(r)}`);
+  // Only Booth's own copies wait: an edit to a file read in place is dropped as before, folder or no folder.
+  queueOwnedWrite(db, [idOf('Two')]);
+  r = await flushOwnedWrites(db, { ...deps, root: join(tmp, 'Unplugged') });
+  assert(!r.offline && r.skipped === 1 && pending() === 0, `nothing of Booth's waiting: nothing waits; got ${JSON.stringify(r)}`);
+  console.log('ok waits for the folder');
+  // Plugging the drive back in is noticed without a restart.
+  const later = join(tmp, 'Plugged-in-later');
+  let back = 0;
+  whenFolderReturns(later, () => { back++; }, 20);
+  await Bun.sleep(80);
+  assert(back === 0, 'nothing while it is away');
+  mkdirSync(later);
+  await Bun.sleep(80);
+  assert(back === 1, `noticed once when it returns, got ${back}`);
+  whenFolderReturns(later, () => { back++; }, 20);
+  await Bun.sleep(40);
+  assert(back === 2, 'already there: straight away');
+  console.log('ok notices the folder coming back');
 }
 
 console.log('PASS verify-owned-writes');

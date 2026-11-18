@@ -17,7 +17,7 @@
     resumable: { runId: string; pending: number } | null;
     owned: { releaseId: string; title: string; artist: string; files: number; loose?: true }[];
     /** Are your changes saved in Booth's files: how many are waiting, which couldn't be saved. */
-    fileWrites: { pending: number; failed: { title: string; error: string }[] };
+    fileWrites: { pending: number; offline: boolean; failed: { title: string; error: string }[] };
   }
 
   let status = $state<Status | null>(null);
@@ -31,7 +31,7 @@
   async function load() {
     try { status = await fetch('/api/takeover').then((r) => r.json()); } catch { /* keep the last */ }
     if (timer) clearTimeout(timer);
-    if (status?.running || status?.fileWrites.pending) timer = setTimeout(() => void load(), 1500);
+    if (status?.running || status?.fileWrites.pending) timer = setTimeout(() => void load(), status.fileWrites.offline && !status.running ? 10_000 : 1500);
   }
 
   async function draw() {
@@ -120,7 +120,9 @@
     <div class="row"><button class="button secondary" onclick={draw}>{status.owned.length ? 'Let Booth manage a few more…' : `Try it on a few releases…`}</button></div>
     {#if status.owned.length}
       <div class="owned-head muted">{[ownedReleases ? plural(ownedReleases, 'release', 'releases') : '', ownedTracks ? plural(ownedTracks, 'track', 'tracks') : ''].filter(Boolean).join(' and ')} managed by Booth</div>
-      {#if status.fileWrites.failed.length}
+      {#if status.fileWrites.offline && status.fileWrites.pending}
+        <div class="check problem">Booth’s folder can’t be reached right now. Is its drive plugged in? Your changes will be saved into {plural(status.fileWrites.pending, 'file', 'files')} when it’s back.</div>
+      {:else if status.fileWrites.failed.length}
         {@const failed = status.fileWrites.failed}
         <div class="check problem">Couldn’t save your changes into {plural(failed.length, 'file', 'files')}. Booth tries again after your next edit or a restart.
           {#each failed.slice(0, 5) as f}<span class="sub">{f.title}: {f.error}</span>{/each}</div>
