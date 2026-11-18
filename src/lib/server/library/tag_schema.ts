@@ -106,6 +106,17 @@ export function toTagWrite(facts: BoothTrackFacts): TagWrite {
   const remove: string[] = [];
   if (facts.starred) put(BOOTH_KEYS.starred, '1'); else if (facts.starred === false) remove.push(BOOTH_KEYS.starred);
   if (facts.vetted) put(BOOTH_KEYS.vetted, '1'); else if (facts.vetted === false) remove.push(BOOTH_KEYS.vetted);
+  // A write that states the star states everything Booth knows (an edit, the
+  // startup check): a field Booth no longer knows comes off the file, or the
+  // check would find it out of date at every start and never fix it.
+  if (facts.starred !== undefined) {
+    const known: [string, string | undefined][] = [
+      [BOOTH_KEYS.dateAdded, facts.dateAdded], [BOOTH_KEYS.dateAddedReported, facts.dateAddedReported],
+      [BOOTH_KEYS.dateAddedOrigin, facts.dateAddedOrigin], [BOOTH_KEYS.discogsReleaseId, facts.discogsReleaseId],
+      [BOOTH_KEYS.origin, facts.origin],
+    ];
+    for (const [key, value] of known) if (!value) remove.push(key);
+  }
 
   const write: TagWrite = { custom, remove };
   if (facts.names) write.names = facts.names;

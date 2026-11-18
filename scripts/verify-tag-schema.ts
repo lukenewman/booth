@@ -55,7 +55,8 @@ check('rip provenance', facts.custom[BOOTH_KEYS.origin], 'vinyl');
 
 // Absent facts must not write empty fields — an empty tag is worse than none.
 check('nothing set writes nothing', toTagWrite({}), { custom: {}, remove: [] });
-check('false flags are removed from the file', toTagWrite({ starred: false, vetted: false }), { custom: {}, remove: ['BOOTH_STARRED', 'BOOTH_VETTED', 'COMMENT'], ratingStars: 0 });
+// A write that states the star states everything: what Booth doesn't know comes off the file.
+check('false flags are removed from the file', toTagWrite({ starred: false, vetted: false }), { custom: {}, remove: ['BOOTH_STARRED', 'BOOTH_VETTED', 'BOOTH_DATE_ADDED', 'BOOTH_DATE_ADDED_REPORTED', 'BOOTH_DATE_ADDED_ORIGIN', 'BOOTH_DISCOGS_RELEASE_ID', 'BOOTH_ORIGIN', 'COMMENT'], ratingStars: 0 });
 
 // The star is carried twice on purpose: the standard field is what rekordbox
 // reads, the Booth field is what survives a rebuild on M4A (where the standard

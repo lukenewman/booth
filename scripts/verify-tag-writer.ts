@@ -15,6 +15,7 @@ import { writeTags, TagWriteError } from '../src/lib/server/library/tag_writer';
 import { audioFingerprint } from '../src/lib/server/library/fingerprint';
 import { readTags } from '../src/lib/server/library/tags';
 import { hasFfmpeg } from '../src/lib/server/analysis/decode';
+import { tagDifferences } from '../src/lib/server/takeover/rebuild';
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -140,6 +141,21 @@ for (const [name, codec] of [['clear.mp3', 'libmp3lame'], ['clear.m4a', 'aac'], 
   const path = await tone('frac.mp3', 'libmp3lame');
   await writeTags(path, { bpm: 122.6 });
   check('a fractional tempo is written rounded', (await readTags(path)).bpm, 123);
+}
+// A whole-state write (one that states the star) removes the Booth fields Booth no longer
+// knows: a copy once wrongly labelled a download must lose the label, or the startup check
+// finds it out of date at every start and rewrites it without ever fixing it (2026-11-18).
+// Every field the check compares has to be removable this way.
+{
+  const path = await tone('forget.mp3', 'libmp3lame');
+  await writeTags(path, { starred: true, origin: 'download', dateAdded: '2021-01-01T00:00:00Z', dateAddedReported: '2021-01-01T00:00:00Z', dateAddedOrigin: 'reported', discogsReleaseId: '123', releaseKey: 'itunes-album:abc' });
+  const facts = { starred: true, releaseKey: 'itunes-album:abc' };
+  await writeTags(path, facts);
+  const t = await readTags(path);
+  check('a whole-state write removes an origin, dates and Discogs link Booth no longer knows', [t.booth.ORIGIN, t.booth.DATE_ADDED, t.booth.DATE_ADDED_REPORTED, t.booth.DATE_ADDED_ORIGIN, t.booth.DISCOGS_RELEASE_ID].map((v) => v ?? null), [null, null, null, null, null]);
+  check('...and the file then agrees with Booth', tagDifferences(facts, t), []);
+  await writeTags(path, { dateAdded: '2022-02-02T00:00:00Z' });
+  check('a write that says nothing about the star leaves other fields alone', (await readTags(path)).booth.RELEASE_KEY, 'itunes-album:abc');
 }
 // A write that says nothing about the star (the drop folder) leaves a file's own rating alone.
 {
