@@ -57,10 +57,17 @@ function autoSyncAll() {
  * stops syncing forever. This adds the recurring pass, alongside the boot
  * hook rather than replacing it, so a restart still syncs immediately.
  */
+// A dev reload re-runs this module with fresh variables, but the old interval
+// keeps firing. Left alone, each reload added a scheduler, and after a session
+// of edits a tick fired seven Discogs syncs at once into the rate limit. The
+// timer lives on globalThis so a reload replaces it instead.
+const g = globalThis as typeof globalThis & { __boothSyncTimer?: ReturnType<typeof setInterval> };
 let schedulerStarted = false;
 function startScheduledSync() {
   if (schedulerStarted) return;
   schedulerStarted = true;
+  if (g.__boothSyncTimer) clearInterval(g.__boothSyncTimer);
+  g.__boothSyncTimer = undefined;
 
   const minutes = parseIntervalMinutes(env.BOOTH_SYNC_INTERVAL_MINUTES);
   if (minutes === 0) {
@@ -85,6 +92,7 @@ function startScheduledSync() {
   });
 
   const timer = setInterval(() => void scheduler.tick(), minutes * 60_000);
+  g.__boothSyncTimer = timer;
   // Cast rather than call directly: `setInterval` resolves to the DOM overload
   // (returning `number`) in some type configurations, and `unref` is Bun/Node
   // only. The timer must not be what keeps the process alive.

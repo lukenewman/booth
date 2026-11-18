@@ -30,8 +30,10 @@ export async function syncDiscogsCollection(): Promise<SyncResult> {
   const folderId = env.DISCOGS_FOLDER_ID ?? '0'; // 0 = "all" folder for collection ids
   const username = await getUsername();
   const releases: SourceRelease[] = [];
-  // Aggregate instances per release (collection allows duplicates).
+  // Aggregate instances per release (collection allows duplicates), keeping the
+  // last item seen for each — its basic_information is equivalent for our fields.
   const instancesByRelease = new Map<number, number[]>();
+  const lastSeen = new Map<number, DiscogsCollectionItem>();
 
   let page = 1;
   while (true) {
@@ -44,25 +46,9 @@ export async function syncDiscogsCollection(): Promise<SyncResult> {
       const instances = instancesByRelease.get(id) ?? [];
       instances.push(item.instance_id);
       instancesByRelease.set(id, instances);
+      lastSeen.set(id, item);
     }
 
-    if (page >= (data.pagination?.pages ?? 1)) break;
-    page++;
-  }
-
-  // Now build a single SourceRelease per unique release id (using the most recent
-  // basic_information). Re-walk if needed; for now, simplest is to fetch by id...
-  // but we already have basic_information from the loop above. Let's keep it from
-  // the *last* item we saw (simpler, results are equivalent for our fields).
-  const lastSeen = new Map<number, DiscogsCollectionItem>();
-  page = 1;
-  while (true) {
-    const data = (await discogsFetch(
-      `/users/${encodeURIComponent(username)}/collection/folders/${folderId}/releases?per_page=100&page=${page}`,
-    )) as DiscogsCollectionPage;
-    for (const item of data.releases ?? []) {
-      lastSeen.set(item.basic_information.id, item);
-    }
     if (page >= (data.pagination?.pages ?? 1)) break;
     page++;
   }

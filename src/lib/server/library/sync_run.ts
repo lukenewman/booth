@@ -90,7 +90,10 @@ export interface SyncRunRow {
   error: string | null;
 }
 
-const inFlight = new Map<string, Promise<SyncRunRow>>();
+// On globalThis so a dev reload of this module still sees runs started by the
+// previous copy; otherwise every reload's boot sync stacks a second run.
+const g = globalThis as typeof globalThis & { __boothSyncInFlight?: Map<string, Promise<SyncRunRow>> };
+const inFlight = (g.__boothSyncInFlight ??= new Map<string, Promise<SyncRunRow>>());
 
 /**
  * Run one source's sync end-to-end (adapter.sync → collate) and log the
