@@ -20,9 +20,9 @@ import { tagDifferences, type TagDifference } from './rebuild';
  * facts on the track and are untouched.
  */
 
-interface CopyRow { trackId: string; copyId: string; copyPath: string; originalId: string; originalPath: string; originalFingerprint: string | null; copyTags: string | null; originalTags: string | null }
+export interface CopyRow { trackId: string; copyId: string; copyPath: string; originalId: string; originalPath: string; originalFingerprint: string | null; copyTags: string | null; originalTags: string | null }
 
-function copiesOf(db: Database, releaseId: string): CopyRow[] {
+export function copiesOf(db: Database, releaseId: string): CopyRow[] {
   const [where, param] = unitFilter(releaseId);
   return db
     .prepare(
