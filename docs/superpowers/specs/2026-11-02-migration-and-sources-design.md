@@ -142,7 +142,7 @@ Every fact on a track has one owner, a source or Booth. Booth shows and exports 
 | | Relocate | Retire |
 |---|---|---|
 | rekordbox | Guided missing-file search pointed at Booth's folder; keeps cues and grids (re-importing would lose them). Try on a copy of rekordbox's library or a small batch first. | Booth stops importing and owns rekordbox's facts. rekordbox shows those tracks as missing, as expected. |
-| Music.app | No bulk relocate: remove and re-add the batch. Its play counts and playlist membership are lost in Music.app (Booth keeps both). iCloud Music Library changes this; the wizard asks. | Likely default for anyone who doesn't sync an iPhone. |
+| Music.app | ~~No bulk relocate: remove and re-add the batch.~~ **Tested 2026-11-18:** Booth repoints each track by script (AppleScript `set location`), keeping play counts, ratings and playlists; no remove-and-re-add. Music.app follows files moved on the same disk, so moving originals aside doesn't detach it; the script does. iCloud Music Library untested (see the experiments doc). | Likely default for anyone who doesn't sync an iPhone. |
 
 **Deleting originals** is offered (never done automatically) only when both hold:
 1. **A holding period has passed** since the release was cut over: 30 days by default, adjustable.
@@ -181,9 +181,11 @@ Keeping the originals forever is a valid choice. Undo for a release lasts as lon
 ## Unknowns to test first
 
 Each is a small test on a copy of the app's library, before the cutover is built on it:
-- Does rekordbox's missing-file search keep cues and grids in every case, including when the folder layout differs?
-- Can Music.app relocate anything in bulk, or is remove-and-re-add the only path?
-- What does iCloud Music Library do on a re-add?
+- Does rekordbox's missing-file search keep cues and grids in every case, including when the folder layout differs? **Yes** (2026-11-18), including a different file name.
+- Can Music.app relocate anything in bulk, or is remove-and-re-add the only path? **Not by hand, but a script repoints each track and keeps everything** (2026-11-18).
+- What does iCloud Music Library do on a re-add? **Not tested** (Sync Library off for Luke); the script avoids re-adding.
+
+Results: `docs/superpowers/experiments/2026-11-15-handover-experiments.md`.
 
 ## Build order and verification
 

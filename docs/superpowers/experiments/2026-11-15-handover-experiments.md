@@ -62,3 +62,16 @@ Rename the folder back afterwards. If Music.app is now pointing at the copies, t
 2. If on, and only if experiment 2 showed that remove-and-re-add is the only way: pick one throwaway track you don't care about that's in a playlist. Remove it from the library (not the file), then add Booth's copy of it. Watch what happens on Mac and phone over the next few minutes: does it duplicate, disappear, stay in the playlist, or get re-matched?
 
 **Report:** whether Sync Library is on, and if you ran step 2, what happened on both devices.
+
+---
+
+## Results (2026-11-18, Luke's library, Family Dinner EP)
+
+**1. rekordbox relocates cleanly.** rekordbox only offers Relocate for a track it can't find, so the originals have to go missing first (folder renamed). Relocating one track by hand (A) and the rest with Auto Relocate pointed at `~/Music/Booth` (B) kept hot and memory cues, grids, BPM and key, play counts and playlist membership on all four. A copy with a different file name (C) was still found, with cues and grid intact. Booth's tags in the copy don't make rekordbox treat it as a new track. **Guide: relocate.**
+
+**2. Music.app: no bulk relocate by hand, but a script works.**
+- Music.app follows a file that's renamed or moved on the same disk (it keeps a reference to the file itself, not just its path). Renaming the album folder left the tracks playing. Moving originals aside on the same disk therefore doesn't make Music.app let go of them; the folder had to leave the disk.
+- Locate on one missing track offered to find the others in that folder and found none, though Booth's copies have the same names and layout. It most likely wants files identical to the originals.
+- **Setting a track's location by AppleScript works** (`set location of t to POSIX file "…"`): Ligament pointed at Booth's copy, played from it, and kept its play count, rating and playlists. No files had to move. **Guide: Booth repoints Music.app itself, track by track.**
+
+**3. iCloud Music Library: off** (no Sync Library option, which appears only with Apple Music or iTunes Match). Not tested with it on; repointing by script doesn't remove and re-add tracks, so the iCloud risks in the remove-and-re-add path don't arise, but that is unverified for people who have it on.
