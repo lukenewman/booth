@@ -130,3 +130,13 @@ export function handedOverPaths(db: Database): Map<string, string> {
   const rows = db.prepare(`SELECT from_path, kept_path FROM handover_file WHERE state = 'kept'`).all() as { from_path: string; kept_path: string }[];
   return new Map(rows.map((r) => [r.from_path.normalize('NFC'), r.kept_path]));
 }
+
+const once = globalThis as typeof globalThis & { __boothHandoverRecovered?: boolean };
+
+/** Once per server (the start-up hook runs on every request). */
+export function recoverHandoverOnce(db: Database): void {
+  if (once.__boothHandoverRecovered) return;
+  once.__boothHandoverRecovered = true;
+  const n = recoverHandover(db);
+  if (n) console.log(`[handover] resolved ${n} original${n === 1 ? '' : 's'} left mid-move`);
+}

@@ -6,6 +6,7 @@
    */
   import { onDestroy } from 'svelte';
   import ManagedWhy from './ManagedWhy.svelte';
+  import HandoverControl from './HandoverControl.svelte';
 
   let { releaseId, onState }: { releaseId: string; onState?: (s: { owned: number; inPlace: number }) => void } = $props();
 
@@ -83,6 +84,7 @@
     {/if}
     {#if problem}<span class="problem">{problem}</span>{/if}
     {#if showWhy}<div class="why-box"><ManagedWhy /></div>{/if}
+    {#if s.owned && !s.inPlace}<div class="why-box"><HandoverControl unit={releaseId} /></div>{/if}
   </div>
 {/if}
 
