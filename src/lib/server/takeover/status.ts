@@ -8,7 +8,8 @@ export interface TakeoverStatus {
   /** A stopped run with releases left to do. */
   resumable: { runId: string; pending: number } | null;
   /** Releases whose files are Booth's copies now, newest first. */
-  owned: { releaseId: string; title: string; artist: string; files: number }[];
+  /** Releases, and loose tracks (`track:<id>`, `loose`), Booth manages. */
+  owned: { releaseId: string; title: string; artist: string; files: number; loose?: true }[];
 }
 
 export function takeoverStatus(db: Database): TakeoverStatus {
@@ -25,7 +26,7 @@ export function takeoverStatus(db: Database): TakeoverStatus {
     const done = (db.prepare(`SELECT COUNT(*) AS n FROM takeover_release WHERE run_id = ? AND state = 'done'`).get(run.id) as { n: number }).n;
     status.lastRun = { runId: run.id, state: run.state, finishedAt: run.finished_at, done, failed, error: run.error };
   }
-  status.owned = db
+  const owned = db
     .prepare(
       `SELECT r.id AS releaseId, r.title, a.name AS artist, COUNT(*) AS files, MAX(c.first_seen_at) AS at
          FROM audio_file c
@@ -34,9 +35,19 @@ export function takeoverStatus(db: Database): TakeoverStatus {
          JOIN release r ON r.id = t.release_id
          JOIN artist a ON a.id = r.artist_id
         WHERE c.copy_of IS NOT NULL
-        GROUP BY r.id ORDER BY at DESC`,
+        GROUP BY r.id
+       UNION ALL
+       -- A managed track with no release is its own unit.
+       SELECT 'track:' || t.id, t.title, a.name, 1, c.first_seen_at
+         FROM audio_file c
+         JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
+         JOIN track t ON t.id = sl.entity_id
+         JOIN artist a ON a.id = t.artist_id
+        WHERE c.copy_of IS NOT NULL AND t.release_id IS NULL
+        ORDER BY at DESC`,
     )
-    .all() as TakeoverStatus['owned'];
+    .all() as (TakeoverStatus['owned'][number] & { at: string })[];
+  status.owned = owned.map(({ at: _at, ...o }) => (o.releaseId.startsWith('track:') ? { ...o, loose: true as const } : o));
   return status;
 }
 

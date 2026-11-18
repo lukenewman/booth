@@ -15,7 +15,8 @@
     running: { sample: boolean; releasesTotal: number; releasesDone: number; bytesTotal: number; bytesDone: number } | null;
     lastRun: { state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
     resumable: { runId: string; pending: number } | null;
-    owned: { releaseId: string; title: string; artist: string; files: number }[];
+    owned: { releaseId: string; title: string; artist: string; files: number; loose?: true }[];
+    managedCheck: { checkedAt: string; outOfDate: number; written: number; skipped: number; failed: { title: string; error: string }[] } | 'running' | null;
   }
 
   let status = $state<Status | null>(null);
@@ -29,7 +30,7 @@
   async function load() {
     try { status = await fetch('/api/takeover').then((r) => r.json()); } catch { /* keep the last */ }
     if (timer) clearTimeout(timer);
-    if (status?.running) timer = setTimeout(() => void load(), 1500);
+    if (status?.running || status?.managedCheck === 'running') timer = setTimeout(() => void load(), 1500);
   }
 
   async function draw() {
@@ -63,13 +64,17 @@
 
   async function undo(releaseId: string) {
     busy = true;
-    const res = await fetch(`/api/takeover/release/${releaseId}`, { method: 'DELETE' });
+    const res = await fetch(`/api/takeover/release/${encodeURIComponent(releaseId)}`, { method: 'DELETE' });
     busy = false;
     undoing = null;
     problem = res.ok ? null : ((await res.json()).error ?? 'Couldn’t go back.');
     await load();
   }
 
+  const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const ownedReleases = $derived(status?.owned.filter((o) => !o.loose).length ?? 0);
+  const ownedTracks = $derived(status?.owned.filter((o) => o.loose).length ?? 0);
   const sampleBytes = $derived(sample?.releases.reduce((n, r) => n + r.bytes, 0) ?? 0);
   onMount(() => { void load(); return () => { if (timer) clearTimeout(timer); }; });
 </script>
@@ -114,12 +119,25 @@
     {/if}
     <div class="row"><button class="button secondary" onclick={draw}>{status.owned.length ? 'Let Booth manage a few more…' : `Try it on a few releases…`}</button></div>
     {#if status.owned.length}
-      <div class="owned-head muted">{status.owned.length} release{status.owned.length === 1 ? '' : 's'} managed by Booth</div>
+      <div class="owned-head muted">{[ownedReleases ? plural(ownedReleases, 'release', 'releases') : '', ownedTracks ? plural(ownedTracks, 'track', 'tracks') : ''].filter(Boolean).join(' and ')} managed by Booth</div>
+      {#if status.managedCheck === 'running'}
+        <div class="check muted">Checking Booth’s files match the library…</div>
+      {:else if status.managedCheck}
+        {@const c = status.managedCheck}
+        <div class="check muted">
+          {#if c.outOfDate || c.written}At {time(c.checkedAt)} Booth found {plural(c.outOfDate, 'file', 'files')} out of step with the library and updated {c.written}.{#if c.skipped}{' '}{c.skipped} {c.skipped === 1 ? 'isn’t' : 'aren’t'} in Booth’s folder or can’t be tagged, so {c.skipped === 1 ? 'it was' : 'they were'} left alone.{/if}
+          {:else if !c.failed.length}Booth’s files matched the library when checked at {time(c.checkedAt)}.{/if}
+        </div>
+        {#if c.failed.length}
+          <div class="check problem">{plural(c.failed.length, 'file', 'files')} couldn’t be updated to match the library; Booth tries again after the next edit or restart.
+            {#each c.failed.slice(0, 5) as f}<span class="sub">{f.title}: {f.error}</span>{/each}</div>
+        {/if}
+      {/if}
       {#each status.owned as o (o.releaseId)}
         <div class="owned">
-          <span class="rtitle">{o.title}</span> <span class="sub">— {o.artist}</span>
+          <span class="rtitle">{o.title}</span> <span class="sub">— {o.artist}{o.loose ? ' · track' : ''}</span>
           {#if undoing?.releaseId === o.releaseId}
-            <span class="confirm">The tracks go back to the linked files and Booth deletes its {o.files} cop{o.files === 1 ? 'y' : 'ies'}. Stars, notes and playlists stay.
+            <span class="confirm">{o.loose ? 'The track goes back to its linked file' : 'The tracks go back to the linked files'} and Booth deletes its {o.files} cop{o.files === 1 ? 'y' : 'ies'}. Stars, notes and playlists stay.
               <button class="button secondary" disabled={busy} onclick={() => undo(o.releaseId)}>Go back</button>
               <button class="link" onclick={() => (undoing = null)}>cancel</button></span>
           {:else}
@@ -150,6 +168,8 @@
   .sample li { padding: 4px 0; border-top: 1px solid var(--border); }
   .rtitle { color: var(--text); }
   .sub { color: var(--text-subtle); font-size: 12px; }
+  .check { font-size: 12px; margin: 2px 0 6px; }
+  .check .sub { display: block; }
   .reasons { color: var(--text-subtle); font-size: 11px; }
   .owned-head { margin-top: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
   .owned { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 3px 0; }

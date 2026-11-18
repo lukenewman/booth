@@ -23,7 +23,7 @@ import { buildLocalResult } from '../src/lib/server/sources/local/localResult';
 import { listAudioFiles } from '../src/lib/server/sources/local/ingest';
 import { releaseIdForTags } from '../src/lib/server/sources/local/sync';
 import { createTakeoverRun, runTakeover } from '../src/lib/server/takeover/engine';
-import { releaseTakeoverState } from '../src/lib/server/takeover/status';
+import { releaseTakeoverState, takeoverStatus } from '../src/lib/server/takeover/status';
 import { undoRelease } from '../src/lib/server/takeover/undo';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
@@ -75,6 +75,8 @@ const unit = `track:${id}`;
   assert((await sha(original)) === before, 'the original is untouched');
   const st = releaseTakeoverState(db, unit);
   assert(st.owned === 1 && st.inPlace === 0, `it reads as managed, got ${JSON.stringify(st)}`);
+  const listed = takeoverStatus(db).owned;
+  assert(listed.length === 1 && listed[0].releaseId === unit && listed[0].title === 'Lonely' && listed[0].artist === 'Solo' && listed[0].loose === true, `Sources lists it as a managed track, got ${JSON.stringify(listed)}`);
   console.log('ok loose track managed');
 }
 

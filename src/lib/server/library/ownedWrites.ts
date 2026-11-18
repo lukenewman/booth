@@ -128,3 +128,28 @@ export function queueStaleCopies(db: Database): number {
   queueOwnedWrite(db, stale);
   return stale.length;
 }
+
+export interface ManagedCopiesCheck {
+  checkedAt: string;
+  /** Copies found disagreeing with Booth. */
+  outOfDate: number;
+  written: number;
+  /** Copies that aren't Booth's to write: outside its folder, or a format it can't tag. */
+  skipped: number;
+  /** Writes that didn't take: still queued for a retry, or given up on. */
+  failed: { trackId: string; title: string; error: string }[];
+}
+
+/**
+ * The startup check, with what it did: queue the copies that disagree with
+ * Booth, write everything queued, and report it so Sources can say so.
+ */
+export async function checkManagedCopies(db: Database, deps: OwnedWriteDeps): Promise<ManagedCopiesCheck> {
+  const checkedAt = new Date().toISOString();
+  const outOfDate = queueStaleCopies(db);
+  const r = await flushOwnedWrites(db, deps);
+  const waiting = db.prepare(`SELECT track_id AS trackId, last_error AS error FROM owned_write WHERE last_error IS NOT NULL`).all() as { trackId: string; error: string }[];
+  const titleOf = db.prepare(`SELECT title FROM track WHERE id = ?`);
+  const failed = [...r.failed, ...waiting].map((f) => ({ ...f, title: (titleOf.get(f.trackId) as { title: string } | null)?.title ?? 'a track no longer in the library' }));
+  return { checkedAt, outOfDate, written: r.written, skipped: r.skipped, failed };
+}
