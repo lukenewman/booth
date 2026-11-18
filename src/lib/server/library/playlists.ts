@@ -613,6 +613,32 @@ export function addRelease(db: Database, playlistId: string, releaseId: string):
 }
 
 /**
+ * A record dropped on a playlist. A gig crates it. A plain playlist gets the
+ * record's tracks instead, in record order, skipping ones it already has:
+ * crating would quietly make it a gig and crate the record of every track
+ * already in it (BOO-114).
+ */
+export function dropRelease(
+  db: Database,
+  playlistId: string,
+  releaseId: string,
+): { kind: 'crated'; added: boolean; entryId: string } | { kind: 'tracks'; added: number; entryIds: string[] } {
+  assertNotSmart(db, playlistId);
+  if (isGigNow(db, playlistId)) return { kind: 'crated', ...addRelease(db, playlistId, releaseId) };
+  const ids = (db.prepare(`SELECT id, position FROM track WHERE release_id = ?`).all(releaseId) as { id: string; position: string | null }[])
+    .sort((a, b) => (a.position ?? '').localeCompare(b.position ?? '', undefined, { numeric: true }))
+    .map((t) => t.id);
+  return db.transaction(() => {
+    const entryIds: string[] = [];
+    for (const id of ids) {
+      const r = addTrack(db, playlistId, id);
+      if (r.added) entryIds.push(r.entryId);
+    }
+    return { kind: 'tracks' as const, added: entryIds.length, entryIds };
+  })();
+}
+
+/**
  * Take a record out of the bag. Its sketched tracks go with it — the caller
  * confirms first when there are any (the count is on the CrateEntry).
  */

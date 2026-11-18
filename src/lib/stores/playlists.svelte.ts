@@ -359,6 +359,16 @@ class PlaylistsStore {
     return { added };
   }
 
+  /** A record dropped or picked onto a playlist: a gig crates it, a plain playlist gets its tracks. */
+  async dropRelease(playlistId: string, releaseId: string): Promise<{ kind: 'crated' | 'tracks'; added: number }> {
+    const res = await this.send('POST', `/api/playlists/${playlistId}/crate`, { releaseId, drop: true });
+    if (!res.ok) return { kind: 'crated', added: 0 };
+    const data = (await res.json()) as { kind: 'crated' | 'tracks'; added: boolean | number };
+    const added = Number(data.added);
+    if (added) await this.refresh(playlistId);
+    return { kind: data.kind, added };
+  }
+
   async removeCrateEntry(playlistId: string, entryId: string) {
     const res = await this.send('DELETE', `/api/playlists/${playlistId}/crate/${entryId}`);
     if (res.ok) await this.refresh(playlistId);

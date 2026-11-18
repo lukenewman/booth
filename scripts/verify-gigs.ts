@@ -4,7 +4,7 @@ import { runMigrations } from '../src/lib/server/db/migrate';
 import {
   createPlaylist, getPlaylist, listPlaylists, addTrack, removeEntry, removeTrack, moveEntry,
   createSection, renameSection, deleteSection, reorderSections, addRelease, removeCrateEntry,
-  setTargetMinutes, setVinylOnly, unsortedSectionId, reorderTracks,
+  setTargetMinutes, setVinylOnly, unsortedSectionId, reorderTracks, dropRelease,
 } from '../src/lib/server/library/playlists';
 import { listReleases } from '../src/lib/server/library/queries';
 
@@ -47,6 +47,20 @@ assert(r.added && r.sectionName === 'Unsorted', 'add lands in Unsorted');
 d = getPlaylist(db, p.id)!;
 assert(d.crate.length === 0 && d.isGig === false, `plain playlist must not auto-crate or turn into a gig (crate ${d.crate.length}, isGig ${d.isGig})`);
 addTrack(db, p.id, loose);
+
+// --- a record dropped on a plain playlist adds its tracks; it never makes the playlist a gig (BOO-114)
+{
+  const plain = createPlaylist(db, 'Sunday');
+  addTrack(db, plain.id, a2);
+  const dropped = dropRelease(db, plain.id, r1);
+  const pd = getPlaylist(db, plain.id)!;
+  assert(dropped.kind === 'tracks' && dropped.added === 1, `adds the record's tracks it doesn't have yet: ${JSON.stringify(dropped)}`);
+  assert(!pd.isGig && pd.crate.length === 0, `still a plain playlist with nothing crated (isGig ${pd.isGig}, crate ${pd.crate.length})`);
+  assert(JSON.stringify(pd.tracks.map((t) => t.id)) === JSON.stringify([a2, a1]), `appended in record order after what was there: ${pd.tracks.map((t) => t.title)}`);
+  const gig = createPlaylist(db, 'Club', 120);
+  const crated = dropRelease(db, gig.id, r2);
+  assert(crated.kind === 'crated' && crated.added && getPlaylist(db, gig.id)!.crate.length === 1, `a gig crates the record as before: ${JSON.stringify(crated)}`);
+}
 
 // --- dedupe reports where it already is
 const again = addTrack(db, p.id, a1);

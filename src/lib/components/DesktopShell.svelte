@@ -30,6 +30,7 @@ import RecordingPill from './RecordingPill.svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import { dropMessage } from '$lib/dropMessage';
   import { createExplorerController } from '$lib/stores/explorerController.svelte';
 
   const c = createExplorerController();
@@ -162,9 +163,8 @@ import RecordingPill from './RecordingPill.svelte';
       if (created) explorerState.setNav({ section: 'playlist', item: created.id });
     }}
     onAddReleaseToPlaylist={async (playlistId, releaseId) => {
-      const { added } = await playlists.addRelease(playlistId, releaseId);
-      const name = playlists.items.find((p) => p.id === playlistId)?.name ?? 'gig';
-      toast.show(added ? `Added to the ${name} crate` : 'Already in the crate', { kind: added ? 'success' : 'info' });
+      const name = playlists.items.find((p) => p.id === playlistId)?.name ?? 'playlist';
+      toast.show(...dropMessage(await playlists.dropRelease(playlistId, releaseId), name));
     }}
   />
 

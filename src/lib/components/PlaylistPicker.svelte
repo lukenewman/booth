@@ -1,6 +1,7 @@
 <script lang="ts">
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import { dropMessage } from '$lib/dropMessage';
 
   let {
     target,
@@ -11,13 +12,17 @@
     onClose: () => void;
   } = $props();
 
-  async function put(playlistId: string, name: string): Promise<string> {
+  async function put(playlistId: string, name: string, fresh = false): Promise<string> {
     if (target.kind === 'track') {
       const { added } = await playlists.addTrack(playlistId, target.id);
       return added ? `Added to ${name}` : 'Already in playlist';
     }
-    const { added } = await playlists.addRelease(playlistId, target.id);
-    return added ? `Crated in ${name}` : 'Already in the crate';
+    // A new playlist made from a record is a gig (it's named "New gig"): crate it.
+    if (fresh) {
+      const { added } = await playlists.addRelease(playlistId, target.id);
+      return added ? `Crated in ${name}` : 'Already in the crate';
+    }
+    return dropMessage(await playlists.dropRelease(playlistId, target.id), name)[0];
   }
 
   let filter = $state('');
@@ -38,7 +43,7 @@
   async function createAndAdd() {
     const name = filter.trim() || (target.kind === 'track' ? 'New playlist' : 'New gig');
     const created = await playlists.create(name);
-    if (created) toast.show(await put(created.id, created.name));
+    if (created) toast.show(await put(created.id, created.name, true));
     onClose();
   }
 
