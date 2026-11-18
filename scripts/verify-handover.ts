@@ -117,4 +117,23 @@ const music = fakeMusic();
   console.log('ok recovery');
 }
 
+// --- 6. state: handed over, and whether rekordbox has been relocated --------------------------
+{
+  const { handoverState } = await import('../src/lib/server/handover/status');
+  let s = handoverState(db, unit);
+  assert(!s.handedOver && s.files === 0, `not handed over, got ${JSON.stringify(s)}`);
+  await handOver(db, { music }, unit, { root, keptRoot });
+  const tracks = (db.prepare(`SELECT id FROM track ORDER BY position`).all() as { id: string }[]).map((r) => r.id);
+  s = handoverState(db, unit);
+  assert(s.handedOver && s.files === 2 && s.at && s.rekordbox === 'none', `handed over, rekordbox not involved; got ${JSON.stringify(s)}`);
+  const loc = db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'location', ?)`);
+  loc.run(tracks[0], JSON.stringify(copies[0])); loc.run(tracks[1], JSON.stringify(originals[1]));
+  s = handoverState(db, unit);
+  assert(s.rekordbox === 'waiting' && s.rekordboxWaiting === 1, `one still on its original in rekordbox, got ${JSON.stringify(s)}`);
+  loc.run(tracks[1], JSON.stringify(copies[1]));
+  assert(handoverState(db, unit).rekordbox === 'done', 'both relocated');
+  await handBack(db, { music }, unit);
+  console.log('ok state');
+}
+
 console.log('PASS verify-handover');
