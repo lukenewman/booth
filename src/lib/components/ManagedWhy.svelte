@@ -4,7 +4,7 @@
 
 <div class="why">
   <ul>
-    <li><strong>Your stars, notes, date added and tempo are written into the files themselves</strong>, so they survive backups and open in other apps.</li>
+    <li><strong>Booth saves your stars, notes, date added and tempo inside the files themselves</strong>, so they travel with the music: they survive backups and open in other apps.</li>
     <li>Booth keeps the files tidy and correct without touching the ones other music apps rely on.</li>
     <li>Another app moving, deleting or re-downloading things no longer affects Booth.</li>
   </ul>

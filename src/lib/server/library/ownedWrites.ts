@@ -129,27 +129,15 @@ export function queueStaleCopies(db: Database): number {
   return stale.length;
 }
 
-export interface ManagedCopiesCheck {
-  checkedAt: string;
-  /** Copies found disagreeing with Booth. */
-  outOfDate: number;
-  written: number;
-  /** Copies that aren't Booth's to write: outside its folder, or a format it can't tag. */
-  skipped: number;
-  /** Writes that didn't take: still queued for a retry, or given up on. */
-  failed: { trackId: string; title: string; error: string }[];
-}
-
 /**
- * The startup check, with what it did: queue the copies that disagree with
- * Booth, write everything queued, and report it so Sources can say so.
+ * Are your changes saved in your files? How many tracks are waiting to be
+ * written, and which couldn't be: still queued after a failed try, or given
+ * up on (`gaveUp`, kept by the caller since their rows are gone).
  */
-export async function checkManagedCopies(db: Database, deps: OwnedWriteDeps): Promise<ManagedCopiesCheck> {
-  const checkedAt = new Date().toISOString();
-  const outOfDate = queueStaleCopies(db);
-  const r = await flushOwnedWrites(db, deps);
+export function fileWriteStatus(db: Database, gaveUp: { trackId: string; error: string }[]): { pending: number; failed: { trackId: string; title: string; error: string }[] } {
+  const pending = (db.prepare(`SELECT COUNT(*) AS n FROM owned_write`).get() as { n: number }).n;
   const waiting = db.prepare(`SELECT track_id AS trackId, last_error AS error FROM owned_write WHERE last_error IS NOT NULL`).all() as { trackId: string; error: string }[];
   const titleOf = db.prepare(`SELECT title FROM track WHERE id = ?`);
-  const failed = [...r.failed, ...waiting].map((f) => ({ ...f, title: (titleOf.get(f.trackId) as { title: string } | null)?.title ?? 'a track no longer in the library' }));
-  return { checkedAt, outOfDate, written: r.written, skipped: r.skipped, failed };
+  const failed = [...waiting, ...gaveUp].map((f) => ({ ...f, title: (titleOf.get(f.trackId) as { title: string } | null)?.title ?? 'a track no longer in the library' }));
+  return { pending, failed };
 }

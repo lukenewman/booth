@@ -5,15 +5,15 @@ import { runMigrations } from '$lib/server/db/migrate';
 import { takeoverStatus } from '$lib/server/takeover/status';
 import { boothFolder, isTakeoverRunning, resumeOnce, startTakeover } from '$lib/server/takeover/runner';
 import { tildePath } from '$lib/server/sources/local/music_library';
-import { managedCopiesCheck } from '$lib/server/library/ownedWritesLive';
+import { fileWritesLive } from '$lib/server/library/ownedWritesLive';
 
-/** GET → Booth's folder, a run in progress or the last one, the releases (and loose tracks) Booth has taken over, and what the startup check of its copies did. */
+/** GET → Booth's folder, a run in progress or the last one, the releases (and loose tracks) Booth has taken over, and whether your changes are saved in its files. */
 export const GET: RequestHandler = () => {
   const db = getDb();
   runMigrations(db); // the dev server reloads code without reopening the database
   resumeOnce(db);
   const f = boothFolder();
-  return json({ folder: { ...f, path: tildePath(f.path) }, ...takeoverStatus(db), managedCheck: managedCopiesCheck() });
+  return json({ folder: { ...f, path: tildePath(f.path) }, ...takeoverStatus(db), fileWrites: fileWritesLive(db) });
 };
 
 /** POST { releaseIds, sample? } → start taking them over in the background; a loose track is `track:<id>`. 400 before Booth's folder is chosen; 409 while a run is going. */

@@ -16,7 +16,8 @@
     lastRun: { state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
     resumable: { runId: string; pending: number } | null;
     owned: { releaseId: string; title: string; artist: string; files: number; loose?: true }[];
-    managedCheck: { checkedAt: string; outOfDate: number; written: number; skipped: number; failed: { title: string; error: string }[] } | 'running' | null;
+    /** Are your changes saved in Booth's files: how many are waiting, which couldn't be saved. */
+    fileWrites: { pending: number; failed: { title: string; error: string }[] };
   }
 
   let status = $state<Status | null>(null);
@@ -30,7 +31,7 @@
   async function load() {
     try { status = await fetch('/api/takeover').then((r) => r.json()); } catch { /* keep the last */ }
     if (timer) clearTimeout(timer);
-    if (status?.running || status?.managedCheck === 'running') timer = setTimeout(() => void load(), 1500);
+    if (status?.running || status?.fileWrites.pending) timer = setTimeout(() => void load(), 1500);
   }
 
   async function draw() {
@@ -71,7 +72,6 @@
     await load();
   }
 
-  const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const ownedReleases = $derived(status?.owned.filter((o) => !o.loose).length ?? 0);
   const ownedTracks = $derived(status?.owned.filter((o) => o.loose).length ?? 0);
@@ -120,18 +120,12 @@
     <div class="row"><button class="button secondary" onclick={draw}>{status.owned.length ? 'Let Booth manage a few more…' : `Try it on a few releases…`}</button></div>
     {#if status.owned.length}
       <div class="owned-head muted">{[ownedReleases ? plural(ownedReleases, 'release', 'releases') : '', ownedTracks ? plural(ownedTracks, 'track', 'tracks') : ''].filter(Boolean).join(' and ')} managed by Booth</div>
-      {#if status.managedCheck === 'running'}
-        <div class="check muted">Checking Booth’s files match the library…</div>
-      {:else if status.managedCheck}
-        {@const c = status.managedCheck}
-        <div class="check muted">
-          {#if c.outOfDate || c.written}At {time(c.checkedAt)} Booth found {plural(c.outOfDate, 'file', 'files')} out of step with the library and updated {c.written}.{#if c.skipped}{' '}{c.skipped} {c.skipped === 1 ? 'isn’t' : 'aren’t'} in Booth’s folder or can’t be tagged, so {c.skipped === 1 ? 'it was' : 'they were'} left alone.{/if}
-          {:else if !c.failed.length}Booth’s files matched the library when checked at {time(c.checkedAt)}.{/if}
-        </div>
-        {#if c.failed.length}
-          <div class="check problem">{plural(c.failed.length, 'file', 'files')} couldn’t be updated to match the library; Booth tries again after the next edit or restart.
-            {#each c.failed.slice(0, 5) as f}<span class="sub">{f.title}: {f.error}</span>{/each}</div>
-        {/if}
+      {#if status.fileWrites.failed.length}
+        {@const failed = status.fileWrites.failed}
+        <div class="check problem">Couldn’t save your changes into {plural(failed.length, 'file', 'files')}. Booth tries again after your next edit or a restart.
+          {#each failed.slice(0, 5) as f}<span class="sub">{f.title}: {f.error}</span>{/each}</div>
+      {:else if status.fileWrites.pending}
+        <div class="check muted">Saving your changes into {plural(status.fileWrites.pending, 'file', 'files')}…</div>
       {/if}
       {#each status.owned as o (o.releaseId)}
         <div class="owned">

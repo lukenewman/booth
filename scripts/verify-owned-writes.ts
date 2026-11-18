@@ -23,7 +23,7 @@ import { setTrackStar, setTrackNote } from '../src/lib/server/library/annotation
 import { withLibraryLock } from '../src/lib/server/library/lock';
 import { writeTags } from '../src/lib/server/library/tag_writer';
 import { readTags } from '../src/lib/server/library/tags';
-import { checkManagedCopies, flushOwnedWrites, queueOwnedWrite, queueStaleCopies, refreshFileRow } from '../src/lib/server/library/ownedWrites';
+import { fileWriteStatus, flushOwnedWrites, queueOwnedWrite, queueStaleCopies, refreshFileRow } from '../src/lib/server/library/ownedWrites';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -215,32 +215,36 @@ const pending = () => (db.prepare(`SELECT COUNT(*) AS n FROM owned_write`).get()
   console.log('ok dropped file comment');
 }
 
-// --- 13. the startup check reports what it did, and a fixed copy stays fixed (2026-11-18) ----------
+// --- 13. a copy wrongly labelled a download is fixed at the next start, and stays fixed (2026-11-18) --
 {
-  // A copy wrongly labelled a download (Booth knows no origin): out of date until the label comes off.
   db.prepare(`DELETE FROM owned_write`).run();
   queueStaleCopies(db); await flushOwnedWrites(db, deps); // anything left from the cases above
-  await writeTags(files.copy, { origin: 'download' });
+  await writeTags(files.copy, { origin: 'download' }); // Booth knows no origin for it
   await refreshFileRow(db, 'f-copy', files.copy, readTags);
-  let r = await checkManagedCopies(db, deps);
-  assert(r.outOfDate === 1 && r.written === 1 && r.failed.length === 0 && typeof r.checkedAt === 'string', `one out of date, written; got ${JSON.stringify(r)}`);
-  assert((await readTags(files.copy)).booth.ORIGIN === undefined, 'the false label is gone from the file');
-  r = await checkManagedCopies(db, deps);
-  assert(r.outOfDate === 0 && r.written === 0, `and the next start finds nothing to do; got ${JSON.stringify(r)}`);
-  // A copy that isn't Booth's to write (here: Booth's folder has moved) is counted as skipped, not as written.
-  await writeTags(files.copy, { origin: 'download' });
-  await refreshFileRow(db, 'f-copy', files.copy, readTags);
-  r = await checkManagedCopies(db, { ...deps, root: join(tmp, 'Elsewhere') });
-  assert(r.outOfDate === 1 && r.written === 0 && r.skipped === 1 && r.failed.length === 0, `skipped, said so; got ${JSON.stringify(r)}`);
-  // A write that fails is reported by track, with its reason, and stays queued for a retry.
-  await writeTags(files.copy, { origin: 'download' });
-  await refreshFileRow(db, 'f-copy', files.copy, readTags);
-  const failing = { ...deps, writeTags: (async () => { throw new Error('disk said no'); }) as unknown as typeof writeTags };
-  r = await checkManagedCopies(db, failing);
-  assert(r.outOfDate === 1 && r.written === 0 && r.failed.length === 1 && r.failed[0].title === 'One (Discogs)' && r.failed[0].error.includes('disk said no'), `the failure named; got ${JSON.stringify(r)}`);
-  assert(pending() === 1, 'and still queued');
+  assert(queueStaleCopies(db) === 1, 'out of date');
   await flushOwnedWrites(db, deps);
-  console.log('ok startup check report');
+  assert((await readTags(files.copy)).booth.ORIGIN === undefined, 'the false label is gone from the file');
+  assert(queueStaleCopies(db) === 0, 'and the next start finds nothing to do');
+  console.log('ok false origin fixed once');
+}
+
+// --- 14. one status for every write: what's waiting, and what couldn't be saved (2026-11-18) -------
+{
+  db.prepare(`DELETE FROM owned_write`).run();
+  let st = fileWriteStatus(db, []);
+  assert(st.pending === 0 && st.failed.length === 0, `nothing waiting, got ${JSON.stringify(st)}`);
+  setTrackNote(db, idOf('One (Discogs)'), 'status'); queueOwnedWrite(db, [idOf('One (Discogs)'), idOf('Two')]);
+  st = fileWriteStatus(db, []);
+  assert(st.pending === 2 && st.failed.length === 0, `two waiting, got ${JSON.stringify(st)}`);
+  const failing = { ...deps, writeTags: (async () => { throw new Error('disk said no'); }) as unknown as typeof writeTags };
+  await flushOwnedWrites(db, failing);
+  st = fileWriteStatus(db, [{ trackId: idOf('Three'), error: 'gave up earlier' }]);
+  const titles = st.failed.map((f) => f.title).sort();
+  assert(st.pending === 1 && JSON.stringify(titles) === JSON.stringify(['One (Discogs)', 'Three']) && st.failed.every((f) => f.error), `a failed write and a given-up one named, the skipped one (an original) gone; got ${JSON.stringify(st)}`);
+  await flushOwnedWrites(db, deps);
+  st = fileWriteStatus(db, []);
+  assert(st.pending === 0 && st.failed.length === 0, `saved, got ${JSON.stringify(st)}`);
+  console.log('ok file write status');
 }
 
 console.log('PASS verify-owned-writes');
