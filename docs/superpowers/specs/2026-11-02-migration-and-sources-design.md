@@ -133,7 +133,7 @@ Every fact on a track has one owner, a source or Booth. Booth shows and exports 
 
 **Cutover and deletion are separate steps.**
 
-**Cutting over a batch** moves its originals into a *kept originals* folder outside Booth's folder. On the same disk that is a rename, not a copy. This:
+**Cutting over a batch** moves its originals into a *kept originals* folder outside Booth's folder (default `Booth Kept Originals`, next to Booth's folder). On the same disk that is a rename, not a copy. Music.app is repointed by script first, since it follows files moved on the same disk. This:
 - makes other apps see those files as missing, which is what their relocate tools need (left in place, they'd keep playing the originals);
 - keeps the originals safe, and makes undo a move back.
 
@@ -197,7 +197,7 @@ Ordered so nothing writes to a real file until a separate backup exists.
 4. **Folder sources:** point Booth at a folder. *Verify:* a folder overlapping Music.app's files produces no duplicate tracks.
 5. **Backups** to the user's own destination, with recorded contents and the nudge (BOO-103). *Verify:* a restore test rebuilds a matching database. **A real backup of Luke's library exists before step 6 runs on it.**
 6. **Takeover, sample and undo**, renames on owned releases (BOO-100), writes on edit, drop folder writing tags (BOO-77). *Verify:* sample on a copy; undo restores exactly; rebuild-from-tags matches.
-7. **Cutover**, after the three unknowns are tested: holding folder, relocate and retire guides (BOO-75).
+7. **Cutover**, after the three unknowns are tested: holding folder, relocate and retire guides (BOO-75). *First slice done 2026-11-18:* one release at a time from its detail, Music.app by script, rekordbox guided, hand-back. Still to come: batches, retire, iCloud.
 8. **Deleting originals**, gated on holding period and verified backup.
 9. **The wizard shell** stitching steps 1–8 into one guided flow, replacing today's separate Discogs and Music.app setup steps. Pieces ship usable on their own before the shell exists.
 
