@@ -85,12 +85,25 @@
     }
   }
 
+  // Syncs the app starts itself (at start, on its schedule) and analysis that
+  // carries on after a sync update the list while you look: quickly while
+  // something is in progress, otherwise every minute.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const inProgress = () => runs.some((r) => !r.finished_at || r.summary?.analysis?.state === 'running');
+  let generation = 0;
+  async function poll(gen: number) {
+    await load().catch(() => {});
+    if (gen === generation) timer = setTimeout(() => void poll(gen), inProgress() ? 2000 : 60000);
+  }
+
   $effect(() => {
     // Re-fetch whenever the selected source changes or the parent bumps reloadKey
     // (e.g. after a manual sync via the chip completes).
     sourceId;
     reloadKey;
-    load();
+    const gen = ++generation;
+    void poll(gen);
+    return () => { generation++; if (timer) clearTimeout(timer); timer = null; };
   });
 
   function relativeTime(iso: string): string {
