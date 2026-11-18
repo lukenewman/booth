@@ -3,7 +3,8 @@
    * Backups, above the local source's sync history: each backup folder, its
    * last backup and what isn't in it, a run in progress, and adding another.
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { backupProgress, formatRemaining, type ProgressSample } from '$lib/backupEta';
   import { backup, destinationLabel, formatBytes, type DestinationStatus } from '$lib/stores/backup.svelte';
   import { chooseFolder } from '$lib/pickFolder';
 
@@ -28,6 +29,24 @@
   const s = $derived(backup.status);
   const dests = $derived(s?.destinations ?? []);
   const connected = $derived(dests.filter((d) => d.destination.online));
+
+  // Bytes copied, sampled at each poll while a backup runs: how far through, and roughly how long is left.
+  let samples = $state<Record<string, ProgressSample[]>>({});
+  const runKey = (d: DestinationStatus) => `${d.destination.id}:${d.running?.startedAt}`;
+  $effect(() => {
+    const now = Date.now();
+    for (const d of dests) {
+      if (!d.running?.filesTotal) continue;
+      const key = runKey(d);
+      const bytes = d.running.bytesDone;
+      untrack(() => { samples[key] = [...(samples[key] ?? []).filter((x) => x.at > now - 120_000), { at: now, bytes }]; });
+    }
+  });
+  function progressLine(d: DestinationStatus): string {
+    if (!d.running) return '';
+    const p = backupProgress(samples[runKey(d)] ?? [{ at: Date.now(), bytes: d.running.bytesDone }], d.running.bytesTotal);
+    return `${p.percent}%${p.remainingMs !== null ? ` · ${formatRemaining(p.remainingMs)}` : ''}`;
+  }
   const n = (x: number) => x.toLocaleString();
 
   async function add(given = path.trim()) {
@@ -104,7 +123,7 @@
         {#if d.destination.sameDisk}<span class="tag" title="It won’t help if the disk your music is on fails.">same disk as your music</span>{/if}
       </div>
       {#if d.running}
-        <div class="muted"><span class="spinner" aria-hidden="true"></span>{#if d.running.filesTotal}Backing up… {n(d.running.filesDone)} of {n(d.running.filesTotal)} files · {formatBytes(d.running.bytesDone)} of {formatBytes(d.running.bytesTotal)}{:else}Looking at what needs copying…{/if}</div>
+        <div class="muted"><span class="spinner" aria-hidden="true"></span>{#if d.running.filesTotal}Backing up… {progressLine(d)} <span class="sub">({n(d.running.filesDone)} of {n(d.running.filesTotal)} files · {formatBytes(d.running.bytesDone)} of {formatBytes(d.running.bytesTotal)})</span>{:else}Looking at what needs copying…{/if}</div>
         <progress max={d.running.bytesTotal || 1} value={d.running.bytesDone}></progress>
       {:else if !d.destination.online}
         <div class="muted">Not connected{#if d.lastBackupAt}; last backup {when(d.lastBackupAt)}{/if}. Connect it to back up or check it.</div>
@@ -173,6 +192,7 @@
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   .confirm { color: var(--text-muted); font-size: 12px; flex-wrap: wrap; }
   .muted { color: var(--text-subtle); display: block; }
+  .sub { font-size: 12px; font-variant-numeric: tabular-nums; }
   p { margin: 0 0 8px; line-height: 1.5; color: var(--text-muted); }
   .warn { color: var(--warn, #d69a2c); font-size: 12px; margin-top: 6px; }
   .problem { color: var(--danger); margin-top: 8px; }
