@@ -1,4 +1,4 @@
-import { discogsFetch } from './api';
+import type { DiscogsClient } from './client';
 import { parseYouTubeId } from './youtube';
 
 export interface ReleaseVideo {
@@ -62,8 +62,8 @@ export function parseReleaseMedia(data: DiscogsReleaseResponse): ReleaseMedia {
 }
 
 /** Fetch a Discogs release's photos and videos (the full /releases/{id} endpoint). */
-export async function fetchReleaseMedia(externalId: string): Promise<ReleaseMedia> {
-  const data = (await discogsFetch(
+export async function fetchReleaseMedia(client: DiscogsClient, externalId: string): Promise<ReleaseMedia> {
+  const data = (await client.get(
     `/releases/${encodeURIComponent(externalId)}`,
   )) as DiscogsReleaseResponse;
   return parseReleaseMedia(data);

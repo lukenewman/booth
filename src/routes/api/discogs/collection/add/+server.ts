@@ -5,6 +5,8 @@ import { DiscogsError } from '$lib/server/sources/discogs/api';
 import { discogsSource, ensureDiscogsReleaseEntity } from '$lib/server/sources/discogs';
 import { hydrateDiscogsTracks } from '$lib/server/sources/discogs/hydrateDiscogsTracks';
 import { getDb } from '$lib/server/db';
+import { discogsFailure } from '$lib/server/api/discogs';
+import { answerDiscogs } from '$lib/server/api/answer';
 
 interface AddRequestBody {
   releaseId: number;
@@ -61,9 +63,7 @@ export const POST: RequestHandler = async ({ request }) => {
     };
     return json(response);
   } catch (e) {
-    if (e instanceof DiscogsError) {
-      return json(e.payload, { status: e.status });
-    }
+    if (e instanceof DiscogsError) return answerDiscogs(discogsFailure(e));
     throw error(500, { message: 'Unexpected error' });
   }
 };

@@ -1,15 +1,15 @@
 import { env } from '$lib/server/env';
-import type { ApiError } from '$lib/types';
+import {
+  createDiscogsClient,
+  DISCOGS_BASE,
+  DISCOGS_USER_AGENT,
+  DiscogsError,
+  type DiscogsClient,
+} from './client';
 
-export const BASE = 'https://api.discogs.com';
-export const USER_AGENT = 'booth/0.1 +https://github.com/luke';
-const REQUEST_TIMEOUT_MS = 30_000;
-
-export class DiscogsError extends Error {
-  constructor(public payload: ApiError, public status: number) {
-    super(payload.message ?? payload.error);
-  }
-}
+export { DiscogsError };
+export const BASE = DISCOGS_BASE;
+export const USER_AGENT = DISCOGS_USER_AGENT;
 
 function getToken(): string {
   const token = env.DISCOGS_TOKEN;
@@ -19,65 +19,33 @@ function getToken(): string {
   return token;
 }
 
-// Requests left in Discogs's moving one-minute window, as of the last response.
-// Lets bulk background work (the runout filter's identifier prefetch) back off
-// before it starves a user action like an add into a 429.
-let rateRemaining: number | null = null;
+// One client per token: the onboarding screen can save a new token while the server runs.
+let current: { token: string; client: DiscogsClient } | null = null;
+function client(): DiscogsClient {
+  const token = getToken();
+  if (current?.token !== token) {
+    current = { token, client: createDiscogsClient({ token, userAgent: USER_AGENT }) };
+  }
+  return current.client;
+}
+
+/** Requests left in Discogs's one-minute window, as of the last response (see DiscogsClient). */
 export function discogsRateRemaining(): number | null {
-  return rateRemaining;
+  return current?.client.rateRemaining() ?? null;
 }
 
 export async function discogsFetch(path: string, init: RequestInit = {}): Promise<unknown> {
-  const token = getToken();
-  const url = path.startsWith('http') ? path : `${BASE}${path}`;
-
-  // Without a deadline a request in flight when the Mac sleeps (scheduled syncs
-  // fire during dark wakes) sits on a dead socket until macOS's own TCP timeout,
-  // often hours later. The scheduler skips a source while its run is in flight,
-  // so one stuck request silently stops every sync until the lid opens.
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  const res = await fetch(url, {
-    ...init,
-    signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-    headers: {
-      Authorization: `Discogs token=${token}`,
-      'User-Agent': USER_AGENT,
-      Accept: 'application/json',
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...init.headers,
-    },
-  });
-
-  const remaining = Number(res.headers.get('X-Discogs-Ratelimit-Remaining'));
-  if (Number.isFinite(remaining) && res.headers.has('X-Discogs-Ratelimit-Remaining')) {
-    rateRemaining = remaining;
-  }
-
-  if (res.status === 401) {
-    throw new DiscogsError(
-      { error: 'invalid_token', message: 'Discogs rejected the token (401)' },
-      401,
-    );
-  }
-
-  if (res.status === 429) {
-    const retryAfter = Number(res.headers.get('Retry-After') ?? '60');
-    throw new DiscogsError({ error: 'rate_limited', retryAfter }, 429);
-  }
-
-  if (res.status === 404) {
-    throw new DiscogsError({ error: 'not_found' }, 404);
-  }
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new DiscogsError(
-      { error: 'discogs_error', message: `Discogs ${res.status}: ${text.slice(0, 200)}` },
-      res.status,
-    );
-  }
-
-  // 204 No Content for collection delete
-  if (res.status === 204) return null;
-  return res.json();
+  return client().request(path, init);
 }
+
+/**
+ * The desktop's Discogs, as a client for the shared handlers. The token is read
+ * on each request, so a missing one surfaces as the request's DiscogsError.
+ */
+export const desktopDiscogs: DiscogsClient = {
+  request: discogsFetch,
+  get: async (path) => client().get(path),
+  post: async (path, body) => client().post(path, body),
+  del: async (path) => client().del(path),
+  rateRemaining: discogsRateRemaining,
+};

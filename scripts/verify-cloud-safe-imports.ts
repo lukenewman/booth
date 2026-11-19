@@ -38,6 +38,12 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/server/edits/playlists.ts',
   'src/lib/smartRule.ts',
   'src/lib/server/library/sourceMeta.ts',
+  // Discogs with a token passed in: no env, no disk, no library writes.
+  'src/lib/server/sources/discogs/client.ts',
+  'src/lib/server/sources/discogs/format.ts',
+  'src/lib/server/sources/discogs/media.ts',
+  'src/lib/server/sources/discogs/youtube.ts',
+  'src/lib/server/api/discogs.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([
@@ -91,7 +97,8 @@ function findForbidden(entry: string, allowExternal: ReadonlySet<string> = new S
   while (queue.length) {
     const f = queue.shift()!;
     const rel = f.replace(`${root}/`, '');
-    if (FORBIDDEN_FILES.includes(rel) || FORBIDDEN_DIRS.some((d) => rel.startsWith(d))) return chainTo(f);
+    // A forbidden directory's files are off limits unless listed as cloud-safe (and so checked themselves).
+    if (FORBIDDEN_FILES.includes(rel) || (FORBIDDEN_DIRS.some((d) => rel.startsWith(d)) && !CLOUD_SAFE_MODULES.includes(rel))) return chainTo(f);
     for (const d of runtimeImports(f)) {
       if (d.startsWith('EXT:')) {
         // Judged per importing file: a package a cloud/ file may use is still forbidden to the modules it imports.

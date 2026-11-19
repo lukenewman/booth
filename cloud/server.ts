@@ -11,6 +11,7 @@ import {
   readReleaseDetail, readReleases, readSources, readSyncRuns, readTrackDetail, readTrackIds, readTracks, type ReadResult,
 } from '../src/lib/server/api/reads';
 import { validateEditBody } from '../src/lib/server/edits/validate';
+import { cloudDiscogs, DISCOGS_PATHS } from './discogs';
 import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
 import { MAX_DEVICE_NAME, openStore, type Device } from './store';
@@ -30,7 +31,7 @@ import { MAX_DEVICE_NAME, openStore, type Device } from './store';
 const ALWAYS_NEEDS_MAC = /^\/api\/(stream|recordings|takeover|handover|backup)(\/|$)/;
 /** Writes here need the Mac (files, tags, syncs, settings); reads fall through to the library or 404. */
 const WRITES_NEED_MAC =
-  /^\/api\/(library\/(tracks|releases)\/[^/]+\/(name|cover)|playlists\/[^/]+\/(cover|copy)|sources\/[^/]+\/sync|attention\/bulk|genres\/colors\/reassign|setup|settings|folders|pick-folder|bandcamp|desktop|discogs)(\/|$)/;
+  /^\/api\/(library\/(tracks|releases)\/[^/]+\/(name|cover)|playlists\/[^/]+\/(cover|copy)|sources\/[^/]+\/sync|attention\/bulk|genres\/colors\/reassign|setup|settings|folders|pick-folder|bandcamp|desktop)(\/|$)/;
 const IMAGE_TYPES: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 
@@ -193,6 +194,10 @@ export function createCloud(opts: {
    * hostname and only accepted from it exactly. Without it, each request's own origin (development).
    */
   origin?: string;
+  /** Booth Cloud's own Discogs token (BOOTH_CLOUD_DISCOGS_TOKEN). Without it, the Discogs routes need the Mac. */
+  discogsToken?: string;
+  /** Stands in for fetch on Discogs requests (tests: a fake Discogs). */
+  discogsFetch?: typeof fetch;
 }) {
   if (opts.origin !== undefined) {
     let parsed: URL | null = null;
@@ -215,6 +220,7 @@ export function createCloud(opts: {
   const notify = (kind: 'edit' | 'snapshot', id?: number, device?: string) => events.dispatchEvent(new CustomEvent('change', { detail: { kind, id, device } }));
   const attempts = attemptLimiter(now);
   const challenges = challengeStore({ max: MAX_CHALLENGES, ttlMs: CHALLENGE_MS, now: () => now().getTime() });
+  const discogs = opts.discogsToken ? cloudDiscogs({ token: opts.discogsToken, fetch: opts.discogsFetch }) : null;
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -412,9 +418,23 @@ export function createCloud(opts: {
 
     if (ALWAYS_NEEDS_MAC.test(path)) return needsMac();
     if (method !== 'GET' && WRITES_NEED_MAC.test(path)) return needsMac();
+    const isDiscogs = DISCOGS_PATHS.test(path);
+    if (isDiscogs && !discogs) return json(409, { error: 'needs_mac', message: "Discogs isn't set up on Booth Cloud yet." });
 
     const db = library.db();
     if (!db) return json(503, { error: 'waiting_for_mac', message: 'Waiting for your Mac to send the library.' });
+
+    if (isDiscogs) {
+      const b = method === 'GET' || method === 'HEAD' ? undefined : await readJson(req);
+      if (b === TOO_LARGE) return tooLarge();
+      const answer = await discogs!.route(method, path, url, db, b);
+      if (!answer) return json(404, { message: 'Not found' });
+      // Discogs agreed: log it from this device, so the Mac's next pull runs a Discogs sync.
+      if (answer.change) {
+        for (const r of library.applyAsPerson([answer.change], device, now())) if (r.id !== null) notify('edit', r.id, device.id);
+      }
+      return json(answer.result.status, answer.result.body, answer.result.headers);
+    }
 
     if (method === 'GET') {
       const r = libraryRead(db, path, url);
@@ -689,6 +709,7 @@ if (import.meta.main) {
     publicDir: process.env.BOOTH_CLOUD_PUBLIC ?? join(import.meta.dir, 'public'),
     behindFly: process.env.BOOTH_CLOUD_BEHIND_FLY === '1',
     origin: process.env.BOOTH_CLOUD_ORIGIN || undefined,
+    discogsToken: process.env.BOOTH_CLOUD_DISCOGS_TOKEN || undefined,
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.

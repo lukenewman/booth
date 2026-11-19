@@ -59,6 +59,7 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`; plan 3 fills it).
 - `BOOTH_CLOUD_BEHIND_FLY=1`: only when it runs behind Fly's proxy. Then the rate limiter counts attempts by the `Fly-Client-IP` header, which Fly sets; otherwise by the connection's own address, since any client can send that header. `X-Forwarded-For` is never trusted.
 - `BOOTH_CLOUD_ORIGIN`: the public address, e.g. `https://booth.example`. Passkeys are bound to its hostname and accepted only from it exactly; set it in production. Without it, each request's own origin is used (with `X-Forwarded-Proto` counting only behind Fly). A value with a path refuses to start.
+- `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as edits, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot. Without it, the Discogs routes answer that they need the Mac. Never logged.
 
 Type-check it with `bun run check:cloud` (`bun check` doesn't cover `cloud/`).
 Its tests run it in-process, with no ports: `bun verify scripts/verify-cloud-server.ts`,
