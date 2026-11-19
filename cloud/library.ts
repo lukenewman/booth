@@ -123,7 +123,7 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
     },
 
     applyIncoming(entries: { at: string; body: unknown }[], device: Device):
-      { id: number | null; status: IncomingStatus; reason?: string; data?: unknown; at?: string }[] {
+      { id: number | null; status: IncomingStatus; reason?: string; code?: 400 | 409; data?: unknown; at?: string }[] {
       return entries.map((e) => {
         const v = validateEditBody(e.body);
         if (!v.ok) return { id: null, status: 'invalid' as const, reason: v.error };
@@ -136,7 +136,7 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
         if (!db) return { id, status: 'logged' as const };
         try {
           const r = applyEdit(db, { at, origin: device.kind, body: v.body, id: String(id) }, cloudDeps);
-          return { id, status: r.status, reason: r.reason, data: r.data, at: r.at };
+          return { id, status: r.status, reason: r.reason, code: r.code, data: r.data, at: r.at };
         } catch (err) {
           return { id, status: 'failed' as const, reason: err instanceof Error ? err.message : String(err) };
         }

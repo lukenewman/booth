@@ -18,6 +18,7 @@ function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
 
 const root = process.cwd();
+const cloudDir = resolve(root, 'cloud') + '/';
 
 /** Modules the cloud may import. Later tasks append to this list. */
 const CLOUD_SAFE_MODULES = [
@@ -33,6 +34,8 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/server/edits/apply.ts',
   'src/lib/server/api/reads.ts',
   'src/lib/server/edits/validate.ts',
+  'src/lib/server/edits/playlists.ts',
+  'src/lib/smartRule.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([
@@ -70,23 +73,32 @@ function runtimeImports(file: string): string[] {
   return out;
 }
 
-/** Walk the graph from one entry; return the first forbidden chain found. */
-function findForbidden(entry: string): string[] | null {
+/**
+ * Walk the graph from one entry; return the first forbidden chain found.
+ * `allowExternal` lists packages that files under cloud/ may import themselves
+ * (for the cloud's own data directory); the shared modules they import may not.
+ */
+function findForbidden(entry: string, allowExternal: ReadonlySet<string> = new Set()): string[] | null {
   const parent = new Map<string, string | null>([[entry, null]]);
+  const chainTo = (f: string) => {
+    const chain: string[] = [];
+    for (let c: string | null = f; c; c = parent.get(c) ?? null) chain.unshift(c.replace(`${root}/`, ''));
+    return chain;
+  };
   const queue = [entry];
   while (queue.length) {
     const f = queue.shift()!;
-    const rel = f.startsWith('EXT:') ? f : f.replace(`${root}/`, '');
-    const bad = f.startsWith('EXT:')
-      ? FORBIDDEN_EXTERNAL.has(f.slice(4))
-      : FORBIDDEN_FILES.includes(rel) || FORBIDDEN_DIRS.some((d) => rel.startsWith(d));
-    if (bad) {
-      const chain: string[] = [];
-      for (let c: string | null = f; c; c = parent.get(c) ?? null) chain.unshift(c.replace(`${root}/`, ''));
-      return chain;
+    const rel = f.replace(`${root}/`, '');
+    if (FORBIDDEN_FILES.includes(rel) || FORBIDDEN_DIRS.some((d) => rel.startsWith(d))) return chainTo(f);
+    for (const d of runtimeImports(f)) {
+      if (d.startsWith('EXT:')) {
+        // Judged per importing file: a package a cloud/ file may use is still forbidden to the modules it imports.
+        const spec = d.slice(4);
+        if (FORBIDDEN_EXTERNAL.has(spec) && !(allowExternal.has(spec) && f.startsWith(cloudDir))) return [...chainTo(f), d];
+        continue;
+      }
+      if (!parent.has(d)) { parent.set(d, f); queue.push(d); }
     }
-    if (f.startsWith('EXT:')) continue;
-    for (const d of runtimeImports(f)) if (!parent.has(d)) { parent.set(d, f); queue.push(d); }
   }
   return null;
 }
@@ -94,6 +106,31 @@ function findForbidden(entry: string): string[] | null {
 for (const m of CLOUD_SAFE_MODULES) {
   const chain = findForbidden(resolve(root, m));
   assert(!chain, `${m} reaches disk code: ${chain?.join(' → ')}`);
+}
+
+// The cloud server's own files: they reach no disk code beyond their own data
+// directory, and import only cloud-safe modules, each other, bun:sqlite, ulid
+// and Node/Bun built-ins.
+const CLOUD_ALLOWED_EXTERNAL = new Set(['node:fs', 'node:path', 'node:crypto', 'node:zlib']);
+function walk(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+    d.isDirectory() ? walk(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []);
+}
+const cloudFiles = walk(cloudDir);
+assert(cloudFiles.length > 0, 'no files under cloud/');
+const safe = new Set(CLOUD_SAFE_MODULES.map((m) => resolve(root, m)));
+for (const f of cloudFiles) {
+  const rel = f.replace(`${root}/`, '');
+  const chain = findForbidden(f, CLOUD_ALLOWED_EXTERNAL);
+  assert(!chain, `${rel} reaches disk code: ${chain?.join(' → ')}`);
+  for (const d of runtimeImports(f)) {
+    if (d.startsWith('EXT:')) {
+      const spec = d.slice(4);
+      assert(spec === 'bun:sqlite' || spec === 'ulid' || spec.startsWith('node:') || spec.startsWith('bun:'), `${rel} imports ${spec}`);
+    } else {
+      assert(d.startsWith(cloudDir) || safe.has(d), `${rel} imports ${d.replace(`${root}/`, '')}, which is not in the cloud-safe list`);
+    }
+  }
 }
 
 // The constant must match the adapters that implement streaming.
@@ -108,4 +145,4 @@ assert(
   `PLAYABLE_SOURCE_IDS ${[...PLAYABLE_SOURCE_IDS]} != adapters that stream ${streaming}`,
 );
 
-console.log(`OK: ${CLOUD_SAFE_MODULES.length} cloud-safe modules reach no disk code; playable sources match`);
+console.log(`OK: ${CLOUD_SAFE_MODULES.length} cloud-safe modules and ${cloudFiles.length} cloud files reach no disk code; playable sources match`);
