@@ -2,25 +2,33 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { cloudSyncStatus } from '$lib/server/cloud/live';
+import { latestMigration } from '$lib/server/db/migrate';
 
 /**
- * GET → { configured, url, running, lastOkAt, lastError, outbox, cloud }:
- * this Mac's side of the sync and the cloud's own /status (null when it
- * can't be reached or nothing is configured). Never includes the token.
+ * GET → { configured, url, running, lastOkAt, lastError, outbox, cloud,
+ * desktopMigration, cloudMigration }: this Mac's side of the sync and the
+ * cloud's own /status (null when it can't be reached or nothing is
+ * configured), plus the database version each side runs, so a mismatch can
+ * name the side that's behind. Never includes the token.
  */
 export const GET: RequestHandler = async () => {
   const config = cloudConfig();
   let cloud: unknown = null;
+  // The cloud's code version, from the header on every sync answer (its /status `migration` is the last snapshot's).
+  let cloudMigration: string | null = null;
   if (config) {
     try {
       const res = await fetch(`${config.url}/api/cloud/v1/status`, {
         headers: { authorization: `Bearer ${config.token}` },
         signal: AbortSignal.timeout(10_000),
       });
-      if (res.ok) cloud = await res.json();
+      if (res.ok) {
+        cloud = await res.json();
+        cloudMigration = res.headers.get('booth-migration');
+      }
     } catch {
       /* unreachable: cloud stays null */
     }
   }
-  return json({ configured: config !== null, url: config?.url ?? null, ...cloudSyncStatus(), cloud });
+  return json({ configured: config !== null, url: config?.url ?? null, ...cloudSyncStatus(), cloud, desktopMigration: latestMigration(), cloudMigration });
 };
