@@ -164,7 +164,8 @@ export function createCloud(opts: {
   const store = openStore(join(opts.dataDir, 'cloud.db'));
   const library = openLibrary({ dir: opts.dataDir, migrationsDir: opts.migrationsDir, store });
   const events = new EventTarget();
-  const notify = (kind: 'edit' | 'snapshot', id?: number) => events.dispatchEvent(new CustomEvent('change', { detail: { kind, id } }));
+  /** `device`: who made the edit, so a device can skip the echo of its own (a snapshot has none). */
+  const notify = (kind: 'edit' | 'snapshot', id?: number, device?: string) => events.dispatchEvent(new CustomEvent('change', { detail: { kind, id, device } }));
   const attempts = attemptLimiter(now);
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -296,7 +297,7 @@ export function createCloud(opts: {
     }
     // The person did this here, now: it applies, as the desktop's own edits do there.
     const results = library.applyAsPerson(plan.bodies, device, now());
-    for (const r of results) if (r.id !== null) notify('edit', r.id);
+    for (const r of results) if (r.id !== null) notify('edit', r.id, device.id);
     const out = editFailure(plan, results) ?? plan.respond(db, results);
     return json(out.status, out.body);
   }
@@ -349,6 +350,8 @@ export function createCloud(opts: {
       return json(200, {
         snapshotAt: info?.at ?? null, migration: info?.migration ?? null, editsThrough: info?.editsThrough ?? 0,
         latestEditId: store.latestEditId(), waitingForMac: waitingForMac(), desktopAckAt: ack.at,
+        // The asking device's own id, to recognise its own edits on the event stream.
+        deviceId: device.id,
       });
     }
     if (path === '/events' && method === 'GET') return eventStream(req, device, peer);
@@ -421,7 +424,7 @@ export function createCloud(opts: {
       if (b.entries.length > LIMITS.editsPerPost) return json(413, { error: `at most ${LIMITS.editsPerPost} entries per request` });
       const entries = (b.entries as unknown[]).map((e) => (e && typeof e === 'object' ? (e as { at: string; body: unknown }) : { at: '', body: null }));
       const results = library.applyIncoming(entries, device);
-      for (const r of results) if (r.id !== null) notify('edit', r.id);
+      for (const r of results) if (r.id !== null) notify('edit', r.id, device.id);
       return json(200, { results });
     }
     if (path === '/edits' && method === 'GET') {

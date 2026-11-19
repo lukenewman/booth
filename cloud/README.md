@@ -108,8 +108,8 @@ Sync and account, under `/api/cloud/v1/`:
 | `POST /pair` | Mac | → `{ code, expiresAt }`; a new code replaces any unused one |
 | `GET /devices` | any device | → `{ devices }` |
 | `DELETE /devices/:id` | Mac | revoke a device; its open event streams close |
-| `GET /status` | any device | → `{ snapshotAt, migration, editsThrough, latestEditId, waitingForMac, desktopAckAt }` |
-| `GET /events` | any device | server-sent events: `event: change` with `{ kind: 'edit' \| 'snapshot', id? }` |
+| `GET /status` | any device | → `{ snapshotAt, migration, editsThrough, latestEditId, waitingForMac, desktopAckAt, deviceId }` (`deviceId`: the asking device's own) |
+| `GET /events` | any device | server-sent events: `event: change` with `{ kind: 'edit' \| 'snapshot', id?, device? }` (`device`: whose edit it was, so a device can skip its own echo) |
 | `PUT /snapshot` (gzip body; `Booth-Migration`, `Booth-Edits-Through`) | Mac | → `{ ok, reapplied }`; 400 bad file, 409 `{ error: 'version_mismatch', cloud }` |
 | `POST /artwork/check` `{ files: [{ name, size, mtimeMs }] }` | Mac | → `{ missing }` |
 | `PUT /artwork/:name` (bytes; `Booth-Mtime`) | Mac | → `{ ok }` |

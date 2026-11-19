@@ -98,6 +98,120 @@ export function createExplorerController() {
   // newer one has started and discard its stale result instead of overwriting.
   let loadGen = 0;
 
+  /**
+   * The library request for the current view, one page of it; null when the
+   * view is empty by construction (a release-only source in the tracks lens).
+   */
+  function listRequest(offset: number, limit: number): string | null {
+    const q = explorerState.q;
+    const params = new URLSearchParams();
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    if (q) params.set('q', q);
+    // Always explicit for releases/tracks rather than relying on the server's
+    // own default, so the toolbar's selected chip and the rows can't disagree.
+    // Artists have no date-added concept; the endpoint ignores it anyway.
+    if (currentEntity !== 'artists') params.set('sort', explorerState.sort);
+
+    const endpoint =
+      currentEntity === 'tracks' ? '/api/library/tracks'
+      : currentEntity === 'artists' ? '/api/library/artists'
+      : '/api/library/releases';
+
+    if (explorerState.nav.section === 'sources') {
+      params.set('source', explorerState.nav.item);
+    }
+    // Untagged records have no genre to filter by: a leftover filter would
+    // only empty the queue while its count says otherwise.
+    const untaggedQueue = explorerState.nav.section === 'library' && explorerState.nav.item === 'untagged';
+    if (currentEntity !== 'artists' && !untaggedQueue) genreFilterToParams(explorerState.genre, params);
+
+    if (explorerState.nav.section === 'library') {
+      if (explorerState.nav.item === 'starred') {
+        // A star lives on a track, so the other two lenses need the derived
+        // reading — releases/artists that a starred track belongs to —
+        // rather than no filter at all, which would list the whole library.
+        if (currentEntity === 'tracks') params.set('starred', '1');
+        else params.set('has_starred', '1');
+      } else if (explorerState.nav.item === 'unvetted') {
+        // Vetting is a release-level fact; the tracks and artists lenses
+        // have no honest reading of it, so they stay unfiltered.
+        if (currentEntity === 'releases') params.set('vetted', '0');
+      } else if (explorerState.nav.item === 'untagged') {
+        // Like vetting, tagging is a release-level fact.
+        if (currentEntity === 'releases') params.set('untagged', '1');
+      }
+    }
+
+    // Release-only sources (e.g. Discogs) in tracks-mode: short-circuit to an
+    // empty list — the explicit empty-state below explains "no tracks
+    // indexed for this source" rather than pretending we hit the server.
+    if (
+      currentEntity === 'tracks'
+      && explorerState.nav.section === 'sources'
+      && selectedSource
+      && !selectedSource.contributes.includes('track')
+    ) {
+      return null;
+    }
+    return `${endpoint}?${params.toString()}`;
+  }
+
+  /** Rows as the list views want them, seeding stars, notes and vetted marks from every page. */
+  function listRows(raw: any[]): any[] {
+    let items = raw;
+    if (currentEntity === 'releases') {
+      items = items.map((it: any) => ({
+        ...it,
+        thumbUrl: it.thumb_url ?? null,
+        coverUrl: it.cover_url ?? null,
+      }));
+    }
+    // Seed the annotation store from every page so stars and vetted checks
+    // render on first paint rather than after a second round-trip.
+    if (currentEntity === 'tracks') {
+      annotations.hydrateTracks(items);
+      annotations.hydrateNotes(items);
+    }
+    if (currentEntity === 'releases') annotations.hydrateReleases(items);
+    return items;
+  }
+
+  /**
+   * Refetch the rows already loaded, in place: as many as are showing (at
+   * least one page), so a list scrolled past the first page keeps its place.
+   * Never the Add view (a Discogs search and its drill-down are the person's
+   * own state, not the library's), a playlist or the attention view.
+   */
+  async function reloadListInPlace() {
+    if (explorerState.nav.section === 'add' || explorerState.nav.section === 'playlist' || isAttentionView) return;
+    if (listLoading) return;
+    const gen = loadGen;
+    const startLength = listItems.length;
+    const want = Math.max(startLength, 200);
+    const rows: any[] = [];
+    let total = 0;
+    let more = false;
+    while (rows.length < want) {
+      const request = listRequest(rows.length, Math.min(500, want - rows.length));
+      if (!request) return;
+      const res = await fetch(request).then((r) => r.json()).catch(() => null);
+      // A navigation started a fresh load meanwhile: that one wins.
+      if (gen !== loadGen || !res) return;
+      const items: any[] = res.items ?? [];
+      rows.push(...items);
+      total = res.total ?? rows.length;
+      more = !!res.hasMore;
+      if (!more || items.length === 0) break;
+    }
+    // A newer load, or a page appended by scrolling meanwhile: leave the list to it.
+    if (gen !== loadGen || listItems.length !== startLength) return;
+    listItems = listRows(rows);
+    listTotal = total;
+    if (!explorerState.q) unfilteredTotal = total;
+    listHasMore = more;
+  }
+
   // Add → Discogs uses the Discogs search API; everything else uses library endpoints.
   async function loadList(reset: boolean) {
     // Pagination loads (reset=false) still guard against concurrency.
@@ -134,54 +248,8 @@ export function createExplorerController() {
 
       const q = explorerState.q;
       if (reset && !q) unfilteredTotal = null;
-      const params = new URLSearchParams();
-      params.set('limit', '200');
-      params.set('offset', String(offset));
-      if (q) params.set('q', q);
-      // Always explicit for releases/tracks rather than relying on the server's
-      // own default, so the toolbar's selected chip and the rows can't disagree.
-      // Artists have no date-added concept; the endpoint ignores it anyway.
-      if (currentEntity !== 'artists') params.set('sort', explorerState.sort);
-
-      const endpoint =
-        currentEntity === 'tracks' ? '/api/library/tracks'
-        : currentEntity === 'artists' ? '/api/library/artists'
-        : '/api/library/releases';
-
-      if (explorerState.nav.section === 'sources') {
-        params.set('source', explorerState.nav.item);
-      }
-      // Untagged records have no genre to filter by: a leftover filter would
-      // only empty the queue while its count says otherwise.
-      const untaggedQueue = explorerState.nav.section === 'library' && explorerState.nav.item === 'untagged';
-      if (currentEntity !== 'artists' && !untaggedQueue) genreFilterToParams(explorerState.genre, params);
-
-      if (explorerState.nav.section === 'library') {
-        if (explorerState.nav.item === 'starred') {
-          // A star lives on a track, so the other two lenses need the derived
-          // reading — releases/artists that a starred track belongs to —
-          // rather than no filter at all, which would list the whole library.
-          if (currentEntity === 'tracks') params.set('starred', '1');
-          else params.set('has_starred', '1');
-        } else if (explorerState.nav.item === 'unvetted') {
-          // Vetting is a release-level fact; the tracks and artists lenses
-          // have no honest reading of it, so they stay unfiltered.
-          if (currentEntity === 'releases') params.set('vetted', '0');
-        } else if (explorerState.nav.item === 'untagged') {
-          // Like vetting, tagging is a release-level fact.
-          if (currentEntity === 'releases') params.set('untagged', '1');
-        }
-      }
-
-      // Release-only sources (e.g. Discogs) in tracks-mode: short-circuit to an
-      // empty list — the explicit empty-state below explains "no tracks
-      // indexed for this source" rather than pretending we hit the server.
-      if (
-        currentEntity === 'tracks'
-        && explorerState.nav.section === 'sources'
-        && selectedSource
-        && !selectedSource.contributes.includes('track')
-      ) {
+      const request = listRequest(offset, 200);
+      if (!request) {
         listItems = [];
         listTotal = 0;
         listHasMore = false;
@@ -189,24 +257,10 @@ export function createExplorerController() {
         return;
       }
 
-      const res = await fetch(`${endpoint}?${params.toString()}`).then((r) => r.json());
+      const res = await fetch(request).then((r) => r.json());
       // Discard result if a newer reset load has started since we began fetching.
       if (gen !== loadGen) return;
-      let items = res.items ?? [];
-      if (currentEntity === 'releases') {
-        items = items.map((it: any) => ({
-          ...it,
-          thumbUrl: it.thumb_url ?? null,
-          coverUrl: it.cover_url ?? null,
-        }));
-      }
-      // Seed the annotation store from every page so stars and vetted checks
-      // render on first paint rather than after a second round-trip.
-      if (currentEntity === 'tracks') {
-        annotations.hydrateTracks(items);
-        annotations.hydrateNotes(items);
-      }
-      if (currentEntity === 'releases') annotations.hydrateReleases(items);
+      const items = listRows(res.items ?? []);
 
       listItems = reset ? items : [...listItems, ...items];
       listTotal = res.total ?? listItems.length;
@@ -595,6 +649,10 @@ export function createExplorerController() {
     return p.toString();
   });
 
+  // A boolean, not the array: refreshing the source list (counts, last sync)
+  // must not count as a navigation and reset the list to its first page.
+  const sourcesReady = $derived(sources.length > 0);
+
   // Reload list when nav or entity changes. Query changes are handled by the
   // debounced onQueryChange callback below — reading explorerState.q here would
   // fire a fetch on every keystroke, bypassing the SearchBar debounce entirely.
@@ -604,7 +662,7 @@ export function createExplorerController() {
     currentEntity;
     // A string key, not the object: a new-but-equal filter must not refetch.
     genreKey;
-    if (sources.length === 0) return; // wait until source meta is loaded
+    if (!sourcesReady) return; // wait until source meta is loaded
     untrack(() => loadList(true));
   });
 
@@ -1074,6 +1132,7 @@ export function createExplorerController() {
     reloadCounts: loadSourcesAndCounts,
     /** Refetch the open detail (the cloud's live updates). */
     reloadDetail: loadDetail,
+    reloadListInPlace,
     vetAndAdvance,
     tagAndAdvance,
     tagPlaylistRelease,

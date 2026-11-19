@@ -15,6 +15,7 @@
   import { CLOUD } from '$lib/cloudMode';
   import SignIn from '$lib/components/cloud/SignIn.svelte';
   import Waiting from '$lib/components/cloud/Waiting.svelte';
+  import Unreachable from '$lib/components/cloud/Unreachable.svelte';
   import { cloudSession } from '$lib/cloud/session.svelte';
   import { installCloudFetch } from '$lib/cloud/fetch';
   import { followCloudEvents } from '$lib/cloud/events';
@@ -30,6 +31,12 @@
   let pickerTarget = $state<{ kind: 'track' | 'release'; id: string } | null>(null);
   // Cloud mode: whether the first status check has answered (signed in, waiting or signed out).
   let cloudChecked = $state(false);
+  // The first status check got no answer (offline, or the cloud erred): nothing to gate on yet.
+  let cloudUnreachable = $state(false);
+  async function checkCloud() {
+    cloudUnreachable = (await cloudSession.refresh()) === 'unreachable';
+    cloudChecked = !cloudUnreachable;
+  }
 
   // Follow the cloud's changes while signed in; a sign-out closes the stream.
   $effect(() => {
@@ -51,8 +58,7 @@
     void (async () => {
       if (CLOUD) {
         installCloudFetch();
-        await cloudSession.refresh();
-        cloudChecked = true;
+        await checkCloud();
         probed = true;
         return;
       }
@@ -281,6 +287,8 @@
 
 {#if !probed}
   <!-- Initial blank to avoid setup-flash. -->
+{:else if CLOUD && cloudUnreachable}
+  <Unreachable onRetry={checkCloud} />
 {:else if CLOUD && cloudSession.signedOut}
   <SignIn />
 {:else if CLOUD && cloudSession.waiting}

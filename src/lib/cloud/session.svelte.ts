@@ -10,6 +10,8 @@ export interface CloudStatus {
   latestEditId: number;
   waitingForMac: number;
   desktopAckAt: string | null;
+  /** This device's own id: its edits come back on the event stream under it. */
+  deviceId: string;
 }
 
 class CloudSession {
@@ -17,20 +19,23 @@ class CloudSession {
   waiting = $state(false);
   status = $state<CloudStatus | null>(null);
 
-  /** Fetch the status; a 401 sets `signedOut` (through the fetch wrapper). Returns whether it was answered. */
-  async refresh(): Promise<boolean> {
+  /**
+   * Fetch the status. 'unreachable' is a network failure or a server error
+   * (or an answer that isn't a status); a 401 also sets `signedOut`.
+   */
+  async refresh(): Promise<'ok' | 'signed_out' | 'unreachable'> {
     try {
       const res = await fetch('/api/cloud/v1/status');
-      if (res.status === 401) { this.signedOut = true; return false; }
-      if (!res.ok) return false;
+      if (res.status === 401) { this.signedOut = true; return 'signed_out'; }
+      if (!res.ok) return 'unreachable';
       const s = (await res.json()) as CloudStatus;
       this.status = s;
       this.signedOut = false;
       // No snapshot yet: nothing to read, so the app would only meet 503s.
       this.waiting = !s.snapshotAt;
-      return true;
+      return 'ok';
     } catch {
-      return false;
+      return 'unreachable';
     }
   }
 }

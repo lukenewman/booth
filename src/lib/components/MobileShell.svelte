@@ -24,6 +24,7 @@
   import { CLOUD } from '$lib/cloudMode';
   import StatusLine from './cloud/StatusLine.svelte';
   import { onCloudChange } from '$lib/cloud/events';
+  import { genresStore } from '$lib/stores/genres.svelte';
 
   const c = createExplorerController();
 
@@ -97,11 +98,16 @@
     if (playlistOpen) { explorerState.setNav({ section: 'library', item: 'all' }); return; }
   }
 
-  // Cloud mode: a change from the Mac or another device reloads what's on screen.
+  // Cloud mode: a change from the Mac or another device reloads what's on screen,
+  // in place: the list keeps the rows already loaded, and the Add tab (a Discogs
+  // search, not the library) is left alone.
   onMount(() => {
     if (!CLOUD) return;
     return onCloudChange(() => {
-      void c.reloadAfterSync();
+      void c.reloadCounts();
+      void genresStore.load(true);
+      if (explorerState.nav.section === 'add') return;
+      void c.reloadListInPlace();
       if (explorerState.id) void c.reloadDetail();
       void playlists.loadList();
       if (playlists.openPlaylist) void playlists.loadPlaylist(playlists.openPlaylist.id);

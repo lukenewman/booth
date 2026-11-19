@@ -12,7 +12,10 @@
  *  (g) no player bar, play buttons, cover upload, rename or takeover controls,
  *      and nothing on screen asks for what needs the Mac (a request that does
  *      gets the toast "This needs your Mac.");
- *  (h) no Content-Security-Policy violations and no uncaught errors throughout.
+ *  (h) no Content-Security-Policy violations and no uncaught errors throughout;
+ *  (i) live updates keep the phone's place: its own edits come back without a
+ *      list reload, a change from elsewhere reloads the rows already loaded
+ *      (past the first page) in place, and the Add tab's search survives one.
  *
  * Builds the cloud app first (BOOTH_UI_SKIP_BUILD=1 to reuse cloud/public).
  * Screenshots and the console capture go to BOOTH_UI_OUT (default: a temp dir,
@@ -43,16 +46,27 @@ let chrome: ReturnType<typeof Bun.spawn> | null = null;
 let server: ReturnType<typeof Bun.serve> | null = null;
 let cloud: ReturnType<typeof createCloud> | null = null;
 const consoleLines: string[] = [];
+/** Every /api request the page makes, as "METHOD /path?query". */
+const requests: string[] = [];
 const problems: string[] = [];
 
+let cleanedUp = false;
+/** Synchronous and idempotent, so it can run from any exit path. */
 function cleanup() {
+  if (cleanedUp) return;
+  cleanedUp = true;
   try { chrome?.kill(); } catch { /* gone */ }
   Bun.spawnSync(['pkill', '-f', `user-data-dir=${userDataDir}`]);
   try { server?.stop(true); } catch { /* stopped */ }
   try { cloud?.close(); } catch { /* closed */ }
-  writeFileSync(join(outDir, 'console.txt'), consoleLines.join('\n') + '\n');
+  try { writeFileSync(join(outDir, 'console.txt'), consoleLines.join('\n') + '\n'); } catch { /* best effort */ }
   rmSync(scratch, { recursive: true, force: true });
 }
+// Whatever ends the run (a failed assertion, a thrown error, a rejected await), Chrome, the
+// server and the scratch directory go with it.
+process.on('exit', cleanup);
+process.on('uncaughtException', (e) => fail(`uncaught: ${e instanceof Error ? e.stack ?? e.message : String(e)}`));
+process.on('unhandledRejection', (e) => fail(`unhandled rejection: ${e instanceof Error ? e.stack ?? e.message : String(e)}`));
 function fail(msg: string): never {
   console.error(`FAIL: ${msg}`);
   cleanup();
@@ -96,6 +110,15 @@ const desk = setup.data.token as string;
 const fx = makeFixture();
 for (const t of fx.tracks) fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'test')`).run(t, `file-${t}`);
 fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('release', ?, 'local', 'rel', 'test')`).run(fx.release);
+// Enough releases that the list pages (200 a page): 261 in all.
+const extra: string[] = [];
+for (let i = 0; i < 260; i++) {
+  const id = `XR${String(i).padStart(4, '0')}`;
+  extra.push(id);
+  fx.db.prepare(`INSERT INTO release (id, title, artist_id, year) VALUES (?, ?, ?, 1999)`).run(id, `Filler ${i}`, fx.artist);
+  fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('release', ?, 'local', ?, 'test')`).run(id, `rel-${id}`);
+}
+const TOTAL_RELEASES = 261;
 
 // ---- Chrome over CDP --------------------------------------------------------------------------
 chrome = Bun.spawn([CHROME, '--headless=new', '--no-sandbox', '--no-first-run', '--no-default-browser-check',
@@ -134,6 +157,9 @@ ws.onmessage = (ev) => {
     const text = `${d.text} ${d.exception?.description ?? ''}`.trim();
     consoleLines.push(`[exception] ${text}`);
     problems.push(`uncaught: ${text}`);
+  } else if (msg.method === 'Network.requestWillBeSent') {
+    const u = new URL(p.request.url);
+    if (u.pathname.startsWith('/api/')) requests.push(`${p.request.method} ${u.pathname}${u.search}`);
   } else if (msg.method === 'Log.entryAdded') {
     const e = p.entry;
     consoleLines.push(`[log.${e.source}.${e.level}] ${e.text}${e.url ? ` (${e.url})` : ''}`);
@@ -156,6 +182,12 @@ async function waitFor(expression: string, label: string, timeout = 10_000) {
     if (await js<boolean>(`!!(${expression})`).catch(() => false)) return;
     await Bun.sleep(100);
   }
+  fail(`timed out waiting for ${label}`);
+}
+/** Wait on something this script knows (not the page). */
+async function until(cond: () => boolean, label: string, timeout = 10_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) { if (cond()) return; await Bun.sleep(50); }
   fail(`timed out waiting for ${label}`);
 }
 const bodyText = () => js<string>('document.body.innerText');
@@ -219,13 +251,26 @@ const cookies = (await send('Network.getCookies', { urls: [base] })).cookies as 
 const tokenCookie = cookies.find((k) => k.name === 'booth_token');
 assert(tokenCookie?.httpOnly, `the HttpOnly booth_token cookie is set: ${JSON.stringify(cookies.map((k) => k.name))}`);
 assert(!(await js<boolean>(`document.cookie.includes('booth_token')`)), 'the token is out of reach of page scripts');
+const afterClaim = await js<{ path: string; hash: string }>(`({ path: location.pathname, hash: location.hash })`);
+assert(afterClaim.path === '/' && afterClaim.hash === '', `the spent code leaves the URL as soon as it's claimed: ${JSON.stringify(afterClaim)}`);
+await send('Page.reload');
+await waitFor(hasText('Waiting for your Mac to send your library.'), 'the app (waiting) after a refresh on the paired screen, not "expired"');
+await navigate(`${base}/pair#${pair.data.code}`);
+await waitFor(hasText('That code has expired.'), 'the used code refused');
+await navigate(`${base}/`);
+await waitFor(hasText('Waiting for your Mac'), 'the waiting screen');
+const pair2 = await api('POST', '/api/cloud/v1/pair', { token: desk });
+await navigate(`${base}/pair#${pair2.data.code}`);
+await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Continue')`, 'the paired screen');
 await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continue').click()`);
 await waitFor(hasText('Waiting for your Mac to send your library. Open Booth on your Mac and connect it to Booth Cloud.'), 'the waiting screen');
 const loc = await js<{ path: string; hash: string }>(`({ path: location.pathname, hash: location.hash })`);
 assert(loc.path === '/' && loc.hash === '', `the URL drops the code: ${JSON.stringify(loc)}`);
 const devices = await api('GET', '/api/cloud/v1/devices', { token: desk });
-const phone = (devices.data.devices as { id: string; name: string; kind: string }[]).find((d) => d.kind !== 'desktop');
-assert(phone?.name === 'iPhone', `the phone is named from its user agent: ${JSON.stringify(devices.data.devices)}`);
+const phones = (devices.data.devices as { id: string; name: string; kind: string }[]).filter((d) => d.kind !== 'desktop');
+assert(phones.length === 2 && phones.every((d) => d.name === 'iPhone'), `the phone is named from its user agent: ${JSON.stringify(devices.data.devices)}`);
+// The one this browser holds now: the second pairing's.
+const phone = phones.at(-1)!;
 
 // An expired or used code: the one message, nothing else.
 await navigate(`${base}/pair#${pair.data.code}`);
@@ -243,11 +288,39 @@ const put = await api('PUT', '/api/cloud/v1/snapshot', {
   headers: { 'booth-migration': expectedMigration(migrationsDir), 'booth-edits-through': '0' },
 });
 assert(put.status === 200, `snapshot: ${put.status} ${JSON.stringify(put.data)}`);
-await waitFor(`document.querySelector('.card-btn[data-id="${fx.release}"]')`, 'the library list after the snapshot');
+await waitFor(`document.querySelector('.card-btn')`, 'the library list after the snapshot');
 await waitFor(hasText('Updated from your Mac'), 'the status line');
 assert(await js<boolean>(`window.__noReload === 1`), 'the library appeared without a page reload');
 shots.push(await screenshot('c-library'));
 shots.push(await screenshot('c-status-line', '.status-line'));
+
+// ---- (i) Live updates keep the phone's place --------------------------------------------------
+const cards = `document.querySelectorAll('.card-btn').length`;
+// Whichever ancestor of the grid actually scrolls.
+const scroller = `(() => { for (let e = document.querySelector('.card-btn'); e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e; return document.scrollingElement; })()`;
+await waitFor(`${cards} === 200`, 'the first page of releases');
+await js(`${scroller}.scrollTop = 1e6`);
+await waitFor(`${cards} === ${TOTAL_RELEASES}`, 'the second page after scrolling');
+await js(`${scroller}.scrollTop = 4000`);
+const listReqs = () => requests.filter((r) => r.startsWith('GET /api/library/releases?') && !r.includes('limit=1&') && !r.endsWith('limit=1'));
+// This phone's own edit: the status line counts it, the list isn't fetched again.
+let before = listReqs().length;
+const vet = await js<number>(`fetch('/api/library/releases/${extra[0]}/vet', { method: 'PUT' }).then((r) => r.status)`);
+assert(vet === 200, `the phone vets a release: ${vet}`);
+await waitFor(hasText('1 edit waiting for your Mac'), 'the status line counting its own edit');
+await Bun.sleep(1000);
+assert(listReqs().length === before, `its own edit's echo reloads no list: ${listReqs().slice(before).join(', ')}`);
+assert((await js<number>(cards)) === TOTAL_RELEASES && (await js<number>(`${scroller}.scrollTop`)) > 0, 'the list and its scroll are untouched');
+// Another device's edit (the Mac's): the rows already loaded are fetched again, all of them, in place.
+before = listReqs().length;
+const macVet = await api('POST', '/api/cloud/v1/edits', { token: desk, json: { entries: [{ at: new Date().toISOString(), body: { type: 'release.vet', releaseId: extra[1], vetted: true } }] } });
+assert(macVet.status === 200, `the Mac's edit: ${macVet.status}`);
+await until(() => listReqs().length > before, 'a list reload after the Mac\'s edit');
+const reload = listReqs().slice(before);
+assert(reload.length === 1 && reload[0].includes(`limit=${TOTAL_RELEASES}`) && reload[0].includes('offset=0'), `one reload of the ${TOTAL_RELEASES} rows loaded: ${reload.join(', ')}`);
+await Bun.sleep(500);
+assert((await js<number>(cards)) === TOTAL_RELEASES, `still ${TOTAL_RELEASES} rows after the reload: ${await js(cards)}`);
+assert((await js<number>(`${scroller}.scrollTop`)) > 0, 'the scroll position survives the reload');
 
 // ---- (g) Nothing that needs the Mac ------------------------------------------------------------
 const desktopOnly = `[...document.querySelectorAll('.bar .transport, .player-bar, audio, .idx-transport, .index.playable, .cover-btn, .cover-file, .title-edit, .record-cta, .takeover, [aria-label^="Play"], [title^="Play"]')].map((e) => e.className || e.tagName)`;
@@ -276,7 +349,7 @@ for (let i = 0; i < 50; i++) {
 }
 const star = logged.find((e) => e.body.type === 'track.star');
 assert(star && star.origin === 'phone' && star.body.trackId === fx.tracks[0], `the star is logged as a phone edit: ${JSON.stringify(logged)}`);
-await waitFor(hasText('1 edit waiting for your Mac'), 'the status line counting the waiting edit');
+await waitFor(hasText('2 edits waiting for your Mac'), 'the status line counting both waiting edits');
 
 // ---- (e) An edit from the Mac shows up live ---------------------------------------------------
 const macEdit = await api('POST', '/api/cloud/v1/edits', { token: desk, json: { entries: [{ at: new Date().toISOString(), body: { type: 'track.note', trackId: fx.tracks[1], note: 'note from the mac' } }] } });
@@ -284,14 +357,52 @@ assert(macEdit.status === 200, `the Mac's edit: ${macEdit.status}`);
 await waitFor(hasText('note from the mac'), "the Mac's note on the open release, over the event stream");
 assert(await js<boolean>(`window.__noReload === 1`), 'no page reload for the live update');
 
+// ---- (i, continued) The Add tab's search survives a change ------------------------------------
+await js(`[...document.querySelectorAll('.tabbar button.tab')].find((b) => b.querySelector('.label')?.textContent === 'Add').click()`);
+await waitFor(`document.querySelector('input.search[placeholder^="Search Discogs"]')`, 'the Add tab');
+await js(`(() => { const i = document.querySelector('input.search'); i.value = 'kerri chandler'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+const searches = () => requests.filter((r) => r.startsWith('GET /api/discogs/search'));
+await until(() => searches().length > 0, 'the Discogs search');
+await Bun.sleep(300);
+const searchesBefore = searches().length;
+const libBefore = requests.length;
+const listBefore = listReqs().length;
+const macNote = await api('POST', '/api/cloud/v1/edits', { token: desk, json: { entries: [{ at: new Date().toISOString(), body: { type: 'track.note', trackId: fx.tracks[2], note: 'while adding' } }] } });
+assert(macNote.status === 200, `the Mac's edit: ${macNote.status}`);
+await until(() => requests.slice(libBefore).some((r) => r.startsWith('GET /api/cloud/v1/status')), 'the status refresh after the change');
+await Bun.sleep(800);
+assert(searches().length === searchesBefore, `no search re-run on a change: ${searches().join(', ')}`);
+assert(listReqs().length === listBefore, `no list reload behind the Add tab: ${listReqs().slice(listBefore).join(', ')}`);
+assert((await js<string>(`document.querySelector('input.search').value`)) === 'kerri chandler', 'the query is kept');
+
 // ---- (f) Revoked: back to the sign-in screen ---------------------------------------------------
 const revoke = await api('DELETE', `/api/cloud/v1/devices/${phone.id}`, { token: desk });
 assert(revoke.status === 200 || revoke.status === 204, `revoke: ${revoke.status}`);
 // The event stream closing usually gets there first; otherwise the next action does.
 for (let i = 0; i < 20 && !(await js<boolean>(hasText('Add a phone.'))); i++) await Bun.sleep(100);
-if (!(await js<boolean>(hasText('Add a phone.')))) await tapEl(starOf(1), 'the second track\'s star', 'left');
+if (!(await js<boolean>(hasText('Add a phone.')))) await js(`fetch('/api/library/tracks/${fx.tracks[1]}/star', { method: 'PUT' }).then((r) => r.status)`);
 await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen after the revoke');
 assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'the app shell is gone once signed out');
+
+// ---- Pairing and first-load failures say what happened -------------------------------------
+// Ten wrong codes from this address, then the page's own try is rate limited.
+for (let i = 0; i < 10; i++) await api('POST', '/api/cloud/v1/pair/claim', { json: { code: `WRONG${i}`, deviceName: 'x' } });
+await navigate(`${base}/pair#ANOTHER1`);
+await waitFor(hasText('Too many tries. Wait a minute and try again.'), 'the rate-limit message');
+// The first status check gets no answer: a "can't reach" screen with Try again, not a bare app.
+await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/cloud/v1/status*' }] });
+const failStatus = (m: any) => { if (m.method === 'Fetch.requestPaused') void send('Fetch.failRequest', { requestId: m.params.requestId, errorReason: 'InternetDisconnected' }); };
+const prevOnMessage = ws.onmessage!;
+ws.onmessage = (ev) => { prevOnMessage.call(ws, ev); failStatus(JSON.parse(String(ev.data))); };
+await navigate(`${base}/`);
+await waitFor(hasText('Can’t reach Booth Cloud. Check your connection and try again.'), 'the unreachable screen');
+assert(await js<boolean>(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Try again')`), 'a Try again button');
+assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'no app mounted without an answer');
+ws.onmessage = prevOnMessage;
+await send('Fetch.disable');
+await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Try again').click()`);
+await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen after Try again');
+// The failed request and the refused claims are logged by the browser; only CSP and exceptions count below.
 
 // ---- (h) No CSP violations, no uncaught errors ------------------------------------------------
 await Bun.sleep(300);
@@ -299,7 +410,7 @@ assert(problems.length === 0, `console problems:\n  ${problems.join('\n  ')}`);
 
 ws.close();
 cleanup();
-console.log(`OK: the phone app signs in, pairs, waits for the Mac and stays live (a–h)
+console.log(`OK: the phone app signs in, pairs, waits for the Mac and stays live (a–i)
 screenshots: ${shots.join(', ')}
 console:     ${join(outDir, 'console.txt')}`);
 process.exit(0);

@@ -1,9 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { goto, replaceState } from '$app/navigation';
 
   /** Claims the pairing code in the link the Mac showed, then lets the app load. */
-  let phase = $state<'claiming' | 'paired' | 'expired'>('claiming');
+  type Phase = 'claiming' | 'paired' | 'expired' | 'too_many' | 'offline' | 'server';
+  let phase = $state<Phase>('claiming');
+
+  const MESSAGES: Record<Exclude<Phase, 'claiming' | 'paired'>, string> = {
+    expired: 'That code has expired. Make a new one on your Mac.',
+    too_many: 'Too many tries. Wait a minute and try again.',
+    offline: 'Can’t reach Booth Cloud. Check your connection and try again.',
+    server: 'Booth Cloud had a problem. Try again in a moment.',
+  };
 
   /** A readable name for the Mac's device list, guessed from the user agent. */
   function deviceName(ua: string): string {
@@ -18,33 +26,41 @@
   onMount(async () => {
     const code = decodeURIComponent(location.hash.slice(1)).trim();
     if (!code) { phase = 'expired'; return; }
+    let res: Response;
     try {
-      const res = await fetch('/api/cloud/v1/pair/claim', {
+      res = await fetch('/api/cloud/v1/pair/claim', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code, deviceName: deviceName(navigator.userAgent) }),
       });
-      phase = res.ok ? 'paired' : 'expired';
     } catch {
-      phase = 'expired';
+      phase = 'offline';
+      return;
     }
+    if (res.ok) {
+      // The code is spent: take it out of the address bar and history now, so a
+      // refresh opens the app rather than calling a used code expired.
+      replaceState('/', {});
+      phase = 'paired';
+    } else if (res.status === 429) phase = 'too_many';
+    else if (res.status >= 500) phase = 'server';
+    else phase = 'expired';
   });
 
-  // Replaces /pair#<code> with /, so the spent code leaves the address bar and history.
   const enter = () => goto('/', { replaceState: true });
 </script>
 
-{#if phase === 'expired'}
-  <main class="cloud-screen"><p>That code has expired. Make a new one on your Mac.</p></main>
-{:else if phase === 'paired'}
+{#if phase === 'paired'}
   <main class="cloud-screen">
     <h1>Booth</h1>
     <p>This phone is connected to your library.</p>
     <!-- Task 4 makes this "Save a passkey for next time"; for now it just goes on. -->
     <button class="primary" onclick={enter}>Continue</button>
   </main>
-{:else}
+{:else if phase === 'claiming'}
   <main class="cloud-screen"><p class="dim">Connecting…</p></main>
+{:else}
+  <main class="cloud-screen"><p>{MESSAGES[phase]}</p></main>
 {/if}
 
 <style>
