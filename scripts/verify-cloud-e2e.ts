@@ -26,7 +26,8 @@ import { makeFixture } from './edits-fixture';
 import { applyEdit } from '../src/lib/server/edits/apply';
 import type { EditBody, EditEntry } from '../src/lib/server/edits/types';
 import { cloudConfig } from '../src/lib/server/cloud/config';
-import { enqueue, getState, outboxCount, setState } from '../src/lib/server/cloud/outbox';
+import { getState, outboxCount, peek, setState } from '../src/lib/server/cloud/outbox';
+import { queueForCloud } from '../src/lib/server/cloud/queue';
 import { createCloudSync, type CloudSyncDeps } from '../src/lib/server/cloud/sync';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
@@ -35,6 +36,16 @@ function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg)
 const SECRET = 'a-setup-secret-that-is-long-enough-1234';
 const migrationsDir = join(process.cwd(), 'src/lib/server/db/migrations');
 const dataDir = mkdtempSync(join(tmpdir(), 'booth-cloud-e2e-'));
+// The desktop has a cloud configured for behaviours 1–7 (the queue gate reads these live); restored on exit.
+const savedEnv = { url: process.env.BOOTH_CLOUD_URL, token: process.env.BOOTH_CLOUD_TOKEN };
+const restoreEnv = () => {
+  if (savedEnv.url === undefined) delete process.env.BOOTH_CLOUD_URL; else process.env.BOOTH_CLOUD_URL = savedEnv.url;
+  if (savedEnv.token === undefined) delete process.env.BOOTH_CLOUD_TOKEN; else process.env.BOOTH_CLOUD_TOKEN = savedEnv.token;
+};
+process.env.BOOTH_CLOUD_URL = 'http://cloud.test';
+process.env.BOOTH_CLOUD_TOKEN = 'desktop-token-for-the-gate';
+// Cleanup on any exit, including a failed assertion (which exits the process).
+process.on('exit', () => { restoreEnv(); rmSync(dataDir, { recursive: true, force: true }); });
 
 // One clock for the cloud and the Mac, moved by hand. Starts at the real time: the cloud refuses
 // edits stamped more than a day ahead of its real clock.
@@ -66,11 +77,11 @@ const local = (body: EditBody) => applyEdit(db, { at: new Date(clock).toISOStrin
 assert(local({ type: 'playlist.create', playlistId: gig, unsortedId: ulid(), name: 'Friday', targetMinutes: 120, rule: null }).status === 'applied', 'gig created');
 assert(local({ type: 'section.add', playlistId: gig, sectionId: section, name: 'Warm-up' }).status === 'applied', 'section added');
 
-/** What applyLocal does once a cloud is configured: apply with origin desktop, then queue it with the returned stamp. */
+/** What applyLocal does: apply with origin desktop, then hand it to the same cloud queue gate. */
 function laptopEdit(body: EditBody) {
   const r = local(body);
   assert(r.status === 'applied', `laptop edit applied: ${JSON.stringify(r)}`);
-  enqueue(db, { at: r.at!, body });
+  queueForCloud(db, r, body);
   return r;
 }
 
@@ -221,6 +232,7 @@ const reapplied = await sync.pullAndApply();
 assert(reapplied === 0, `nothing applied the second time: ${reapplied}`);
 assert(dump() === before5, 'the database is unchanged after replaying every entry');
 assert(fixtureDeps.log.journal.length === journalBefore5 && fixtureDeps.log.ownedTracks.length === ownedBefore5, 'no new history-log entries or file writes');
+assert(Number(getState(db, 'cursor')) === (await latestEditId()), `the cursor ends back at the cloud's latest edit: ${getState(db, 'cursor')}`);
 
 // ---------------------------------------------------------------------------------------------
 // 6. A snapshot from another database version is refused; edits keep flowing.
@@ -275,27 +287,35 @@ assert(Number(getState(db, 'cursor')) === firstSleepId + 49, 'cursor through the
 assert(snapshotPuts() === 1, `exactly one snapshot: ${requests.join(', ')}`);
 
 // ---------------------------------------------------------------------------------------------
-// 8. No cloud configured: cloudConfig() is null, and edits alone queue nothing.
-const saved = { url: process.env.BOOTH_CLOUD_URL, token: process.env.BOOTH_CLOUD_TOKEN };
+// 8. No cloud configured: the queue gate applyLocal uses writes nothing; configured, it queues the
+// applied edit with the stamp applying chose; a result that didn't apply is never queued.
+const plain = makeFixture();
+const nowMs = Date.now();
+// A phone note a minute ahead, so the laptop's own note is stamped past it, not at its own clock.
+assert(applyEdit(plain.db, { at: new Date(nowMs + 60_000).toISOString(), origin: 'phone', body: { type: 'track.note', trackId: plain.tracks[0], note: 'p' } }, plain.deps).status === 'applied', 'phone note applied');
+const noteBody: EditBody = { type: 'track.note', trackId: plain.tracks[0], note: 'mine' };
+const bumped = applyEdit(plain.db, { at: new Date(nowMs).toISOString(), origin: 'desktop', body: noteBody }, plain.deps);
+assert(bumped.status === 'applied' && bumped.at === new Date(nowMs + 60_001).toISOString(), `the laptop's edit is stamped past the phone's: ${JSON.stringify(bumped)}`);
+const missingBody: EditBody = { type: 'track.star', trackId: 'NO-SUCH-TRACK', starred: true };
+const notApplied = applyEdit(plain.db, { at: new Date(nowMs).toISOString(), origin: 'desktop', body: missingBody }, plain.deps);
+assert(notApplied.status === 'missing', `a missing target doesn't apply: ${notApplied.status}`);
+
 delete process.env.BOOTH_CLOUD_URL;
 delete process.env.BOOTH_CLOUD_TOKEN;
 assert(cloudConfig() === null, 'no cloud configured when the variables are unset');
+queueForCloud(plain.db, bumped, noteBody);
+queueForCloud(plain.db, notApplied, missingBody);
+assert(outboxCount(plain.db) === 0, 'with no cloud configured nothing is queued');
+
 process.env.BOOTH_CLOUD_URL = 'http://cloud.test/';
 process.env.BOOTH_CLOUD_TOKEN = 'tok';
-assert(cloudConfig()?.url === 'http://cloud.test', 'and configured once they are set (the check is live)');
-if (saved.url === undefined) delete process.env.BOOTH_CLOUD_URL; else process.env.BOOTH_CLOUD_URL = saved.url;
-if (saved.token === undefined) delete process.env.BOOTH_CLOUD_TOKEN; else process.env.BOOTH_CLOUD_TOKEN = saved.token;
-const plain = makeFixture();
-const nowIso = new Date().toISOString();
-for (const body of [
-  { type: 'track.star', trackId: plain.tracks[0], starred: true },
-  { type: 'track.note', trackId: plain.tracks[1], note: 'n' },
-  { type: 'playlist.create', playlistId: ulid(), unsortedId: ulid(), name: 'P', targetMinutes: null, rule: null },
-] as EditBody[]) {
-  assert(applyEdit(plain.db, { at: nowIso, origin: 'desktop', body }, plain.deps).status === 'applied', `applied ${body.type}`);
-}
-assert(outboxCount(plain.db) === 0, 'the outbox stays empty: applying an edit never queues it by itself');
+assert(cloudConfig()?.url === 'http://cloud.test', 'configured once the variables are set (the check is live)');
+queueForCloud(plain.db, notApplied, missingBody);
+assert(outboxCount(plain.db) === 0, 'a result that did not apply is never queued');
+queueForCloud(plain.db, bumped, noteBody);
+const queued = peek(plain.db);
+assert(queued.length === 1 && queued[0].at === bumped.at && JSON.stringify(queued[0].body) === JSON.stringify(noteBody), `exactly one row, carrying the applied stamp: ${JSON.stringify(queued)}`);
+restoreEnv();
 
 cloud.close();
-rmSync(dataDir, { recursive: true, force: true });
 console.log('OK: Booth Cloud keeps the Mac and the phone in step (spec behaviours 1–8)');
