@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import {
   readArtistDetail, readArtists, readAttention, readGenres, readMembership, readPlaylistDetail, readPlaylists,
@@ -32,9 +33,38 @@ const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 const MiB = 1024 * 1024;
 export const LIMITS = { json: MiB, art: 20 * MiB, snapshot: 1024 * MiB, editsPerPost: 500 };
 const MIN_SETUP_SECRET = 32;
-/** Failed attempts allowed per minute on the sign-in routes, from one address and overall. */
-const ATTEMPTS = { window: 60_000, perAddress: 10, overall: 60 };
-const RATE_LIMITED = new Set(['/api/cloud/v1/setup', '/api/cloud/v1/recover', '/api/cloud/v1/pair/claim']);
+/**
+ * Failed attempts allowed per minute on the sign-in routes, from one address and overall. Pairing
+ * gets more room overall (a typo'd code is common, and its codes expire in minutes); the setup
+ * secret and recovery codes are long-lived, so guessing at them is held tighter.
+ */
+const ATTEMPTS = { window: 60_000, perAddress: 10 };
+const OVERALL: Record<string, number> = { '/api/cloud/v1/setup': 30, '/api/cloud/v1/recover': 30, '/api/cloud/v1/pair/claim': 120 };
+
+/** The page's own inline scripts, by hash: SvelteKit's static build boots from one in index.html. */
+function inlineScriptHashes(html: string): string[] {
+  const hashes: string[] = [];
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (/\bsrc\s*=/i.test(m[1]) || !m[2]) continue;
+    hashes.push(`'sha256-${createHash('sha256').update(m[2]).digest('base64')}'`);
+  }
+  return hashes;
+}
+
+function contentSecurityPolicy(scriptHashes: string[]): string {
+  return [
+    "default-src 'self'",
+    ['script-src', "'self'", ...scriptHashes].join(' '),
+    // Svelte renders style attributes (app.html's display: contents wrapper) and its transitions add
+    // <style> elements at run time; neither can be hashed ahead of time, and styles can't run code.
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "object-src 'none'",
+  ].join('; ');
+}
 
 const TOO_LARGE = Symbol('too large');
 type Body = Uint8Array | typeof TOO_LARGE;
@@ -95,10 +125,10 @@ function attemptLimiter(now: () => Date) {
     blocked(r: string, address: string): boolean {
       const t = now().getTime();
       const s = route(r);
-      if (s.byAddress.size > 4 * ATTEMPTS.overall) {
+      if (s.byAddress.size > 4 * OVERALL[r]) {
         for (const [a, list] of s.byAddress) if (!recent(list, t).length) s.byAddress.delete(a);
       }
-      return recent(s.all, t).length >= ATTEMPTS.overall || recent(s.byAddress.get(address) ?? [], t).length >= ATTEMPTS.perAddress;
+      return recent(s.all, t).length >= OVERALL[r] || recent(s.byAddress.get(address) ?? [], t).length >= ATTEMPTS.perAddress;
     },
     /** Count an attempt before doing the work (so concurrent attempts can't slip past the cap); returns how to take it back on success. */
     attempt(r: string, address: string): () => void {
@@ -117,7 +147,11 @@ function attemptLimiter(now: () => Date) {
   };
 }
 
-export function createCloud(opts: { dataDir: string; migrationsDir: string; setupSecret?: string; publicDir?: string; now?: () => Date }) {
+export function createCloud(opts: {
+  dataDir: string; migrationsDir: string; setupSecret?: string; publicDir?: string; now?: () => Date;
+  /** Behind Fly's proxy, which sets Fly-Client-IP itself; anywhere else that header is the client's to forge. */
+  behindFly?: boolean;
+}) {
   if (opts.setupSecret !== undefined && opts.setupSecret.length < MIN_SETUP_SECRET) {
     throw new Error(`the setup secret must be at least ${MIN_SETUP_SECRET} characters`);
   }
@@ -161,11 +195,13 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     return origin !== `${isHttps(req, url) ? 'https:' : 'http:'}//${url.host}`;
   }
 
+  /**
+   * Who to count an attempt against. Fly-Client-IP only when Fly's proxy is the one setting it;
+   * X-Forwarded-For never (a client can prepend anything). Otherwise the socket's own address.
+   */
   function clientAddress(req: Request, peer?: Peer): string {
-    const fly = req.headers.get('fly-client-ip')?.trim();
+    const fly = opts.behindFly ? req.headers.get('fly-client-ip')?.trim() : undefined;
     if (fly) return fly;
-    const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-    if (forwarded) return forwarded;
     return peer?.requestIP(req)?.address ?? 'unknown';
   }
 
@@ -188,7 +224,9 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     const r = store.claimPairingCode(str(b?.code, ''), deviceName(b?.deviceName, 'Phone'), now());
     if (!r) return json(403, { error: 'that code has expired or was already used' });
     const secure = isHttps(req, url) ? '; Secure' : '';
-    return json(200, { token: r.token }, { 'set-cookie': `booth_token=${encodeURIComponent(r.token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7776000${secure}` });
+    // A browser keeps the token only in the HttpOnly cookie, out of reach of page scripts; a native
+    // app, which has no cookie jar to lean on, asks for it in the body.
+    return json(200, b?.returnToken === true ? { token: r.token } : { ok: true }, { 'set-cookie': `booth_token=${encodeURIComponent(r.token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7776000${secure}` });
   }
 
   async function handle(req: Request, peer?: Peer): Promise<Response> {
@@ -196,7 +234,9 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     const path = url.pathname;
     const method = req.method;
 
-    if (method === 'POST' && RATE_LIMITED.has(path)) {
+    if (method === 'POST' && Object.hasOwn(OVERALL, path)) {
+      // Another site must not sign this browser in to a cloud of its choosing (login CSRF), nor spend codes.
+      if (crossSite(req, url)) return json(403, { error: 'cross_site' });
       const address = clientAddress(req, peer);
       if (attempts.blocked(path, address)) return json(429, { error: 'too_many_attempts' });
       const succeeded = attempts.attempt(path, address);
@@ -429,18 +469,45 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
   }
 
+  /** Each HTML file's policy, hashed once per version of the file; index.html is read at startup. */
+  const policies = new Map<string, { mtimeMs: number; csp: string }>();
+  const basePolicy = contentSecurityPolicy([]);
+  function policyFor(file: string): string {
+    if (!file.endsWith('.html')) return basePolicy;
+    try {
+      const mtimeMs = statSync(file).mtimeMs;
+      const known = policies.get(file);
+      if (known?.mtimeMs === mtimeMs) return known.csp;
+      const csp = contentSecurityPolicy(inlineScriptHashes(readFileSync(file, 'utf8')));
+      policies.set(file, { mtimeMs, csp });
+      return csp;
+    } catch {
+      return basePolicy;
+    }
+  }
+  if (opts.publicDir) policyFor(join(resolve(opts.publicDir), 'index.html'));
+
   function serveStatic(req: Request, path: string): Response {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
-    if (!opts.publicDir) return new Response('Not found', { status: 404 });
+    const { res, file } = staticFile(req, path);
+    res.headers.set('content-security-policy', file ? policyFor(file) : basePolicy);
+    res.headers.set('x-content-type-options', 'nosniff');
+    res.headers.set('referrer-policy', 'same-origin');
+    return res;
+  }
+
+  /** The response, and which file it serves (for that file's policy). */
+  function staticFile(req: Request, path: string): { res: Response; file?: string } {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return { res: new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } }) };
+    if (!opts.publicDir) return { res: new Response('Not found', { status: 404 }) };
     const root = resolve(opts.publicDir);
     let rel: string;
-    try { rel = decodeURIComponent(path); } catch { return new Response('Bad path', { status: 400 }); }
-    if (rel.includes('..') || rel.includes('\0')) return new Response('Bad path', { status: 400 });
+    try { rel = decodeURIComponent(path); } catch { return { res: new Response('Bad path', { status: 400 }) }; }
+    if (rel.includes('..') || rel.includes('\0')) return { res: new Response('Bad path', { status: 400 }) };
     const file = resolve(root, `.${rel.endsWith('/') ? `${rel}index.html` : rel}`);
-    if (file !== root && !file.startsWith(root + sep)) return new Response('Bad path', { status: 400 });
-    if (existsSync(file) && statSync(file).isFile()) return new Response(Bun.file(file));
-    const index = join(root, 'index.html');
-    return existsSync(index) ? new Response(Bun.file(index)) : new Response('Not found', { status: 404 });
+    if (file !== root && !file.startsWith(root + sep)) return { res: new Response('Bad path', { status: 400 }) };
+    const served = existsSync(file) && statSync(file).isFile() ? file : join(root, 'index.html');
+    if (!existsSync(served)) return { res: new Response('Not found', { status: 404 }) };
+    return { res: new Response(Bun.file(served)), file: served };
   }
 
   return {
@@ -475,6 +542,7 @@ if (import.meta.main) {
     migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'),
     setupSecret: process.env.BOOTH_CLOUD_SETUP_SECRET || undefined,
     publicDir: process.env.BOOTH_CLOUD_PUBLIC ?? join(import.meta.dir, 'public'),
+    behindFly: process.env.BOOTH_CLOUD_BEHIND_FLY === '1',
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.

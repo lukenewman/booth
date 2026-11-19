@@ -7,10 +7,14 @@
  *  - the desktop can pull edits after a cursor and acknowledge them; status counts what's waiting;
  *  - only the desktop can upload snapshots, art, pull edits, revoke devices or create pairing codes;
  *  - failed sign-in attempts are rate limited per address and overall; bodies are capped;
+ *  - the client address is the socket's, or Fly-Client-IP only when behind Fly (never X-Forwarded-For);
+ *  - sign-in routes refuse cross-site requests; claim returns the token in the body only when asked;
+ *  - static responses carry a CSP (inline scripts by hash), nosniff and a same-origin referrer policy;
  *  - a short setup secret refuses to start.
  *
  * Run: bun verify scripts/verify-cloud-server.ts
  */
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,11 +34,12 @@ const dataDir = mkdtempSync(join(tmpdir(), 'booth-cloud-http-'));
 const cloud = createCloud({ dataDir, migrationsDir, setupSecret: SECRET });
 const base = 'http://cloud.test';
 type Cloud = ReturnType<typeof createCloud>;
-async function callOn(c: Cloud, method: string, path: string, opts: { token?: string; json?: unknown; body?: BodyInit; headers?: Record<string, string> } = {}) {
+type Peer = Parameters<Cloud['fetch']>[1];
+async function callOn(c: Cloud, method: string, path: string, opts: { token?: string; json?: unknown; body?: BodyInit; headers?: Record<string, string>; peer?: Peer } = {}) {
   const headers: Record<string, string> = { ...(opts.headers ?? {}) };
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.json !== undefined) headers['content-type'] = 'application/json';
-  const res = await c.fetch(new Request(base + path, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body }));
+  const res = await c.fetch(new Request(base + path, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body }), opts.peer);
   const text = await res.text();
   let data: unknown = text;
   try { data = JSON.parse(text); } catch { /* not JSON */ }
@@ -59,9 +64,20 @@ assert((await call('GET', '/api/library/releases', { token: 'not-a-token' })).st
 
 const pair = await call('POST', '/api/cloud/v1/pair', { token: desktop });
 assert(pair.status === 200 && typeof pair.data.code === 'string' && pair.data.expiresAt, 'desktop creates a pairing code');
-const claim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'iPhone' } });
-const cookie = claim.headers.get('set-cookie') ?? '';
-assert(claim.status === 200 && cookie.includes('booth_token=') && cookie.includes('HttpOnly') && cookie.includes('SameSite=Lax') && !cookie.includes('Secure'), 'claim sets an HttpOnly cookie');
+// A claim from another site is refused before the code is spent: no device, no cookie (login CSRF).
+for (const headers of [{ 'sec-fetch-site': 'cross-site' }, { origin: 'http://evil.test' }]) {
+  const forged = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'Evil' }, headers });
+  assert(forged.status === 403 && forged.data.error === 'cross_site' && !forged.headers.get('set-cookie'), `a cross-site claim is refused with no cookie: ${forged.status} ${JSON.stringify(headers)}`);
+}
+assert((await call('POST', '/api/cloud/v1/setup', { json: { secret: SECRET, deviceName: 'x' }, headers: { 'sec-fetch-site': 'cross-site' } })).status === 403, 'a cross-site setup is refused');
+assert((await call('POST', '/api/cloud/v1/recover', { json: { code: setup.data.recoveryCodes[0], deviceName: 'x' }, headers: { origin: 'http://evil.test' } })).status === 403, 'a cross-site recover is refused');
+// The browser gets the token only as the HttpOnly cookie; the body names it only when asked (native apps).
+const browserClaim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'Browser' }, headers: { origin: base, 'sec-fetch-site': 'same-origin' } });
+const cookie = browserClaim.headers.get('set-cookie') ?? '';
+assert(browserClaim.status === 200 && cookie.includes('booth_token=') && cookie.includes('HttpOnly') && cookie.includes('SameSite=Lax') && !cookie.includes('Secure'), 'claim sets an HttpOnly cookie');
+assert(browserClaim.data.token === undefined && JSON.stringify(browserClaim.data) === '{"ok":true}', `no token in the body unless asked: ${JSON.stringify(browserClaim.data)}`);
+const claim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: (await call('POST', '/api/cloud/v1/pair', { token: desktop })).data.code, deviceName: 'iPhone', returnToken: true } });
+assert(claim.status === 200 && typeof claim.data.token === 'string', 'returnToken: true puts the token in the body');
 const phone = claim.data.token as string;
 assert((await call('POST', '/api/cloud/v1/pair', { token: phone })).status === 403, 'phones cannot create pairing codes');
 const httpsPair = await call('POST', '/api/cloud/v1/pair', { token: desktop });
@@ -70,7 +86,7 @@ assert(httpsClaim.headers.get('set-cookie')?.includes('; Secure'), 'the cookie i
 
 // Devices: anyone lists; only the desktop revokes.
 const devices = await call('GET', '/api/cloud/v1/devices', { token: phone });
-assert(devices.status === 200 && devices.data.devices.length === 3, 'phones list devices');
+assert(devices.status === 200 && devices.data.devices.length === 4, 'phones list devices');
 const desktopId = devices.data.devices.find((d: { kind: string }) => d.kind === 'desktop').id;
 const ipadId = devices.data.devices.find((d: { name: string }) => d.name === 'iPad').id;
 assert((await call('DELETE', `/api/cloud/v1/devices/${desktopId}`, { token: phone })).status === 403, 'a phone cannot revoke the desktop');
@@ -236,7 +252,7 @@ await call('PUT', `/api/library/tracks/${desk.tracks[0]}/star`, { token: phone }
 
 // Revoking a device ends its streams.
 const pair2 = await call('POST', '/api/cloud/v1/pair', { token: desktop });
-const claim2 = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair2.data.code, deviceName: 'Old phone' } });
+const claim2 = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair2.data.code, deviceName: 'Old phone', returnToken: true } });
 const ev2 = await cloud.fetch(new Request(`${base}/api/cloud/v1/events`, { headers: { authorization: `Bearer ${claim2.data.token}` } }));
 const reader2 = ev2.body!.getReader();
 const old = (await call('GET', '/api/cloud/v1/devices', { token: desktop })).data.devices.find((d: { name: string }) => d.name === 'Old phone');
@@ -257,7 +273,8 @@ assert((await reader3.read()).done && cloud.openStreams() === 0, 'closing the cl
 const pubRoot = mkdtempSync(join(tmpdir(), 'booth-cloud-pub-'));
 const pubDir = join(pubRoot, 'public');
 mkdirSync(join(pubDir, 'assets'), { recursive: true });
-writeFileSync(join(pubDir, 'index.html'), '<!doctype html>app');
+const bootstrap = 'window.__boot = 1;';
+writeFileSync(join(pubDir, 'index.html'), `<!doctype html>app<script type="module" src="/assets/app.js"></script><script>${bootstrap}</script>`);
 writeFileSync(join(pubDir, 'assets', 'app.js'), 'js');
 writeFileSync(join(pubRoot, 'secret.txt'), 'secret');
 const pub = createCloud({ dataDir: join(pubRoot, 'data'), migrationsDir, publicDir: pubDir });
@@ -272,13 +289,24 @@ for (const evil of ['/..%2Fsecret.txt', '/assets/..%2F..%2Fsecret.txt', '/%2E%2E
 }
 assert((await get('/../secret.txt')).text.includes('app'), 'a literal ../ is normalised inside the root');
 assert((await get('/', 'HEAD')).status === 200, 'HEAD is served');
+// Security headers on static responses; the inline bootstrap script is allowed by its hash only.
+const page = await pub.fetch(new Request(base + '/'));
+const csp = page.headers.get('content-security-policy') ?? '';
+const hash = `'sha256-${createHash('sha256').update(bootstrap).digest('base64')}'`;
+for (const part of ["default-src 'self'", "img-src 'self' data: https:", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", `script-src 'self' ${hash}`]) {
+  assert(csp.includes(part), `the CSP has ${part}: ${csp}`);
+}
+assert(!/script-src[^;]*unsafe-inline/.test(csp), `no unsafe-inline scripts: ${csp}`);
+assert(page.headers.get('x-content-type-options') === 'nosniff' && page.headers.get('referrer-policy') === 'same-origin', 'nosniff and same-origin referrer');
+const asset = await pub.fetch(new Request(base + '/assets/app.js'));
+assert(asset.headers.get('x-content-type-options') === 'nosniff' && asset.headers.get('content-security-policy'), 'every static response has them');
 assert((await get('/', 'DELETE')).status === 405, 'other methods are 405');
 pub.close();
 
-// Rate limiting failed sign-in attempts, on a cloud with its own clock.
+// Rate limiting failed sign-in attempts, on a cloud behind Fly with its own clock.
 let clock = Date.parse('2026-11-19T12:00:00.000Z');
 const rlDir = mkdtempSync(join(tmpdir(), 'booth-cloud-rl-'));
-const rl = createCloud({ dataDir: rlDir, migrationsDir, setupSecret: SECRET, now: () => new Date(clock) });
+const rl = createCloud({ dataDir: rlDir, migrationsDir, setupSecret: SECRET, now: () => new Date(clock), behindFly: true });
 const from = (ip: string) => ({ 'fly-client-ip': ip });
 const rlSetup = await callOn(rl, 'POST', '/api/cloud/v1/setup', { json: { secret: SECRET, deviceName: 'Mac' } });
 const rlDesktop = rlSetup.data.token as string;
@@ -290,10 +318,10 @@ const goodCode = (await callOn(rl, 'POST', '/api/cloud/v1/pair', { token: rlDesk
 const limited = await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: goodCode, deviceName: 'x' }, headers: from('10.0.0.1') });
 assert(limited.status === 429 && limited.data.error === 'too_many_attempts', 'the 11th attempt from one address is 429, even with a good code');
 const xff = await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: { 'x-forwarded-for': '10.0.0.1, 1.2.3.4' } });
-assert(xff.status === 429, 'x-forwarded-for\'s first value is the address');
+assert(xff.status === 403, 'x-forwarded-for is never trusted, even behind Fly');
 assert((await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.0.0.2') })).status === 403, 'another address is not limited');
-// 11 failures so far; 49 more from fresh addresses fill the route's overall cap of 60.
-for (let i = 0; i < 49; i++) await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: from(`10.1.0.${i}`) });
+// 12 failures so far; 108 more from fresh addresses fill pair/claim's overall cap of 120.
+for (let i = 0; i < 108; i++) await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: from(`10.1.${i >> 8}.${i & 255}`) });
 assert((await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.2.0.1') })).status === 429, 'the overall cap limits every address');
 assert((await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.2.0.1') })).status === 403, 'each route has its own cap');
 clock += 61_000;
@@ -301,10 +329,26 @@ const afterWait = await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: {
 assert(afterWait.status === 200, `a minute later the address may try again: ${afterWait.status}`);
 for (let i = 0; i < 10; i++) await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.3.0.1') });
 assert((await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: rlSetup.data.recoveryCodes[0], deviceName: 'x' }, headers: from('10.3.0.1') })).status === 429, 'recover is rate limited');
+// recover's overall cap is 30: 10 failures so far, 20 more from fresh addresses fill it.
+for (let i = 0; i < 20; i++) await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: 'nope', deviceName: 'x' }, headers: from(`10.6.0.${i}`) });
+assert((await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.7.0.1') })).status === 429, "recover's overall cap is 30");
 const burst = await Promise.all(Array.from({ length: 15 }, () => callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.5.0.1') })));
 assert(burst.filter((r) => r.status === 429).length === 5, `concurrent attempts can't slip past the cap: ${burst.map((r) => r.status)}`);
 for (let i = 0; i < 10; i++) await callOn(rl, 'POST', '/api/cloud/v1/setup', { json: { secret: 'wrong', deviceName: 'x' }, headers: from('10.4.0.1') });
 assert((await callOn(rl, 'POST', '/api/cloud/v1/setup', { json: { secret: 'wrong', deviceName: 'x' }, headers: from('10.4.0.1') })).status === 429, 'setup is rate limited');
 rl.close();
+
+// Not behind Fly: the socket address is the client, whatever headers claim otherwise.
+const directDir = mkdtempSync(join(tmpdir(), 'booth-cloud-direct-'));
+const direct = createCloud({ dataDir: directDir, migrationsDir, setupSecret: SECRET, now: () => new Date(clock) });
+const socket = (address: string): Peer => ({ requestIP: () => ({ address }) });
+for (let i = 0; i < 10; i++) {
+  const spoof = { 'fly-client-ip': `192.0.2.${i}`, 'x-forwarded-for': `198.51.100.${i}` };
+  assert((await callOn(direct, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: spoof, peer: socket('10.9.0.1') })).status === 403, `spoofed claim ${i} is 403`);
+}
+const spoofed = await callOn(direct, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: { 'fly-client-ip': '203.0.113.9', 'x-forwarded-for': '203.0.113.10' }, peer: socket('10.9.0.1') });
+assert(spoofed.status === 429, 'spoofed headers do not move a socket address to a fresh bucket');
+assert((await callOn(direct, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, peer: socket('10.9.0.2') })).status === 403, 'another socket address is not limited');
+direct.close();
 
 console.log('OK: Booth Cloud answers the phone like the desktop and keeps sync endpoints to the Mac');

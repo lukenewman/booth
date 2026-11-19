@@ -116,7 +116,7 @@ const latestEditId = async () => (await call('GET', '/api/cloud/v1/status', { to
 assert((await sync.pushSnapshot()) === 'sent', 'the first snapshot goes up');
 
 const pair = await call('POST', '/api/cloud/v1/pair', { token: desktopToken });
-const claim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'iPhone' } });
+const claim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'iPhone', returnToken: true } });
 assert(claim.status === 200, `phone paired: ${claim.status}`);
 const phone = claim.data.token as string;
 

@@ -36,7 +36,7 @@ scratch BOOTH_SETTINGS_PATH, never your real one):
 
   3. claim it as a phone (prints the phone's token):
      curl -X POST localhost:${port}/api/cloud/v1/pair/claim -H 'content-type: application/json' \\
-       -d '{"code":"<code from step 2>","deviceName":"Phone"}'
+       -d '{"code":"<code from step 2>","deviceName":"Phone","returnToken":true}'
 `);
 
 process.on('SIGINT', () => {

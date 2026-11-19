@@ -170,7 +170,7 @@ assert((await sync.pullAndApply()) === 0 && fixtureDeps.log.journal.length === j
 
 // 3. A paired phone stars a track; the desktop pulls it, applies it once and acknowledges.
 const pair = await call('POST', '/api/cloud/v1/pair', { token: desktopToken });
-const claim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'iPhone' } });
+const claim = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair.data.code, deviceName: 'iPhone', returnToken: true } });
 const phoneToken = claim.data.token as string;
 const star = await call('PUT', `/api/library/tracks/${tracks[0]}/star`, { token: phoneToken });
 assert(star.status === 200, `phone star: ${star.status} ${JSON.stringify(star.data)}`);
