@@ -27,6 +27,14 @@ const publicDir = join(root, 'cloud/public');
   assert(p.stdout.toString().trim() === '@sveltejs/adapter-node', `desktop adapter is ${p.stdout.toString().trim()}`);
   const q = Bun.spawnSync(['bun', '-e', "const c=(await import('./svelte.config.js')).default; console.log(c.kit.adapter.name)"], { cwd: root, env: { ...process.env, BOOTH_BUILD: 'cloud' } });
   assert(q.stdout.toString().trim() === '@sveltejs/adapter-static', `cloud adapter is ${q.stdout.toString().trim()}`);
+  // The CLOUD flag's compile-time value: empty for desktop, '1' for the cloud.
+  const flag = (env: string) => {
+    const r = Bun.spawnSync(['bun', '-e', "const c=(await import('./vite.config.ts')).default; console.log(JSON.stringify(c.define['import.meta.env.VITE_BOOTH_CLOUD']))"], { cwd: root, env: { ...process.env, BOOTH_BUILD: env } });
+    assert(r.exitCode === 0, `vite config failed to load: ${r.stderr.toString()}`);
+    return r.stdout.toString().trim();
+  };
+  assert(flag('') === '"\\"\\""', `desktop CLOUD define is ${flag('')}, expected an empty string`);
+  assert(flag('cloud') === '"\\"1\\""', `cloud CLOUD define is ${flag('cloud')}, expected "1"`);
 }
 
 const build = Bun.spawnSync(['bun', 'run', 'build:cloud'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
@@ -48,6 +56,18 @@ const appDir = join(publicDir, '_app');
 const js: string[] = [];
 (function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && js.push(join(d, e.name)); })(appDir);
 assert(!js.some((f) => readFileSync(f, 'utf8').includes('VITE_BOOTH_CLOUD')), 'the CLOUD flag was left as a run-time lookup in the cloud build');
+
+// The cloud-only branch is live: the page's Discogs setup probe (a bare GET of /api/setup/discogs)
+// is dead code once CLOUD is true and is dropped from the build. The setup form's POST stays.
+const probe = /fetch\(`\/api\/setup\/discogs`\)|fetch\("\/api\/setup\/discogs"\)|fetch\('\/api\/setup\/discogs'\)/;
+assert(!js.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the Discogs setup probe is still in the cloud build: CLOUD is not live');
+// Positive control, when a desktop build is on disk: it does carry the probe.
+const desktopApp = join(root, 'build/client/_app');
+if (existsSync(desktopApp)) {
+  const djs: string[] = [];
+  (function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && djs.push(join(d, e.name)); })(desktopApp);
+  assert(djs.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the desktop build lost its Discogs setup probe');
+}
 
 const cloud = createCloud({
   dataDir: mkdtempSync(join(tmpdir(), 'booth-cloud-build-')),
