@@ -39,6 +39,17 @@ function resolveMigrationsDir(): string {
   return found;
 }
 
+function migrationFiles(dir: string): string[] {
+  return readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+}
+
+/** The newest migration this build knows, which Booth Cloud checks a snapshot against. */
+export function latestMigration(): string {
+  const files = migrationFiles(resolveMigrationsDir());
+  if (!files.length) throw new Error('no migrations found');
+  return files[files.length - 1];
+}
+
 export function runMigrations(db: Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS _migrations (
     id TEXT PRIMARY KEY,
@@ -50,9 +61,7 @@ export function runMigrations(db: Database): void {
   );
 
   const migrationsDir = resolveMigrationsDir();
-  const files = readdirSync(migrationsDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort();
+  const files = migrationFiles(migrationsDir);
 
   for (const file of files) {
     if (applied.has(file)) continue;

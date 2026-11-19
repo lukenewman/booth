@@ -9,6 +9,8 @@ import { loadSettingsFile } from '$lib/server/settings';
 import { resumeOnce } from '$lib/server/takeover/runner';
 import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
+import { cloudConfig } from '$lib/server/cloud/config';
+import { startCloudSyncOnce } from '$lib/server/cloud/live';
 
 // What the app saved (connected sources, chosen folders) on top of .env.
 loadSettingsFile();
@@ -126,6 +128,8 @@ export const handle: Handle = async ({ event, resolve }) => {
   resumeOwnedWritesOnce(getDb());
   // A hand-over interrupted between recording a move and making it is resolved.
   recoverHandoverOnce(getDb());
+  // With a Booth Cloud configured, keep it in step. Nothing at all runs without one.
+  if (cloudConfig()) startCloudSyncOnce();
   // Inside the desktop app, mark the page before any script runs so its own
   // title bar takes the space up front instead of shifting the layout later.
   if (!globalThis.__boothDesktop) return resolve(event);
