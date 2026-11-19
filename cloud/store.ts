@@ -8,8 +8,9 @@ import type { EditBody } from '../src/lib/server/edits/types';
  * devices and their tokens, short-lived pairing codes, recovery codes, and the
  * log of edits waiting for (or already sent to) the Mac.
  *
- * Secrets are stored only as SHA-256 hashes, so a copy of this file can't sign
- * anyone in. There is one account per server in milestone 1.
+ * Device tokens are 256-bit and stored as SHA-256 hashes; recovery codes are
+ * 80-bit; a copy of this file doesn't reveal tokens. There is one account per
+ * server in milestone 1.
  */
 
 export type DeviceKind = 'desktop' | 'phone';
@@ -26,6 +27,10 @@ function randomToken(bytes = 32): string {
 function randomCode(length: number): string {
   const b = crypto.getRandomValues(new Uint8Array(length));
   return Array.from(b, (x) => BASE32[x % 32]).join('');
+}
+/** Recovery codes may be typed or shown grouped: ignore case, spaces and dashes. */
+function normaliseCode(code: string): string {
+  return code.toUpperCase().replace(/[\s-]/g, '');
 }
 function hash(secret: string): string {
   return new Bun.CryptoHasher('sha256').update(secret).digest('hex');
@@ -79,7 +84,7 @@ export function openStore(path: string) {
         if (db.prepare(`SELECT 1 FROM account`).get()) return { ok: false as const, status: 409 as const, error: 'already set up' };
         db.prepare(`INSERT INTO account (id, created_at) VALUES (1, ?)`).run(iso(now));
         const { token } = addDevice('desktop', deviceName, now);
-        const recoveryCodes = Array.from({ length: 8 }, () => randomCode(10));
+        const recoveryCodes = Array.from({ length: 8 }, () => randomCode(16));
         for (const c of recoveryCodes) db.prepare(`INSERT INTO recovery_code (code_hash) VALUES (?)`).run(hash(c));
         return { ok: true as const, token, recoveryCodes };
       })();
@@ -97,6 +102,8 @@ export function openStore(path: string) {
     },
 
     createPairingCode(now = new Date()): { code: string; expiresAt: string } {
+      db.prepare(`DELETE FROM pairing_code WHERE used_at IS NULL`).run();
+      db.prepare(`DELETE FROM pairing_code WHERE expires_at < ?`).run(iso(now));
       const code = randomCode(8);
       const expiresAt = iso(new Date(now.getTime() + PAIRING_MS));
       db.prepare(`INSERT INTO pairing_code (code_hash, expires_at) VALUES (?, ?)`).run(hash(code), expiresAt);
@@ -105,18 +112,21 @@ export function openStore(path: string) {
 
     claimPairingCode(code: string, deviceName: string, now = new Date()): { token: string; device: Device } | null {
       return db.transaction(() => {
-        const r = db.prepare(`SELECT expires_at, used_at FROM pairing_code WHERE code_hash = ?`).get(hash(code.toUpperCase())) as { expires_at: string; used_at: string | null } | null;
-        if (!r || r.used_at || Date.parse(r.expires_at) < now.getTime()) return null;
-        db.prepare(`UPDATE pairing_code SET used_at = ? WHERE code_hash = ?`).run(iso(now), hash(code.toUpperCase()));
+        const h = hash(normaliseCode(code));
+        const r = db.prepare(`SELECT expires_at FROM pairing_code WHERE code_hash = ?`).get(h) as { expires_at: string } | null;
+        if (!r) return null;
+        db.prepare(`DELETE FROM pairing_code WHERE code_hash = ?`).run(h);
+        if (Date.parse(r.expires_at) < now.getTime()) return null;
         return addDevice('phone', deviceName, now);
       })();
     },
 
     recover(code: string, deviceName: string, now = new Date()): { token: string } | null {
       return db.transaction(() => {
-        const r = db.prepare(`SELECT used_at FROM recovery_code WHERE code_hash = ?`).get(hash(code)) as { used_at: string | null } | null;
+        const h = hash(normaliseCode(code));
+        const r = db.prepare(`SELECT used_at FROM recovery_code WHERE code_hash = ?`).get(h) as { used_at: string | null } | null;
         if (!r || r.used_at) return null;
-        db.prepare(`UPDATE recovery_code SET used_at = ? WHERE code_hash = ?`).run(iso(now), hash(code));
+        db.prepare(`UPDATE recovery_code SET used_at = ? WHERE code_hash = ?`).run(iso(now), h);
         return { token: addDevice('desktop', deviceName, now).token };
       })();
     },
@@ -136,7 +146,7 @@ export function openStore(path: string) {
     },
 
     editsAfter(id: number, limit = 500): LoggedEdit[] {
-      return (db.prepare(`SELECT id, at, origin, body FROM edit_log WHERE id > ? ORDER BY id LIMIT ?`).all(id, limit) as { id: number; at: string; origin: string; body: string }[])
+      return (db.prepare(`SELECT id, at, origin, body FROM edit_log WHERE id > ? ORDER BY id LIMIT ?`).all(id, Math.min(1000, Math.max(1, Math.floor(limit)))) as { id: number; at: string; origin: string; body: string }[])
         .map((r) => ({ id: r.id, at: r.at, origin: r.origin, body: JSON.parse(r.body) as EditBody }));
     },
 
@@ -145,6 +155,11 @@ export function openStore(path: string) {
     },
 
     setDesktopAck(id: number, now = new Date()): void {
+      // Never go backwards, never ahead of the log: an ack past what we hold could let unseen edits be pruned.
+      const current = this.desktopAck().id;
+      const next = Math.min(Math.max(current, Math.floor(id) || 0), this.latestEditId());
+      if (next <= current) return;
+      id = next;
       db.prepare(`INSERT INTO state (key, value) VALUES ('desktop_ack', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
         .run(JSON.stringify({ id, at: iso(now) }));
     },
