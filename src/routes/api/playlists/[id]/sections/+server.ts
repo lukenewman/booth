@@ -2,8 +2,9 @@ import { json, error } from '@sveltejs/kit';
 import { refuseSmart } from '$lib/server/library/smartGuard';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
-import { createSection, reorderSections, getPlaylist } from '$lib/server/library/playlists';
-import { recordPlaylistEvent, crateEntryIds, recordNewCrateRows } from '$lib/server/backup';
+import { ulid } from 'ulid';
+import { getPlaylist } from '$lib/server/library/playlists';
+import { applyLocal } from '$lib/server/edits/live';
 
 export const POST: RequestHandler = async ({ params, request }) => {
   refuseSmart(params.id);
@@ -12,10 +13,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
   if (!name) throw error(400, 'name required');
   const db = getDb();
   if (!getPlaylist(db, params.id)) throw error(404, `playlist not found: ${params.id}`);
-  const before = crateEntryIds(db, params.id);
-  const s = createSection(db, params.id, name);
-  recordPlaylistEvent(db, params.id, { action: 'section-add', sectionId: s.id, name: s.name });
-  recordNewCrateRows(db, params.id, before);
+  const s = applyLocal(db, { type: 'section.add', playlistId: params.id, sectionId: ulid(), name });
   return json(s, { status: 201 });
 };
 
@@ -26,7 +24,6 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
   if (!order) throw error(400, 'order array required');
   const db = getDb();
   if (!getPlaylist(db, params.id)) throw error(404, `playlist not found: ${params.id}`);
-  reorderSections(db, params.id, order);
-  recordPlaylistEvent(db, params.id, { action: 'section-order', sectionIds: order });
+  applyLocal(db, { type: 'section.order', playlistId: params.id, sectionIds: order });
   return new Response(null, { status: 204 });
 };

@@ -2,8 +2,8 @@ import { json, error } from '@sveltejs/kit';
 import { refuseSmart } from '$lib/server/library/smartGuard';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
-import { getPlaylist, renamePlaylist, deletePlaylist, setTargetMinutes, setVinylOnly, parseTarget } from '$lib/server/library/playlists';
-import { recordPlaylistEvent, crateEntryIds, recordNewCrateRows } from '$lib/server/backup';
+import { getPlaylist, parseTarget } from '$lib/server/library/playlists';
+import { applyLocal } from '$lib/server/edits/live';
 
 export const GET: RequestHandler = async ({ params }) => {
   const detail = getPlaylist(getDb(), params.id);
@@ -25,26 +25,15 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
   if (target !== undefined || vinylOnly !== undefined) refuseSmart(params.id);
   if (name !== undefined) {
     if (!name) throw error(400, 'name required');
-    renamePlaylist(db, params.id, name);
-    recordPlaylistEvent(db, params.id, { action: 'rename', name });
+    applyLocal(db, { type: 'playlist.rename', playlistId: params.id, name });
   }
-  if (target !== undefined) {
-    const before = crateEntryIds(db, params.id);
-    setTargetMinutes(db, params.id, target);
-    recordPlaylistEvent(db, params.id, { action: 'target', minutes: target });
-    recordNewCrateRows(db, params.id, before);
-  }
-  if (vinylOnly !== undefined) {
-    setVinylOnly(db, params.id, vinylOnly);
-    recordPlaylistEvent(db, params.id, { action: 'vinyl-only', on: vinylOnly });
-  }
+  if (target !== undefined) applyLocal(db, { type: 'playlist.target', playlistId: params.id, minutes: target });
+  if (vinylOnly !== undefined) applyLocal(db, { type: 'playlist.vinylOnly', playlistId: params.id, on: vinylOnly });
   const after = getPlaylist(db, params.id)!;
   return json({ id: after.id, name: after.name, targetMinutes: after.targetMinutes, vinylOnly: after.vinylOnly });
 };
 
 export const DELETE: RequestHandler = async ({ params }) => {
-  const db = getDb();
-  recordPlaylistEvent(db, params.id, { action: 'delete' });
-  deletePlaylist(db, params.id);
+  applyLocal(getDb(), { type: 'playlist.delete', playlistId: params.id });
   return new Response(null, { status: 204 });
 };

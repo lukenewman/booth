@@ -1,8 +1,9 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
-import { listPlaylists, createPlaylist, parseTarget } from '$lib/server/library/playlists';
-import { recordPlaylistEvent } from '$lib/server/backup';
+import { ulid } from 'ulid';
+import { listPlaylists, parseTarget } from '$lib/server/library/playlists';
+import { applyLocal } from '$lib/server/edits/live';
 import { validateRule, type SmartRule } from '$lib/smartRule';
 
 export const GET: RequestHandler = async () => {
@@ -20,8 +21,8 @@ export const POST: RequestHandler = async ({ request }) => {
     rule = validateRule(body.rule);
     if (!rule) throw error(400, 'invalid rule');
   }
-  const db = getDb();
-  const created = createPlaylist(db, name, target ?? null, rule);
-  recordPlaylistEvent(db, created.id, { action: 'create', targetMinutes: created.targetMinutes, rule });
+  const created = applyLocal(getDb(), {
+    type: 'playlist.create', playlistId: ulid(), unsortedId: ulid(), name, targetMinutes: target ?? null, rule,
+  });
   return json(created, { status: 201 });
 };
