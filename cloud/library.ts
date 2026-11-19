@@ -33,6 +33,15 @@ const MAX_SNAPSHOT_BYTES = 2 * 1024 ** 3;
 const DAY_MS = 86_400_000;
 interface SnapshotInfo { at: string; migration: string; editsThrough: number }
 
+function readInfo(path: string): SnapshotInfo | null {
+  try {
+    const v = JSON.parse(readFileSync(path, 'utf8')) as SnapshotInfo | null;
+    return v && typeof v.migration === 'string' && Number.isInteger(v.editsThrough) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 function openLive(path: string): Database {
   const d = new Database(path);
   d.exec('PRAGMA foreign_keys = ON');
@@ -44,10 +53,13 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
   const libPath = join(opts.dir, 'library.db');
   const infoPath = join(opts.dir, 'library.json');
   const expected = expectedMigration(opts.migrationsDir);
-  // A library file without its marker file is not a usable copy: wait for the next snapshot.
-  const haveBoth = existsSync(libPath) && existsSync(infoPath);
-  let db: Database | null = haveBoth ? openLive(libPath) : null;
-  let info: SnapshotInfo | null = haveBoth ? (JSON.parse(readFileSync(infoPath, 'utf8')) as SnapshotInfo) : null;
+  // Leftovers from a swap cut short (a crash, a full disk): never in use once we're starting.
+  for (const f of readdirSync(opts.dir)) {
+    if (f.startsWith('library.incoming-') || f.startsWith('library.json.incoming-')) rmSync(join(opts.dir, f), { force: true });
+  }
+  // A library file without a readable marker file is not a usable copy: wait for the next snapshot.
+  let info = existsSync(libPath) ? readInfo(infoPath) : null;
+  let db: Database | null = info ? openLive(libPath) : null;
 
   /** Apply every logged edit after `after` to `target`, in batches; returns how many. */
   function applyLogged(target: Database, after: number): number {
@@ -121,7 +133,10 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
       db = openLive(libPath);
       old?.close();
       info = { at: now.toISOString(), migration, editsThrough };
-      writeFileSync(infoPath, JSON.stringify(info));
+      // Beside, then into place: a crash mid-write must not leave a marker that can't be read.
+      const infoTmp = join(opts.dir, `library.json.incoming-${crypto.randomUUID()}`);
+      writeFileSync(infoTmp, JSON.stringify(info));
+      renameSync(infoTmp, infoPath);
       return { ok: true, reapplied };
     },
 

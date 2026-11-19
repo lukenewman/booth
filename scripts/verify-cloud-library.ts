@@ -5,6 +5,8 @@
  *  - a snapshot from another database version, or a truncated/corrupt one, is refused and the old copy kept;
  *  - incoming edits are validated; a malformed one is refused and never logged;
  *  - origin comes from the device, not the body.
+ * Also: an unparseable library.json is no snapshot (the cloud still starts); the marker is written beside
+ * and renamed into place; stale incoming files from a swap cut short are swept on opening.
  *
  * Run: bun verify scripts/verify-cloud-library.ts
  */
@@ -152,5 +154,22 @@ writeFileSync(join(dir2, 'library.db'), readFileSync(join(dir, 'library.db')));
 const orphan = openLibrary({ dir: dir2, migrationsDir, store });
 assert(orphan.db() === null && orphan.snapshotInfo() === null, 'library file without marker is treated as no snapshot');
 orphan.close();
+
+// An unparseable marker file is no snapshot either, and doesn't stop the cloud starting.
+const dir3 = mkdtempSync(join(tmpdir(), 'booth-cloud-lib-'));
+writeFileSync(join(dir3, 'library.db'), readFileSync(join(dir, 'library.db')));
+writeFileSync(join(dir3, 'library.json'), '{"at":"2026-11-19T12:00');
+// Leftovers from a crash mid-swap: an incoming snapshot, its journal, and a half-written marker.
+for (const f of ['library.incoming-1700000000000.db', 'library.incoming-1700000000000.db-journal', 'library.json.incoming-abc']) writeFileSync(join(dir3, f), 'stale');
+const torn = openLibrary({ dir: dir3, migrationsDir, store });
+assert(torn.db() === null && torn.snapshotInfo() === null, 'an unparseable library.json is treated as no snapshot');
+assert(readdirSync(dir3).every((f) => !f.includes('incoming')), `stale incoming files are swept on opening: ${readdirSync(dir3).join(', ')}`);
+// The marker is written beside and renamed into place: whole, and nothing left over.
+const healed = torn.acceptSnapshot(snap(), migration, store.latestEditId());
+assert(healed.ok && torn.db() !== null, 'a snapshot replaces the torn copy');
+const marker = JSON.parse(readFileSync(join(dir3, 'library.json'), 'utf8'));
+assert(marker.migration === migration && marker.editsThrough === store.latestEditId(), `the marker is whole: ${JSON.stringify(marker)}`);
+assert(readdirSync(dir3).every((f) => !f.includes('incoming')), 'no temporary marker left behind');
+torn.close();
 store.close();
 console.log('OK: the cloud swaps whole, current snapshots and keeps every edit that arrived meanwhile');

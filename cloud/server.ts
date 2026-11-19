@@ -158,6 +158,8 @@ export function createCloud(opts: {
   mkdirSync(opts.dataDir, { recursive: true });
   const artDir = join(opts.dataDir, 'artwork');
   mkdirSync(artDir, { recursive: true });
+  // Uploads cut short (a crash mid-write) leave their temp file; none is in flight yet.
+  for (const f of readdirSync(artDir)) if (f.startsWith('.incoming-')) rmSync(join(artDir, f), { force: true });
   const now = opts.now ?? (() => new Date());
   const store = openStore(join(opts.dataDir, 'cloud.db'));
   const library = openLibrary({ dir: opts.dataDir, migrationsDir: opts.migrationsDir, store });

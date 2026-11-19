@@ -15,7 +15,7 @@
  * Run: bun verify scripts/verify-cloud-server.ts
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCloud } from '../cloud/server';
@@ -277,7 +277,12 @@ const bootstrap = 'window.__boot = 1;';
 writeFileSync(join(pubDir, 'index.html'), `<!doctype html>app<script type="module" src="/assets/app.js"></script><script>${bootstrap}</script>`);
 writeFileSync(join(pubDir, 'assets', 'app.js'), 'js');
 writeFileSync(join(pubRoot, 'secret.txt'), 'secret');
+// A cover upload cut short leaves its temp file in the art folder: swept when the cloud starts.
+mkdirSync(join(pubRoot, 'data', 'artwork'), { recursive: true });
+writeFileSync(join(pubRoot, 'data', 'artwork', '.incoming-0f3c'), 'half a cover');
+writeFileSync(join(pubRoot, 'data', 'artwork', 'kept.jpg'), 'a cover');
 const pub = createCloud({ dataDir: join(pubRoot, 'data'), migrationsDir, publicDir: pubDir });
+assert(!existsSync(join(pubRoot, 'data', 'artwork', '.incoming-0f3c')) && existsSync(join(pubRoot, 'data', 'artwork', 'kept.jpg')), 'stale art temp files are swept at startup, covers kept');
 const get = async (path: string, method = 'GET') => { const r = await pub.fetch(new Request(base + path, { method })); return { status: r.status, text: await r.text() }; };
 assert((await get('/assets/app.js')).text === 'js', 'a static file is served');
 assert((await get('/')).text.includes('app'), '/ is the index');
