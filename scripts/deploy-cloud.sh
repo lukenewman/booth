@@ -17,6 +17,11 @@ case "${1:-}" in
   *) echo "usage: scripts/deploy-cloud.sh [--deploy]" >&2; exit 2 ;;
 esac
 
+if grep -q 'CHANGE-ME' fly.toml; then
+  echo "refusing: fly.toml still has CHANGE-ME placeholders; set the app name and region first (see cloud/DEPLOY.md)" >&2
+  exit 1
+fi
+
 branch="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$branch" != "main" ]; then
   echo "refusing: on branch '$branch'; deploy from main" >&2

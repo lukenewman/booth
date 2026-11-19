@@ -1,5 +1,13 @@
 # Only the source the cloud and its phone app build from goes into the image.
-node_modules
+# Anything that could hold data or secrets is excluded at any depth.
+**/node_modules
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/.env*
+**/.booth-settings.env
+**/.DS_Store
+# Root-only: build output, local data and tooling folders.
 .svelte-kit
 build
 dist
@@ -10,14 +18,8 @@ cloud/public
 .github
 .git
 .booth
-*.db
-*.db-wal
-*.db-shm
-.env*
-.booth-settings.env
 recordings
 desktop
 site
 docs
 packaging
-.DS_Store

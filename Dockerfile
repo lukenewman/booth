@@ -9,4 +9,7 @@ COPY . .
 RUN bunx svelte-kit sync && bun run build:cloud && bun run check:cloud
 ENV BOOTH_CLOUD_DATA=/data PORT=8787 BOOTH_CLOUD_BEHIND_FLY=1
 EXPOSE 8787
+# Starts as root only to give the data volume to the `bun` user, then runs the
+# server as `bun` (see cloud/docker-entrypoint.sh).
+ENTRYPOINT ["/app/cloud/docker-entrypoint.sh"]
 CMD ["bun", "cloud/server.ts"]

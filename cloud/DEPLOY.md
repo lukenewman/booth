@@ -92,6 +92,21 @@ Until both sides match, the cloud refuses the Mac's snapshots and the Mac
 reports that Booth Cloud needs updating. Edits on both sides wait in their
 queues meanwhile and go through once the versions match.
 
+## Waking up
+
+The machine stops when nothing has talked to it for a few minutes (the Mac
+asleep, the phone closed). The first time the phone opens after that, Fly
+starts it again on the request: expect a few seconds' wait before the library
+appears. The phone's live updates stream drops while the machine is stopped
+and reconnects on its own once it's back; nothing needs reloading.
+
+## Running as a non-root user
+
+The server runs as the image's unprivileged `bun` user. A fresh Fly volume is
+owned by root, so the container starts as root only long enough for its
+entrypoint (`cloud/docker-entrypoint.sh`) to hand `/data` to `bun`, then drops
+to `bun` before starting the server.
+
 ## Memory
 
 A snapshot is held in memory twice at once while it's taken in: the compressed
