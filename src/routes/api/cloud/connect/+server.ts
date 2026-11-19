@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
+import { cloudConfig } from '$lib/server/cloud/config';
 import { restartCloudSync, stopCloudSync } from '$lib/server/cloud/live';
 
 /**
@@ -11,12 +12,16 @@ import { restartCloudSync, stopCloudSync } from '$lib/server/cloud/live';
  * { recoveryCodes } once (they are shown to the person, never stored or
  * logged). The cloud's 403 (wrong secret) and 409 (already set up) pass
  * through as { error }; 400 for a malformed URL, 502 if it can't be reached.
+ * 409 { error: 'already_connected' } unless the request says { replace: true }.
+ * If saving the settings fails, the codes still come back, with a warning.
  *
  * DELETE → forget the cloud and stop syncing. The outbox is kept, so
  * reconnecting carries on where it left off.
  */
 export const POST: RequestHandler = async ({ request }) => {
-  const body = (await request.json().catch(() => ({}))) as { url?: unknown; setupSecret?: unknown; deviceName?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { url?: unknown; setupSecret?: unknown; deviceName?: unknown; replace?: unknown };
+  // Replacing a working connection loses its outbox position and pairing: only on purpose.
+  if (cloudConfig() && body.replace !== true) return json({ error: 'already_connected' }, { status: 409 });
   const url = typeof body.url === 'string' ? body.url.trim().replace(/\/+$/, '') : '';
   let parsed: URL | null = null;
   try { parsed = new URL(url); } catch { /* malformed */ }
@@ -46,12 +51,20 @@ export const POST: RequestHandler = async ({ request }) => {
     return json({ error: 'that address did not answer like a Booth Cloud' }, { status: 502 });
   }
 
-  writeSetting('BOOTH_CLOUD_URL', url);
-  writeSetting('BOOTH_CLOUD_TOKEN', token);
+  // The cloud is claimed now and the recovery codes exist only in this answer: whatever happens
+  // saving the settings, the person must still get them.
+  let warning: string | undefined;
+  try {
+    writeSetting('BOOTH_CLOUD_URL', url);
+    writeSetting('BOOTH_CLOUD_TOKEN', token);
+  } catch {
+    warning = 'Connected for now, but the connection could not be saved; keep these recovery codes to reconnect after Booth restarts.';
+    console.warn('[cloud] could not save the cloud connection to the settings file');
+  }
   setEnv('BOOTH_CLOUD_URL', url);
   setEnv('BOOTH_CLOUD_TOKEN', token);
   restartCloudSync();
-  return json({ recoveryCodes: data.recoveryCodes });
+  return json({ recoveryCodes: data.recoveryCodes, ...(warning ? { warning } : {}) });
 };
 
 export const DELETE: RequestHandler = () => {

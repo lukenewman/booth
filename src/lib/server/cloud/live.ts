@@ -1,4 +1,7 @@
-import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getDb } from '$lib/server/db';
@@ -17,6 +20,7 @@ import { createCloudSync, type CloudSyncDeps } from './sync';
 /** The folder the artwork route serves. */
 const artworkDir = join(homedir(), '.booth', 'artwork');
 /** Names the cloud accepts for art (no dotfiles, no paths). */
+const gzipAsync = promisify(gzip);
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 const TICK_MS = 10_000;
 /** How often the timer wakes to see whether a tick is due. Short, so a Mac waking from sleep syncs within seconds. */
@@ -33,13 +37,15 @@ function liveCloudDeps(config: { url: string; token: string }): CloudSyncDeps {
     fetch: (req) => fetch(req, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
     // Straight to applyEdit, not applyLocal: an edit from another device must not go back into the outbox.
     applyRemote: (entry) => applyEdit(getDb(), entry, liveDeps),
-    snapshot: () => {
+    snapshot: async () => {
       const tmp = join(tmpdir(), `booth-cloud-snapshot-${crypto.randomUUID()}.db`);
       try {
+        // VACUUM INTO is the consistent copy and runs on this thread (paced by the loop);
+        // reading and compressing tens of megabytes happen off it, so the app stays responsive.
         getDb().exec(`VACUUM INTO '${tmp}'`);
-        return Bun.gzipSync(readFileSync(tmp));
+        return new Uint8Array(await gzipAsync(await readFile(tmp), { level: 6 }));
       } finally {
-        rmSync(tmp, { force: true });
+        await rm(tmp, { force: true });
       }
     },
     migration: latestMigration,

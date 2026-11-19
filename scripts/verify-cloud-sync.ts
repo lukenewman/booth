@@ -52,6 +52,15 @@ let fetchImpl: CloudSyncDeps['fetch'] = realFetch;
 let throwOnApply: string | null = null;
 const snapTmp = join(dataDir, 'desk-snapshot.db');
 let art: ReturnType<CloudSyncDeps['artwork']> = [];
+let clock = Date.parse('2026-11-19T12:00:00.000Z');
+const advance = (ms: number) => { clock += ms; };
+let migrationName = expectedMigration(migrationsDir);
+const snapshotPuts = () => requests.filter((r) => r === 'PUT /api/cloud/v1/snapshot').length;
+/** Answer one edits POST with a made-up result list, for statuses the real cloud rarely gives. */
+const fakeEditsAnswer = (results: unknown[]): CloudSyncDeps['fetch'] => async (req) => {
+  if (req.method === 'POST' && new URL(req.url).pathname === '/api/cloud/v1/edits') { fetchImpl = realFetch; return Response.json({ results }); }
+  return realFetch(req);
+};
 
 const config = { url: base, token: desktopToken };
 const sync = createCloudSync({
@@ -67,9 +76,9 @@ const sync = createCloudSync({
     db.exec(`VACUUM INTO '${snapTmp}'`);
     return Bun.gzipSync(readFileSync(snapTmp));
   },
-  migration: () => expectedMigration(migrationsDir),
+  migration: () => migrationName,
   artwork: () => art,
-  now: () => new Date(),
+  now: () => new Date(clock),
   log: (m) => logs.push(m),
 });
 
@@ -113,6 +122,31 @@ await sync.pushEdits();
 assert(outboxCount(db) === 0, 'an invalid edit leaves the outbox');
 assert(logs.some((l) => l.includes('dropped')) && !logs.some((l) => l.includes('secret-words')), 'the drop is logged without the body');
 
+// A 'failed' result (logged on the cloud, replays there) leaves the outbox too.
+enqueue(db, { at: at(6), body: { type: 'track.note', trackId: tracks[0], note: 'f' } });
+fetchImpl = fakeEditsAnswer([{ id: 99, status: 'failed', reason: 'boom' }]);
+await sync.pushEdits();
+assert(outboxCount(db) === 0, "a 'failed' result leaves the outbox");
+
+// Only entries the cloud answered for leave the outbox.
+for (const [i, note] of ['p', 'q', 'r'].entries()) enqueue(db, { at: at(7 + i), body: { type: 'track.note', trackId: tracks[0], note } });
+fetchImpl = fakeEditsAnswer([{ id: 100, status: 'logged' }, { id: 101, status: 'logged' }]);
+let latestNow = (await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.latestEditId as number;
+await sync.pushEdits();
+assert(outboxCount(db) === 0, 'the unanswered entry went up in the next request');
+let sentNotes = (await call('GET', `/api/cloud/v1/edits?after=${latestNow}`, { token: desktopToken })).data.entries.map((e: { body: { note: string } }) => e.body.note);
+assert(JSON.stringify(sentNotes) === '["r"]', `only the unanswered entry was resent: ${JSON.stringify(sentNotes)}`);
+
+// An entry too big for any request is dropped (logged by type); the ones around it still go.
+latestNow = (await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.latestEditId as number;
+enqueue(db, { at: at(10), body: { type: 'track.note', trackId: tracks[0], note: 'before' } });
+enqueue(db, { at: at(11), body: { type: 'track.note', trackId: tracks[0], note: 'huge-'.repeat(120_000) } });
+enqueue(db, { at: at(12), body: { type: 'track.note', trackId: tracks[0], note: 'after' } });
+await sync.pushEdits();
+sentNotes = (await call('GET', `/api/cloud/v1/edits?after=${latestNow}`, { token: desktopToken })).data.entries.map((e: { body: { note: string } }) => e.body.note);
+assert(outboxCount(db) === 0 && JSON.stringify(sentNotes) === '["before","after"]', `oversized dropped, neighbours sent: ${JSON.stringify(sentNotes)}`);
+assert(logs.some((l) => l.includes('too large')) && !logs.some((l) => l.includes('huge-')), 'the oversized drop is logged without its body');
+
 // The desktop's own edits come back on the pull and are skipped, not applied again.
 const journalBefore = fixtureDeps.log.journal.length;
 assert((await sync.pullAndApply()) === 0 && fixtureDeps.log.journal.length === journalBefore, 'own edits skipped on the pull');
@@ -135,8 +169,13 @@ assert(status.data.waitingForMac === 0, `acknowledged: ${JSON.stringify(status.d
 // 4. Nothing re-applied on a second pull.
 assert((await sync.pullAndApply()) === 0, 'cursor moved; nothing re-applied');
 
-// 5. After applying phone edits the snapshot goes up and matches; with nothing changed it doesn't.
-assert((await sync.pushSnapshot()) === 'sent', 'a snapshot after applying phone edits');
+// 5. A tick that applied phone edits pushes a snapshot (15s after the last attempt), and the cloud's copy matches.
+await call('PUT', `/api/library/tracks/${tracks[1]}/star`, { token: phoneToken });
+advance(16_000);
+requests.length = 0;
+await sync.tick();
+assert(snapshotPuts() === 1, `a tick that applied phone edits pushes a snapshot: ${requests.join(', ')}`);
+assert((db.prepare(`SELECT starred_at FROM track WHERE id = ?`).get(tracks[1]) as { starred_at: string | null }).starred_at, 'that tick applied the phone edit');
 status = await call('GET', '/api/cloud/v1/status', { token: desktopToken });
 assert(status.data.editsThrough === Number(getState(db, 'cursor')) && status.data.editsThrough === status.data.latestEditId, `cloud copy is through our cursor: ${JSON.stringify(status.data)}`);
 const cloudTrack = await call('GET', `/api/library/releases?limit=5`, { token: phoneToken });
@@ -147,6 +186,42 @@ await sync.tick();
 assert(!requests.includes('PUT /api/cloud/v1/snapshot'), `a tick with nothing changed pushes no snapshot: ${requests.join(', ')}`);
 assert(!requests.includes('POST /api/cloud/v1/edits/ack'), 'nor re-acknowledges');
 
+// A local change within 60s of the last snapshot is held, and goes up once the gap has passed.
+advance(10_000);
+db.prepare(`UPDATE track SET note = 'held' WHERE id = ?`).run(tracks[2]);
+requests.length = 0;
+await sync.tick();
+assert(snapshotPuts() === 0, 'a change 10s after the last snapshot is held');
+advance(51_000);
+await sync.tick();
+assert(snapshotPuts() === 1, 'and goes up once 60s have passed');
+
+// A push that fails doesn't stop the pull.
+enqueue(db, { at: at(20), body: { type: 'track.note', trackId: tracks[0], note: 'stuck' } });
+await call('DELETE', `/api/library/tracks/${tracks[1]}/star`, { token: phoneToken });
+fetchImpl = async (req) => (req.method === 'POST' && new URL(req.url).pathname === '/api/cloud/v1/edits' ? new Response('down', { status: 503 }) : realFetch(req));
+await sync.tick();
+fetchImpl = realFetch;
+assert(outboxCount(db) === 1 && sync.status().lastError?.includes('503'), 'the push failed and says so');
+assert(!(db.prepare(`SELECT starred_at FROM track WHERE id = ?`).get(tracks[1]) as { starred_at: string | null }).starred_at, 'the phone edit still arrived');
+await sync.pushEdits();
+
+// After a version mismatch, no snapshot is rebuilt until this build's migration changes.
+const goodMigration = migrationName;
+migrationName = '000_old.sql';
+db.prepare(`UPDATE track SET note = 'v1' WHERE id = ?`).run(tracks[2]);
+advance(61_000);
+requests.length = 0;
+await sync.tick();
+assert(snapshotPuts() === 1 && sync.status().lastError?.includes('needs updating'), `the cloud refuses our version: ${sync.status().lastError}`);
+db.prepare(`UPDATE track SET note = 'v2' WHERE id = ?`).run(tracks[2]);
+advance(120_000);
+await sync.tick();
+assert(snapshotPuts() === 1 && sync.status().lastError?.includes('needs updating'), 'no rebuild while the migration is the same');
+migrationName = goodMigration;
+await sync.tick();
+assert(snapshotPuts() === 2 && sync.status().lastError === null, 'a new migration sends it, and the error clears');
+
 // 6. Art missing on the cloud is uploaded once.
 const img = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]);
 art = [{ name: 'itunes-abc.jpg', size: img.length, mtimeMs: 1_700_000_000_000, read: () => img }];
@@ -156,6 +231,15 @@ const check = await call('POST', '/api/cloud/v1/artwork/check', { token: desktop
 assert(check.data.missing.length === 0, 'the cloud has it, with its size and time');
 art = [{ ...art[0], mtimeMs: 1_700_000_100_000 }];
 assert((await sync.pushArtwork()) === 1, 'a changed file goes up again');
+
+// A file the cloud refuses is skipped and logged by name; the rest go; the check isn't repeated.
+const big = { name: 'itunes-big.jpg', size: 21 * 1024 * 1024, mtimeMs: 1_700_000_000_000, read: () => new Uint8Array(21 * 1024 * 1024) };
+const small = { name: 'itunes-small.jpg', size: 3, mtimeMs: 1_700_000_000_000, read: () => new Uint8Array([1, 2, 3]) };
+art = [big, small];
+assert((await sync.pushArtwork()) === 1, 'the refused file is skipped, the other uploaded');
+assert(logs.some((l) => l.includes('itunes-big.jpg')), 'the refusal is logged by name');
+requests.length = 0;
+assert((await sync.pushArtwork()) === 0 && requests.length === 0, 'the same list is not checked again');
 
 // One edit that throws while applying is logged and skipped; the cursor still moves past it.
 throwOnApply = 'explodes';

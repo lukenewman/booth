@@ -19,8 +19,8 @@ export interface CloudSyncDeps {
   fetch: (req: Request) => Promise<Response>;
   /** Apply an edit from another device with the desktop's real dependencies. Must NOT enqueue it to the outbox. */
   applyRemote: (entry: EditEntry) => ApplyResult;
-  /** A consistent gzip of the desktop database (VACUUM INTO + gzip). */
-  snapshot: () => Uint8Array;
+  /** A consistent gzip of the desktop database (VACUUM INTO + gzip, the gzip off the main thread). */
+  snapshot: () => Uint8Array | Promise<Uint8Array>;
   migration: () => string;
   /** Cover art files to offer: name, size, mtime, and a reader. */
   artwork: () => { name: string; size: number; mtimeMs: number; read: () => Uint8Array }[];
@@ -33,11 +33,20 @@ class CloudError extends Error {
 }
 
 const VERSION_MISMATCH = 'Booth Cloud needs updating to match this version of Booth.';
+/** Per edits request: half the cloud's 1 MiB JSON cap. */
+const BATCH_BYTES = 512 * 1024;
+/** Snapshots are the whole database: at most one a minute, or 15s apart right after applying phone edits. */
+const SNAPSHOT_GAP_MS = 60_000;
+const SNAPSHOT_AFTER_PHONE_GAP_MS = 15_000;
+/** Answers to one art upload that mean "not this file", as opposed to "not now". */
+const ART_REFUSED = new Set([400, 413, 415, 422]);
 
 export function createCloudSync(deps: CloudSyncDeps) {
   let lastOkAt: string | null = null;
   let lastError: string | null = null;
-  let versionMismatch = false;
+  /** The migration the cloud refused a snapshot for (version mismatch); null when it took the last one. */
+  let mismatchedMigration: string | null = null;
+  let lastSnapshotAttempt = -Infinity;
   /**
    * What the database looked like at the last snapshot push. Kept in memory, not in cloud_state:
    * total_changes() counts per connection, so a stored marker could never match after a restart
@@ -58,18 +67,35 @@ export function createCloudSync(deps: CloudSyncDeps) {
   async function pushEdits(): Promise<number> {
     let sent = 0;
     for (;;) {
-      const batch = peek(deps.db, 200);
-      if (!batch.length) return sent;
-      const r = await call('POST', '/api/cloud/v1/edits', { json: { entries: batch.map((e) => ({ at: e.at, body: e.body })) } });
-      const results: { id: number | null; status: string; reason?: string }[] = Array.isArray(r?.results) ? r.results : [];
-      // The cloud answered for the whole batch: everything it logged leaves the queue (an edit that
-      // failed to apply there is logged and replays there), and so does anything it refused as
-      // malformed, which retrying can't fix. Log only the type, never the body.
-      for (const [i, res] of results.entries()) {
-        if (res.status === 'invalid') log(`[cloud] dropped an edit the cloud refused: ${res.reason ?? 'invalid'} (${batch[i]?.body?.type ?? 'unknown'})`);
+      const queued = peek(deps.db, 200);
+      if (!queued.length) return sent;
+      // Fill the request up to a byte budget, well under the cloud's 1 MiB JSON cap, so a big
+      // backlog (reorders of a long playlist) goes up in several requests instead of a 413 forever.
+      const batch: { at: string; body: unknown }[] = [];
+      let bytes = 0;
+      for (const e of queued) {
+        const size = Buffer.byteLength(JSON.stringify({ at: e.at, body: e.body })) + 1;
+        if (bytes + size > BATCH_BYTES) break;
+        batch.push({ at: e.at, body: e.body });
+        bytes += size;
       }
-      remove(deps.db, batch[batch.length - 1].seq);
-      sent += batch.length;
+      if (!batch.length) {
+        // A single edit bigger than the whole budget can never go up: drop it, like an invalid one.
+        log(`[cloud] dropped an edit too large to send (${queued[0].body?.type ?? 'unknown'})`);
+        remove(deps.db, queued[0].seq);
+        continue;
+      }
+      const r = await call('POST', '/api/cloud/v1/edits', { json: { entries: batch } });
+      const results: { id: number | null; status: string; reason?: string }[] = Array.isArray(r?.results) ? r.results.slice(0, batch.length) : [];
+      if (!results.length) throw new Error('the cloud answered without results');
+      // Everything the cloud answered for leaves the queue: what it logged (an edit that failed to
+      // apply there is logged and replays there) and what it refused as malformed, which retrying
+      // can't fix. Entries are in order, so that's a prefix. Log only the type, never the body.
+      for (const [i, res] of results.entries()) {
+        if (res.status === 'invalid') log(`[cloud] dropped an edit the cloud refused: ${res.reason ?? 'invalid'} (${queued[i].body?.type ?? 'unknown'})`);
+      }
+      remove(deps.db, queued[results.length - 1].seq);
+      sent += results.length;
     }
   }
 
@@ -93,15 +119,20 @@ export function createCloudSync(deps: CloudSyncDeps) {
         cursor = e.id;
         if (e.origin === 'desktop') continue;
         const v = validateEditBody(e.body);
-        if (!v.ok) { log(`[cloud] skipped a malformed edit ${e.id}: ${v.error}`); continue; }
-        try {
-          const res = deps.applyRemote({ id: String(e.id), at: e.at, origin: e.origin, body: v.body });
-          if (res.status === 'applied') applied++;
-          else if (res.status === 'missing' || res.status === 'refused') log(`[cloud] edit ${e.id} ${res.status}: ${res.reason}`);
-        } catch (err) {
-          // One bad edit must never stall the cursor: log it (no body) and move on.
-          log(`[cloud] could not apply edit ${e.id} (${v.body.type}): ${err instanceof Error ? err.message : String(err)}`);
+        if (!v.ok) {
+          log(`[cloud] skipped a malformed edit ${e.id}: ${v.error}`);
+        } else {
+          try {
+            const res = deps.applyRemote({ id: String(e.id), at: e.at, origin: e.origin, body: v.body });
+            if (res.status === 'applied') applied++;
+            else if (res.status === 'missing' || res.status === 'refused') log(`[cloud] edit ${e.id} ${res.status}: ${res.reason}`);
+          } catch (err) {
+            // One bad edit must never stall the cursor: log it (no body) and move on.
+            log(`[cloud] could not apply edit ${e.id} (${v.body.type}): ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
+        // After each remote edit, so a crash mid-page never applies one twice.
+        setState(deps.db, 'cursor', String(cursor));
       }
       setState(deps.db, 'cursor', String(cursor));
     }
@@ -118,20 +149,38 @@ export function createCloudSync(deps: CloudSyncDeps) {
     return `${changes}|${lastRun}`;
   }
 
+  /** Whether the database changed since the last snapshot went up. */
+  const snapshotPending = () => pushedMarker !== marker();
+
   async function pushSnapshot(force = false): Promise<'sent' | 'unchanged' | 'refused'> {
-    if (!force && pushedMarker === marker()) return 'unchanged';
+    if (!force && !snapshotPending()) return 'unchanged';
     const cursor = getState(deps.db, 'cursor') ?? '0';
+    const migration = deps.migration();
+    // Counted from the attempt, so a failing push waits out the same gap as a good one.
+    lastSnapshotAttempt = deps.now().getTime();
     try {
-      await call('PUT', '/api/cloud/v1/snapshot', { body: deps.snapshot(), headers: { 'booth-migration': deps.migration(), 'booth-edits-through': cursor } });
+      await call('PUT', '/api/cloud/v1/snapshot', { body: await deps.snapshot(), headers: { 'booth-migration': migration, 'booth-edits-through': cursor } });
     } catch (e) {
-      if (e instanceof CloudError && e.status === 409) { versionMismatch = true; lastError = VERSION_MISMATCH; return 'refused'; }
+      if (e instanceof CloudError && e.status === 409) { mismatchedMigration = migration; lastError = VERSION_MISMATCH; return 'refused'; }
       throw e;
     }
-    versionMismatch = false;
+    mismatchedMigration = null;
     setState(deps.db, 'snapshot_pushed_at', deps.now().toISOString());
     // total_changes moved while writing the state row; record the marker after that write.
     pushedMarker = marker();
     return 'sent';
+  }
+
+  /**
+   * Whether a tick should send a snapshot now: only when something changed, and paced, because each
+   * one is the whole database. A held change stays pending and goes up once the gap allows. After
+   * the cloud refused our version, nothing is rebuilt until this build's migration changes.
+   */
+  function snapshotDue(appliedPhoneEdits: boolean): boolean {
+    if (mismatchedMigration !== null && mismatchedMigration === deps.migration()) return false;
+    if (!snapshotPending()) return false;
+    const since = deps.now().getTime() - lastSnapshotAttempt;
+    return since >= SNAPSHOT_GAP_MS || (appliedPhoneEdits && since >= SNAPSHOT_AFTER_PHONE_GAP_MS);
   }
 
   /** The art list as of the last push that finished, so an unchanged folder costs no request. */
@@ -149,8 +198,15 @@ export function createCloudSync(deps: CloudSyncDeps) {
       const wanted = new Set<string>(missing);
       for (const f of slice) {
         if (!wanted.has(f.name)) continue;
-        await call('PUT', `/api/cloud/v1/artwork/${encodeURIComponent(f.name)}`, { body: f.read(), headers: { 'booth-mtime': String(Math.floor(f.mtimeMs)) } });
-        n++;
+        try {
+          await call('PUT', `/api/cloud/v1/artwork/${encodeURIComponent(f.name)}`, { body: f.read(), headers: { 'booth-mtime': String(Math.floor(f.mtimeMs)) } });
+          n++;
+        } catch (e) {
+          // The cloud refusing this one file (too large, a name it won't take) skips it; the rest carry on.
+          // Signed out, rate limited or unreachable stops the pass, to retry next tick.
+          if (!(e instanceof CloudError) || !ART_REFUSED.has(e.status)) throw e;
+          log(`[cloud] the cloud refused cover art ${f.name} (${e.status}); skipping it`);
+        }
       }
     }
     pushedArt = signature;
@@ -158,15 +214,20 @@ export function createCloudSync(deps: CloudSyncDeps) {
   }
 
   async function tick(): Promise<void> {
+    let pushError: string | null = null;
     try {
       await pushEdits();
-      await pullAndApply();
-      // The marker changes whenever phone edits were applied or anything else changed, so this
-      // sends after applying phone edits and stays quiet when nothing happened.
-      await pushSnapshot();
+    } catch (e) {
+      // Carry on to the pull: a push that keeps failing must not stop phone edits arriving.
+      pushError = e instanceof Error ? e.message : String(e);
+      log(`[cloud] sending edits paused: ${pushError}`);
+    }
+    try {
+      const applied = await pullAndApply();
+      if (snapshotDue(applied > 0)) await pushSnapshot(true);
       await pushArtwork();
       lastOkAt = deps.now().toISOString();
-      lastError = versionMismatch ? VERSION_MISMATCH : null;
+      lastError = pushError ?? (mismatchedMigration !== null ? VERSION_MISMATCH : null);
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
       log(`[cloud] sync paused: ${lastError}`);
