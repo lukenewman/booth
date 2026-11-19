@@ -1,7 +1,6 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
-import { listGenreVocabulary } from '$lib/server/genres/colors';
+import { answer } from '$lib/server/api/answer';
+import { readGenres } from '$lib/server/api/reads';
 
-/** GET → { genres, styles: [{ name, parents, slot, pinned, releases }] }, most-used style first. */
-export const GET: RequestHandler = async () => json(listGenreVocabulary(getDb()));
+export const GET: RequestHandler = async () => answer(readGenres(getDb()));

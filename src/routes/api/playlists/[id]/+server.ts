@@ -3,13 +3,11 @@ import { refuseSmart } from '$lib/server/library/smartGuard';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { getPlaylist, parseTarget } from '$lib/server/library/playlists';
+import { answer } from '$lib/server/api/answer';
+import { readPlaylistDetail } from '$lib/server/api/reads';
 import { applyLocal } from '$lib/server/edits/live';
 
-export const GET: RequestHandler = async ({ params }) => {
-  const detail = getPlaylist(getDb(), params.id);
-  if (!detail) throw error(404, `playlist not found: ${params.id}`);
-  return json(detail);
-};
+export const GET: RequestHandler = async ({ params }) => answer(readPlaylistDetail(getDb(), params.id));
 
 export const PATCH: RequestHandler = async ({ params, request }) => {
   const body = await request.json().catch(() => ({}));

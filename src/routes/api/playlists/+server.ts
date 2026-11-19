@@ -2,13 +2,13 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { ulid } from 'ulid';
-import { listPlaylists, parseTarget } from '$lib/server/library/playlists';
+import { parseTarget } from '$lib/server/library/playlists';
+import { answer } from '$lib/server/api/answer';
+import { readPlaylists } from '$lib/server/api/reads';
 import { applyLocal } from '$lib/server/edits/live';
 import { validateRule, type SmartRule } from '$lib/smartRule';
 
-export const GET: RequestHandler = async () => {
-  return json({ items: listPlaylists(getDb()) });
-};
+export const GET: RequestHandler = async () => answer(readPlaylists(getDb()));
 
 export const POST: RequestHandler = async ({ request }) => {
   const body = await request.json().catch(() => ({}));
