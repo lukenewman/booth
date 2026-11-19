@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { applyEdit } from '../src/lib/server/edits/apply';
 import type { ApplyDeps, ApplyStatus } from '../src/lib/server/edits/result';
 import { validateEditBody } from '../src/lib/server/edits/validate';
@@ -26,12 +27,15 @@ export function expectedMigration(migrationsDir: string): string {
   return last;
 }
 
-type IncomingStatus = ApplyStatus | 'invalid' | 'logged';
+type IncomingStatus = ApplyStatus | 'invalid' | 'logged' | 'failed';
+const MAX_SNAPSHOT_BYTES = 2 * 1024 ** 3;
+const DAY_MS = 86_400_000;
 interface SnapshotInfo { at: string; migration: string; editsThrough: number }
 
 function openLive(path: string): Database {
   const d = new Database(path);
   d.exec('PRAGMA foreign_keys = ON');
+  d.exec('PRAGMA trusted_schema = OFF');
   return d;
 }
 
@@ -39,8 +43,10 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
   const libPath = join(opts.dir, 'library.db');
   const infoPath = join(opts.dir, 'library.json');
   const expected = expectedMigration(opts.migrationsDir);
-  let db: Database | null = existsSync(libPath) ? openLive(libPath) : null;
-  let info: SnapshotInfo | null = existsSync(infoPath) ? (JSON.parse(readFileSync(infoPath, 'utf8')) as SnapshotInfo) : null;
+  // A library file without its marker file is not a usable copy: wait for the next snapshot.
+  const haveBoth = existsSync(libPath) && existsSync(infoPath);
+  let db: Database | null = haveBoth ? openLive(libPath) : null;
+  let info: SnapshotInfo | null = haveBoth ? (JSON.parse(readFileSync(infoPath, 'utf8')) as SnapshotInfo) : null;
 
   /** Apply every logged edit after `after` to `target`, in batches; returns how many. */
   function applyLogged(target: Database, after: number): number {
@@ -49,7 +55,10 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
       const batch = opts.store.editsAfter(after, 500);
       if (!batch.length) return n;
       for (const e of batch) {
-        applyEdit(target, { at: e.at, origin: e.origin, body: e.body, id: String(e.id) }, cloudDeps);
+        // An edit that throws is skipped (its transaction rolled back); it must not freeze the cloud.
+        try {
+          applyEdit(target, { at: e.at, origin: e.origin, body: e.body, id: String(e.id) }, cloudDeps);
+        } catch { /* isolated */ }
         after = e.id;
         n++;
       }
@@ -63,11 +72,14 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
     acceptSnapshot(gz: Uint8Array, migration: string, editsThrough: number, now = new Date()):
       { ok: true; reapplied: number } | { ok: false; status: 400 | 409; error: string; cloud?: string } {
       if (migration !== expected) return { ok: false, status: 409, error: 'version_mismatch', cloud: expected };
+      if (!Number.isInteger(editsThrough) || editsThrough < 0 || editsThrough > opts.store.latestEditId()) {
+        return { ok: false, status: 400, error: 'invalid edit marker' };
+      }
       let bytes: Uint8Array;
       try {
-        bytes = Bun.gunzipSync(gz);
+        bytes = gunzipSync(gz, { maxOutputLength: MAX_SNAPSHOT_BYTES });
       } catch {
-        return { ok: false, status: 400, error: 'snapshot is not valid gzip' };
+        return { ok: false, status: 400, error: 'snapshot is not valid gzip or is too large' };
       }
       // Build and check the new copy beside the old one; the old one is untouched until it is ready.
       const tmp = join(opts.dir, `library.incoming-${Date.now()}.db`);
@@ -77,6 +89,7 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
         writeFileSync(tmp, bytes);
         incoming = new Database(tmp);
         incoming.exec('PRAGMA foreign_keys = ON');
+        incoming.exec('PRAGMA trusted_schema = OFF');
         const check = incoming.prepare('PRAGMA integrity_check').get() as { integrity_check: string } | null;
         if (check?.integrity_check !== 'ok') throw new Error('integrity check failed');
         const last = (incoming.prepare(`SELECT MAX(id) AS id FROM _migrations`).get() as { id: string | null }).id;
@@ -86,7 +99,12 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
           rmSync(tmp, { force: true });
           return { ok: false, status: 409, error: 'version_mismatch', cloud: expected };
         }
+        // The upload is untrusted: nothing may run on its own when edits are applied.
+        const code = incoming.prepare(`SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') LIMIT 1`).get();
+        if (code) throw new Error('snapshot contains a trigger or view');
         reapplied = applyLogged(incoming, editsThrough);
+        // No WAL sidecars may travel with the file into place.
+        incoming.exec('PRAGMA journal_mode = DELETE');
         incoming.close();
         incoming = null;
         renameSync(tmp, libPath);
@@ -111,10 +129,17 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
         if (!v.ok) return { id: null, status: 'invalid' as const, reason: v.error };
         const at = typeof e.at === 'string' && !Number.isNaN(Date.parse(e.at)) ? new Date(e.at).toISOString() : null;
         if (!at) return { id: null, status: 'invalid' as const, reason: 'invalid time' };
+        const ms = Date.parse(at);
+        const year = new Date(ms).getUTCFullYear();
+        if (ms > Date.now() + DAY_MS || year < 2000 || year > 9999) return { id: null, status: 'invalid' as const, reason: 'invalid time' };
         const id = opts.store.appendEdit({ at, origin: device.kind, body: v.body, deviceId: device.id });
         if (!db) return { id, status: 'logged' as const };
-        const r = applyEdit(db, { at, origin: device.kind, body: v.body, id: String(id) }, cloudDeps);
-        return { id, status: r.status, reason: r.reason, data: r.data, at: r.at };
+        try {
+          const r = applyEdit(db, { at, origin: device.kind, body: v.body, id: String(id) }, cloudDeps);
+          return { id, status: r.status, reason: r.reason, data: r.data, at: r.at };
+        } catch (err) {
+          return { id, status: 'failed' as const, reason: err instanceof Error ? err.message : String(err) };
+        }
       });
     },
 
