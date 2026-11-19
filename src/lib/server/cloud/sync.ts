@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import type { ApplyResult } from '$lib/server/edits/result';
 import type { EditEntry } from '$lib/server/edits/types';
 import { validateEditBody } from '$lib/server/edits/validate';
-import { getState, outboxCount, peek, remove, setState } from './outbox';
+import { getState, outboxCount, peek, remove, removeSeqs, setState } from './outbox';
 
 /**
  * Keeps this Mac and its Booth Cloud in step. Each tick: send local edits in
@@ -22,6 +22,8 @@ export interface CloudSyncDeps {
   /** A consistent gzip of the desktop database (VACUUM INTO + gzip, the gzip off the main thread). */
   snapshot: () => Uint8Array | Promise<Uint8Array>;
   migration: () => string;
+  /** Checks a pulled edit; the real validator unless a test plays an older build. */
+  validate?: typeof validateEditBody;
   /** Cover art files to offer: name, size, mtime, and a reader. */
   artwork: () => { name: string; size: number; mtimeMs: number; read: () => Uint8Array }[];
   now: () => Date;
@@ -33,6 +35,7 @@ class CloudError extends Error {
 }
 
 const VERSION_MISMATCH = 'Booth Cloud needs updating to match this version of Booth.';
+const NEEDS_UPDATE = 'Booth needs updating to read edits from Booth Cloud.';
 /** Per edits request: half the cloud's 1 MiB JSON cap. */
 const BATCH_BYTES = 512 * 1024;
 /** One edit bigger than the budget still goes up alone if it fits the cloud's 1 MiB cap with room for the wrapper. */
@@ -59,12 +62,20 @@ export function createCloudSync(deps: CloudSyncDeps) {
    * move the count it records.
    */
   let pushedMarker: string | null = null;
+  /** The cloud's migration, from the header on its last sync answer; null until it has said. */
+  let cloudMigration: string | null = null;
+  /** Whether the last pull stopped at an edit this build can't read, or paused for a version difference. */
+  let pullBlocked = false;
   const log = deps.log ?? (() => {});
+  const validate = deps.validate ?? validateEditBody;
+  /** The cloud runs another database version, so the edit kinds it knows may not be ours. */
+  const versionsDiffer = () => cloudMigration !== null && cloudMigration !== deps.migration();
 
   async function call(method: string, path: string, init: { json?: unknown; body?: Uint8Array; headers?: Record<string, string> } = {}) {
     const headers: Record<string, string> = { authorization: `Bearer ${deps.config.token}`, ...(init.headers ?? {}) };
     if (init.json !== undefined) headers['content-type'] = 'application/json';
     const res = await deps.fetch(new Request(`${deps.config.url}${path}`, { method, headers, body: init.json !== undefined ? JSON.stringify(init.json) : (init.body as BodyInit | undefined) }));
+    cloudMigration = res.headers.get('booth-migration') ?? cloudMigration;
     if (!res.ok) throw new CloudError(res.status, `${method} ${path.split('?')[0]} → ${res.status} ${(await res.text()).slice(0, 200)}`);
     return res.json() as Promise<any>;
   }
@@ -98,6 +109,15 @@ export function createCloudSync(deps: CloudSyncDeps) {
       // Everything the cloud answered for leaves the queue: what it logged (an edit that failed to
       // apply there is logged and replays there) and what it refused as malformed, which retrying
       // can't fix. Entries are in order, so that's a prefix. Log only the type, never the body.
+      // A cloud on another version may refuse an edit only because it doesn't know the kind yet:
+      // those stay queued until the versions match.
+      if (versionsDiffer() && results.some((res) => res.status === 'invalid')) {
+        removeSeqs(deps.db, results.flatMap((res, i) => (res.status === 'invalid' ? [] : [queued[i].seq])));
+        sent += results.filter((res) => res.status !== 'invalid').length;
+        // The kept ones head the queue again: stop here rather than resend them in a loop.
+        log(`[cloud] kept ${results.filter((res) => res.status === 'invalid').length} edit(s) the cloud refused until it runs this version of Booth`);
+        return sent;
+      }
       for (const [i, res] of results.entries()) {
         if (res.status === 'invalid') log(`[cloud] dropped an edit the cloud refused: ${res.reason ?? 'invalid'} (${queued[i].body?.type ?? 'unknown'})`);
       }
@@ -109,8 +129,15 @@ export function createCloudSync(deps: CloudSyncDeps) {
   async function pullAndApply(): Promise<number> {
     let applied = 0;
     let cursor = Number(getState(deps.db, 'cursor') ?? '0');
-    for (;;) {
+    pullBlocked = false;
+    pull: for (;;) {
       const r = await call('GET', `/api/cloud/v1/edits?after=${cursor}`);
+      if (versionsDiffer()) {
+        // Edits from a cloud on another version may be kinds this build can't read, or read
+        // differently: leave them all (unacknowledged) until the versions match.
+        pullBlocked = true;
+        return applied;
+      }
       const latest = Number(r.latest ?? 0);
       if (latest < cursor) {
         // The cloud was rebuilt and its ids started again: read it from the start so new edits aren't skipped.
@@ -123,26 +150,32 @@ export function createCloudSync(deps: CloudSyncDeps) {
       const entries: { id: number; at: string; origin: string; body: unknown }[] = r.entries;
       if (!entries.length) break;
       for (const e of entries) {
-        cursor = e.id;
-        if (e.origin === 'desktop') continue;
-        const v = validateEditBody(e.body);
+        if (e.origin === 'desktop') { cursor = e.id; continue; }
+        const v = validate(e.body);
         if (!v.ok) {
-          log(`[cloud] skipped a malformed edit ${e.id}: ${v.error}`);
-        } else {
-          try {
-            const res = deps.applyRemote({ id: String(e.id), at: e.at, origin: e.origin, body: v.body });
-            if (res.status === 'applied') applied++;
-            else if (res.status === 'missing' || res.status === 'refused') log(`[cloud] edit ${e.id} ${res.status}: ${res.reason}`);
-          } catch (err) {
-            // One bad edit must never stall the cursor: log it (no body) and move on.
-            log(`[cloud] could not apply edit ${e.id} (${v.body.type}): ${err instanceof Error ? err.message : String(err)}`);
-          }
+          // The cloud checked it before logging it, so this build is older than the edit: stop
+          // before it. Moving past would lose it for good (never re-fetched, and acknowledged).
+          log(`[cloud] stopped at edit ${e.id}, which this version of Booth can't read: ${v.error}`);
+          pullBlocked = true;
+          break pull;
+        }
+        cursor = e.id;
+        try {
+          const res = deps.applyRemote({ id: String(e.id), at: e.at, origin: e.origin, body: v.body });
+          if (res.status === 'applied') applied++;
+          else if (res.status === 'missing' || res.status === 'refused') log(`[cloud] edit ${e.id} ${res.status}: ${res.reason}`);
+        } catch (err) {
+          // One edit that throws must never stall the cursor: log it (no body) and move on.
+          log(`[cloud] could not apply edit ${e.id} (${v.body.type}): ${err instanceof Error ? err.message : String(err)}`);
         }
         // After each remote edit, so a crash mid-page never applies one twice.
         setState(deps.db, 'cursor', String(cursor));
       }
       setState(deps.db, 'cursor', String(cursor));
     }
+    // Also when the pull stopped early: the desktop's own edits skipped before the stop count as read.
+    // Only when it moved: every write counts as a change and would make a snapshot due.
+    if (getState(deps.db, 'cursor') !== String(cursor)) setState(deps.db, 'cursor', String(cursor));
     if (getState(deps.db, 'acked') !== String(cursor)) {
       await call('POST', '/api/cloud/v1/edits/ack', { json: { through: cursor } });
       setState(deps.db, 'acked', String(cursor));
@@ -248,7 +281,7 @@ export function createCloudSync(deps: CloudSyncDeps) {
       if (snapshotDue(applied > 0)) await pushSnapshot(true);
       await pushArtwork();
       lastOkAt = deps.now().toISOString();
-      lastError = pushError ?? (mismatchedMigration !== null ? VERSION_MISMATCH : null);
+      lastError = pushError ?? (pullBlocked ? NEEDS_UPDATE : mismatchedMigration !== null ? VERSION_MISMATCH : null);
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
       log(`[cloud] sync paused: ${lastError}`);

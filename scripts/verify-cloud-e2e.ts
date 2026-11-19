@@ -8,7 +8,8 @@
  *  3. the same fact edited on both sides: the newer wins on both, either way round;
  *  4. a snapshot swap loses no edit that arrived during the upload;
  *  5. applying the same entries twice changes nothing;
- *  6. a snapshot from another database version is refused, and edits keep flowing;
+ *  6. a snapshot from another database version is refused; laptop edits keep flowing, phone edits
+ *     wait (the pull pauses across versions) and arrive once the versions match;
  *  7. an edit for a target that went away is skipped and reported, nothing deleted;
  *  8. with no cloud configured, nothing is queued for it.
  * Plus the laptop asleep for days: 50 phone edits, one tick applies them in order
@@ -243,7 +244,7 @@ assert((await call('PUT', `/api/library/tracks/${tracks[1]}/star`, { token: phon
 advance(120_000);
 requests.length = 0;
 await sync.tick();
-assert(deskTrack(tracks[1])!.starred_at, 'the phone edit still pulled and applied');
+assert(!deskTrack(tracks[1])!.starred_at, 'across versions the pull pauses: the phone edit waits on the cloud');
 assert(snapshotPuts() === 0 && sync.status().lastError?.includes('needs updating'), 'no rebuild for the refused version; the warning stays');
 laptopEdit({ type: 'track.note', trackId: tracks[0], note: 'still flowing' });
 await sync.tick();
@@ -252,6 +253,7 @@ migrationName = goodMigration;
 advance(61_000);
 await sync.tick();
 assert(sync.status().lastError === null, `the warning clears once the versions match: ${sync.status().lastError}`);
+assert(deskTrack(tracks[1])!.starred_at, 'and the waiting phone edit is pulled and applied');
 
 // ---------------------------------------------------------------------------------------------
 // 7. The phone stars a track the laptop has since forgotten: skipped, reported, nothing deleted.

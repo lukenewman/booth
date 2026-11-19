@@ -16,6 +16,12 @@ export function remove(db: Database, throughSeq: number): void {
   db.prepare(`DELETE FROM cloud_outbox WHERE seq <= ?`).run(throughSeq);
 }
 
+/** Remove these entries only, leaving any between them queued. */
+export function removeSeqs(db: Database, seqs: number[]): void {
+  const del = db.prepare(`DELETE FROM cloud_outbox WHERE seq = ?`);
+  db.transaction(() => { for (const seq of seqs) del.run(seq); })();
+}
+
 export function outboxCount(db: Database): number {
   return (db.prepare(`SELECT COUNT(*) AS n FROM cloud_outbox`).get() as { n: number }).n;
 }

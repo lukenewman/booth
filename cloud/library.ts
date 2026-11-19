@@ -69,6 +69,8 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
   return {
     db: () => db,
     snapshotInfo: () => info,
+    /** The database version this cloud's code runs: what snapshots must match, and which edit kinds it knows. */
+    migration: expected,
 
     acceptSnapshot(gz: Uint8Array, migration: string, editsThrough: number, now = new Date()):
       { ok: true; reapplied: number } | { ok: false; status: 400 | 409; error: string; cloud?: string } {

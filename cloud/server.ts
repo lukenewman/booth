@@ -212,7 +212,12 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     if (!device) return json(401, { error: 'signed_out' });
     if (auth!.byCookie && method !== 'GET' && method !== 'HEAD' && crossSite(req, url)) return json(403, { error: 'cross_site' });
 
-    if (path.startsWith('/api/cloud/v1/')) return syncEndpoint(req, url, device, peer);
+    if (path.startsWith('/api/cloud/v1/')) {
+      // The Mac compares this with its own: across versions, edit kinds may differ.
+      const res = await syncEndpoint(req, url, device, peer);
+      res.headers.set('booth-migration', library.migration);
+      return res;
+    }
 
     if (path.startsWith('/api/artwork/') && method === 'GET') {
       const name = decodeName(path.slice('/api/artwork/'.length));

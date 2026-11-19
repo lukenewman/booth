@@ -8,7 +8,9 @@
  *  - art missing on the cloud is uploaded once.
  * Also: an edit the cloud refuses as invalid leaves the queue (logged, without its body); a whole-request
  * error (401) keeps everything queued; one edit that throws while applying doesn't stall the cursor;
- * a cloud rebuilt behind our cursor resets it to 0.
+ * a cloud rebuilt behind our cursor resets it to 0. Version skew: an edit this build can't read stops the
+ * cursor and the ack before it (and applies once Booth updates); a cloud on another migration pauses the
+ * pull and keeps edits it refuses as invalid queued.
  *
  * Run: bun verify scripts/verify-cloud-sync.ts
  */
@@ -22,6 +24,7 @@ import { applyEdit } from '../src/lib/server/edits/apply';
 import { enqueue, getState, outboxCount, peek, setState } from '../src/lib/server/cloud/outbox';
 import { createCloudSync, type CloudSyncDeps } from '../src/lib/server/cloud/sync';
 import type { EditEntry } from '../src/lib/server/edits/types';
+import { validateEditBody } from '../src/lib/server/edits/validate';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -55,6 +58,8 @@ let art: ReturnType<CloudSyncDeps['artwork']> = [];
 let clock = Date.parse('2026-11-19T12:00:00.000Z');
 const advance = (ms: number) => { clock += ms; };
 let migrationName = expectedMigration(migrationsDir);
+/** The Mac's edit validator; swapped to play an older build that doesn't know an edit kind yet. */
+let validate: typeof validateEditBody = validateEditBody;
 const snapshotPuts = () => requests.filter((r) => r === 'PUT /api/cloud/v1/snapshot').length;
 /** Answer one edits POST with a made-up result list, for statuses the real cloud rarely gives. */
 const fakeEditsAnswer = (results: unknown[]): CloudSyncDeps['fetch'] => async (req) => {
@@ -77,6 +82,7 @@ const sync = createCloudSync({
     return Bun.gzipSync(readFileSync(snapTmp));
   },
   migration: () => migrationName,
+  validate: (b) => validate(b),
   artwork: () => art,
   now: () => new Date(clock),
   log: (m) => logs.push(m),
@@ -295,6 +301,50 @@ setState(db, 'cursor', '999');
 await sync.pullAndApply();
 assert(Number(getState(db, 'cursor')) === latestBefore, `cursor reset and caught up: ${getState(db, 'cursor')}`);
 assert(logs.some((l) => l.includes('reset')), 'the reset is logged');
+
+// Version skew: an edit this build can't read stops the pull there. The cursor and the
+// acknowledgement stay before it, so it is fetched again (and the cloud keeps it) until Booth updates.
+const NEEDS_UPDATE = 'Booth needs updating to read edits from Booth Cloud.';
+const noteOf = (id: string) => (db.prepare(`SELECT note FROM track WHERE id = ?`).get(id) as { note: string | null }).note;
+const cursorBefore = Number(getState(db, 'cursor'));
+validate = (b) => ((b as { note?: unknown })?.note === 'from-the-future' ? { ok: false, error: 'unknown edit type' } : validateEditBody(b));
+await call('PUT', `/api/library/tracks/${tracks[0]}/note`, { token: phoneToken, json: { note: 'before-the-future' } });
+await call('PUT', `/api/library/tracks/${tracks[1]}/note`, { token: phoneToken, json: { note: 'from-the-future' } });
+await call('PUT', `/api/library/tracks/${tracks[2]}/note`, { token: phoneToken, json: { note: 'after-the-future' } });
+const skewLatest = (await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.latestEditId as number;
+await sync.tick();
+assert(noteOf(tracks[0]) === 'before-the-future', 'the edit before the unknown one is applied');
+assert(Number(getState(db, 'cursor')) === cursorBefore + 1, `the cursor stops before the unknown edit: ${getState(db, 'cursor')} vs ${cursorBefore + 1}`);
+assert(getState(db, 'acked') === String(cursorBefore + 1), `nothing past it is acknowledged: ${getState(db, 'acked')}`);
+assert(noteOf(tracks[2]) !== 'after-the-future', 'nothing after it is applied');
+assert((await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.waitingForMac === 2, 'the cloud still has both waiting for the Mac');
+assert(sync.status().lastError === NEEDS_UPDATE, `the status says Booth needs updating: ${sync.status().lastError}`);
+// "Updating" Booth: the validator now knows the kind, and the next pull applies it.
+validate = validateEditBody;
+await sync.tick();
+assert(noteOf(tracks[1]) === 'from-the-future' && noteOf(tracks[2]) === 'after-the-future', 'after updating, the next pull applies it and what followed');
+assert(Number(getState(db, 'cursor')) === skewLatest && getState(db, 'acked') === String(skewLatest), 'and the cursor and ack catch up');
+assert(sync.status().lastError === null, `the error clears: ${sync.status().lastError}`);
+
+// A cloud on another migration: the pull pauses entirely, and edits it refuses as invalid stay queued.
+migrationName = '000_old.sql';
+const pausedCursor = getState(db, 'cursor');
+await call('PUT', `/api/library/tracks/${tracks[2]}/note`, { token: phoneToken, json: { note: 'while-mismatched' } });
+db.prepare(`INSERT INTO cloud_outbox (at, body) VALUES (?, ?)`).run(at(30), JSON.stringify({ type: 'track.nonsense', trackId: tracks[0] }));
+enqueue(db, { at: at(31), body: { type: 'track.note', trackId: tracks[0], note: 'valid-while-mismatched' } });
+latestNow = (await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.latestEditId as number;
+advance(61_000);
+await sync.tick();
+assert(getState(db, 'cursor') === pausedCursor && noteOf(tracks[2]) !== 'while-mismatched', 'the pull is paused');
+assert(sync.status().lastError === NEEDS_UPDATE, `the status says so: ${sync.status().lastError}`);
+assert(outboxCount(db) === 1 && (peek(db)[0].body as { type: string }).type === 'track.nonsense', `the refused edit stays queued: ${outboxCount(db)}`);
+sentNotes = (await call('GET', `/api/cloud/v1/edits?after=${latestNow}`, { token: desktopToken })).data.entries.map((e: { body: { note?: string } }) => e.body.note);
+assert(sentNotes.includes('valid-while-mismatched'), `the valid edit beside it still went up: ${JSON.stringify(sentNotes)}`);
+migrationName = goodMigration;
+advance(61_000);
+await sync.tick();
+assert(noteOf(tracks[2]) === 'while-mismatched', 'once the versions match, the pull carries on');
+assert(outboxCount(db) === 0, 'and the refused edit is dropped then');
 
 cloud.close();
 rmSync(dataDir, { recursive: true, force: true });
