@@ -7,6 +7,10 @@ import { DECISION_SETTLES, type EditBody } from './types';
  * desktop's sync client receive them over the network, where a body can be
  * any JSON at all. Every field is checked for type, and unknown fields are
  * refused, so a malformed edit can't be stored and replayed forever.
+ *
+ * Only ever add kinds or loosen fields here. The Mac stops its pull before an
+ * edit it can't validate, so tightening a check would wedge it on an older
+ * entry still in the cloud's log. See docs/CONTEXT.md, Booth Cloud.
  */
 
 type Check = (v: unknown) => boolean;

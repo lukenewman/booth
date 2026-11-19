@@ -182,3 +182,13 @@ UI checks use the CDP harness at phone width against the local cloud copy.
 - Cloud backup of audio (milestone 2).
 - Sync across more than one desktop (BOO-130).
 - Running library sync, analysis or file operations in the cloud.
+
+## Changed while building (plan 3, 2026-11-19)
+
+What was built differs from the sections above in these places; `docs/CONTEXT.md` ("Booth Cloud on the phone") has the detail.
+
+- **The phone app is always the mobile shell**, whatever the screen size, and desktop-only features stay in the desktop app (section 4).
+- **Passkeys belong to a device.** Saving one adds it to the signed-in phone; signing in with it gives that same phone a fresh token, and revoking the phone revokes its passkeys. They are bound to the cloud's public address (`BOOTH_CLOUD_ORIGIN`), and the server won't start on Fly without it (section 5).
+- **Discogs from the cloud uses Booth Cloud's own token** (a Fly secret). An add or remove calls Discogs, then logs an edit that makes the laptop run a Discogs sync; the cloud writes no library rows itself, so the change shows in the cloud's copy with the laptop's next snapshot, not at once (sections 1 and 2). Without the token, Discogs needs the Mac.
+- **No needs-attention screen on the phone yet.** The cloud reads findings and accepts settling one by a decision, but the phone has no view that offers it (sections 4 and 2).
+- **Deploying is guarded, not automatic.** `scripts/deploy-cloud.sh` runs the cloud checks on a clean `main` and then prints the deploy command (or runs it after a typed confirmation); it reminds rather than refuses when the laptop runs a different commit, and the cloud's own migration check refuses mismatched snapshots (section 8). Nothing was deployed as part of building it.

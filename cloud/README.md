@@ -24,10 +24,11 @@ The quickest way, against a throwaway data directory and a random setup secret:
 bun scripts/cloud-dev.ts
 ```
 
-It listens on :8787, prints the data directory and the setup secret, and prints
-the commands to connect a desktop server, get a pairing code and claim it.
-Point it only at a throwaway desktop server, never the one on :5173 or your
-real `~/.booth`:
+It listens on :8787, serves the phone app at `/` (build it first with
+`bun run build:cloud`, which writes `cloud/public`), prints the data directory
+and the setup secret, and prints the commands to connect a desktop server, get
+a pairing code and claim it. Point it only at a throwaway desktop server, never
+the one on :5173 or your real `~/.booth`:
 
 ```bash
 sqlite3 ~/.booth/booth.db ".backup <scratch>/booth.db"   # never cp: the database is in WAL mode
@@ -36,13 +37,30 @@ BOOTH_SETTINGS_PATH=<scratch>/settings.env \
 BOOTH_BACKUP_PATH=<scratch>/backups \
 BOOTH_LIBRARY_PATH=<scratch>/library \
 BOOTH_ARTWORK_PATH=<scratch>/artwork \
+BOOTH_INBOX_PATH=<scratch>/inbox \
+BOOTH_RECORDINGS_PATH=<scratch>/recordings \
+BOOTH_KEPT_ORIGINALS_PATH=<scratch>/kept \
 BOOTH_SYNC_INTERVAL_MINUTES=0 \
 bunx --bun vite dev --port 5197
 ```
 
-The scratch settings file keeps connecting from writing your real one; the
-scratch artwork folder keeps cover uploads and fetched art out of
-`~/.booth/artwork` (copy the real folder in first if you want covers to go up).
+Every path there is somewhere the server writes. The scratch settings file
+keeps connecting from writing your real one; the scratch artwork folder keeps
+cover uploads and fetched art out of `~/.booth/artwork` (copy the real folder
+in first if you want covers to go up); the inbox, recordings and kept-originals
+folders keep the drop folder, rips and hand-overs out of your real ones. Add
+`BOOTH_NO_SYNC=1` to skip the boot sync too, so the copy never calls Discogs or
+reads Music.app's export. Vite listens on `[::1]` only: open
+`http://[::1]:5197`. Stop both servers by their own process ids.
+
+Leave `BOOTH_CLOUD_DISCOGS_TOKEN` unset when trying it by hand: Discogs then
+answers "This needs your Mac." on the phone. With a token, adds and removes
+change that account's real collection.
+
+On the phone (or in a browser at phone width), open the address the Mac's
+panel shows: Sources → Local → Booth Cloud → Add a phone gives a QR code for
+`<cloud>/pair#<code>`. Passkeys need a secure context and a hostname, so use
+`http://localhost:8787`, not `127.0.0.1`.
 
 Or run the server directly:
 
@@ -56,10 +74,10 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_DATA`: where its two databases and the uploaded art live (default `./cloud-data`, git-ignored).
 - `BOOTH_CLOUD_SETUP_SECRET`: needed once, by the Mac, to claim a fresh server. Without it, setup is refused. Shorter than 32 characters and the server won't start.
 - `PORT`: default 8787.
-- `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`; plan 3 fills it).
+- `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`, which `bun run build:cloud` writes; the Docker image builds it).
 - `BOOTH_CLOUD_BEHIND_FLY=1`: only when it runs behind Fly's proxy. Then the rate limiter counts attempts by the `Fly-Client-IP` header, which Fly sets; otherwise by the connection's own address, since any client can send that header. `X-Forwarded-For` is never trusted.
 - `BOOTH_CLOUD_ORIGIN`: the public address, e.g. `https://booth.example`. Passkeys are bound to its hostname and accepted only from it exactly; behind Fly (`BOOTH_CLOUD_BEHIND_FLY=1`) the server refuses to start without it. Without it, each request's own origin is used (with `X-Forwarded-Proto` counting only behind Fly). A value with a path refuses to start.
-- `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as edits, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot. Without it, the Discogs routes answer that they need the Mac. Never logged.
+- `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs, open a release's Discogs detail, photos and videos, and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as a `discogs.changed` edit, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot (until then the phone's "in your collection" mark reverts on a reload). Without it, every Discogs route answers 409 `needs_mac`, including a release's photos and videos, so opening any Discogs release on the phone shows "This needs your Mac." Never logged.
 
 Deploying it to Fly: see [DEPLOY.md](DEPLOY.md).
 
@@ -134,9 +152,35 @@ The phone app's own paths, the same as on the Mac:
 
 - **Library reads** (releases, tracks, artists and their details, track ids, membership, attention, genres, playlists, sources, sync runs) answer like the Mac, through the read handlers the desktop routes use. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }`.
 - **Edits** (stars, notes, tempo, vetting, genres, colours, playlists, sections, entries, crate rows, settling findings) answer with the Mac's response shapes. Each is logged with the device's origin and applied as "the person did this here, now", so it wins on the cloud and when the Mac replays it. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }` and are not logged: there is nothing to apply them to or answer from. (The Mac's own edits, sent to `POST /api/cloud/v1/edits`, are logged even then and applied once the snapshot arrives.)
-- **What needs the Mac** (playback streams, recordings, takeover, hand-over, backups, renames, cover uploads, smart-playlist copies, syncs, settings, folders, Bandcamp, Discogs) answers 409 `{ error: 'needs_mac', message: 'This needs your Mac.' }`.
+- **Discogs** (`GET /api/discogs/search`, `GET /api/discogs/releases/:id`, `GET /api/sources/discogs/releases/:id/media`, `POST /api/discogs/collection/add` `{ releaseId }`, `DELETE /api/discogs/collection/remove` `{ releaseId, instanceId? }`) is answered by the cloud itself with `BOOTH_CLOUD_DISCOGS_TOKEN`, in the desktop's shapes (`cloud/discogs.ts`). An add or remove calls Discogs first, then logs `discogs.changed` from the asking device; a Discogs failure (rate limit, network, a bad id) is passed on as a clear error and nothing is logged. Release and instance ids must be positive whole numbers. Without the token: 409 `needs_mac`.
+- **What needs the Mac** (playback streams, recordings, takeover, hand-over, backups, renames, cover uploads, smart-playlist copies, syncs, settings, folders, Bandcamp, settling a finding in a way that touches files) answers 409 `{ error: 'needs_mac', message: 'This needs your Mac.' }`.
 - `GET /api/artwork/:name` serves the uploaded cover.
 - Anything else under `/api/` is 404. Other paths are static files from the public folder with an `index.html` fallback (404 with none).
+
+## The phone app
+
+`bun run build:cloud` builds the desktop's own interface as a static
+single-page app into `cloud/public` with the `CLOUD` flag on: always the mobile
+shell, no player, nothing that can only fail here, a sign-in screen,
+`/pair#<code>`, a waiting screen and a status line, and one fetch wrapper that
+turns 401 `signed_out`, 409 `needs_mac` and 503 `waiting_for_mac` into the
+sign-in screen, a "This needs your Mac." toast and the waiting screen. It
+follows `GET /api/cloud/v1/events` and reloads what's on screen in place when
+another device changes something. See "Booth Cloud on the phone" in
+`docs/CONTEXT.md`.
+
+## The Mac's side
+
+The desktop server talks to the cloud for the Mac's panel (Sources → Local →
+Booth Cloud) through its own routes, which never return the Mac's token:
+
+| Endpoint | What |
+| --- | --- |
+| `POST /api/cloud/connect` `{ url, setupSecret }` | claims the cloud, saves its address and token to the settings file, starts syncing; returns the recovery codes once. `DELETE` disconnects |
+| `GET /api/cloud/status` | this Mac's sync state, the cloud's status and both sides' migrations |
+| `POST /api/cloud/pair` | a pairing code, its expiry and `pairUrl` (`<cloud>/pair#<code>`) for the QR code |
+| `GET /api/cloud/devices` | the cloud's devices, with this Mac marked |
+| `DELETE /api/cloud/devices?id=` | signs a phone out (its token, its passkeys and its open event streams); the Mac can't be removed |
 
 ## The two databases
 
