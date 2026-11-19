@@ -33,6 +33,12 @@ export interface ApplyResult {
   code?: 400 | 409;
   /** What the matching desktop route returns. */
   data?: unknown;
+  /**
+   * The time the edit was applied and recorded at, for an applied edit. A
+   * laptop edit can be stamped later than its own clock said (see applyEdit);
+   * this is the time to send on, so the cloud judges the same edit.
+   */
+  at?: string;
 }
 
 export const applied = (data?: unknown): ApplyResult => ({ status: 'applied', data });

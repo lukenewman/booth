@@ -5,7 +5,8 @@
  *  - smart playlists refuse target, vinyl-only and section edits with 409; a rule edit on a plain playlist is 409;
  *  - Unsorted can't be deleted (400);
  *  - edits to a playlist or section that's gone are "missing";
- *  - deleting a playlist journals before it goes, so the log still has its name.
+ *  - deleting a playlist journals before it goes, so the log still has its name;
+ *  - a target that isn't null or a positive whole number of minutes is refused (400), like the route.
  *
  * Run: bun verify scripts/verify-edit-playlists.ts
  */
@@ -43,6 +44,18 @@ r = apply({ type: 'playlist.rename', playlistId: 'P1', name: 'Sat night' }, 8);
 assert(r.status === 'applied' && getPlaylist(db, 'P1')!.name === 'Sat night', 'renamed');
 r = apply({ type: 'playlist.target', playlistId: 'P1', minutes: 120 }, 9);
 assert(r.status === 'applied' && getPlaylist(db, 'P1')!.targetMinutes === 120, 'target set');
+// The route's rule (null or a positive integer up to a day), for edits that never passed through it.
+for (const minutes of [0, -5, 1.5, 24 * 60 + 1, '60', undefined] as unknown as number[]) {
+  r = apply({ type: 'playlist.target', playlistId: 'P1', minutes }, 9.1);
+  assert(r.status === 'refused' && r.code === 400, `target ${JSON.stringify(minutes)} refused 400: ${r.status} ${r.code}`);
+}
+assert(getPlaylist(db, 'P1')!.targetMinutes === 120, 'a refused target changes nothing');
+r = apply({ type: 'playlist.create', playlistId: 'BAD', unsortedId: 'BADU', name: 'Bad', targetMinutes: -1, rule: null }, 9.1);
+assert(r.status === 'refused' && r.code === 400 && !listPlaylists(db).some((p) => p.id === 'BAD'), `create with a bad target refused: ${r.status}`);
+r = apply({ type: 'playlist.target', playlistId: 'P1', minutes: null }, 9.5);
+assert(r.status === 'applied' && getPlaylist(db, 'P1')!.targetMinutes === null, 'a null target clears it');
+r = apply({ type: 'playlist.target', playlistId: 'P1', minutes: 120 }, 9.6);
+assert(r.status === 'applied', 'target set again');
 r = apply({ type: 'playlist.vinylOnly', playlistId: 'P1', on: true }, 10);
 assert(r.status === 'applied', 'vinyl-only set');
 

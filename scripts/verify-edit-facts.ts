@@ -4,7 +4,8 @@
  *  - adding and removing one playlist entry are the same fact; moving it is another;
  *  - a later time wins; an equal time is broken by origin, the same way on every device;
  *  - recording an older stamp never moves a fact's clock backwards;
- *  - a fact never edited has no stamp, so any edit wins.
+ *  - a fact never edited has no stamp, so any edit wins;
+ *  - a style colour's fact is keyed by the trimmed name, as the applier stores it.
  *
  * Run: bun verify scripts/verify-edit-facts.ts
  */
@@ -29,6 +30,10 @@ assert(
   'moving an entry is a different fact from its membership',
 );
 assert(factKey({ type: 'crate.add', playlistId: 'P', releaseId: 'R' }) === factKey({ type: 'crate.remove', playlistId: 'P', releaseId: 'R' }), 'crate add/remove share a fact');
+assert(
+  factKey({ type: 'style.color', style: ' Dub ', slot: 1 }) === factKey({ type: 'style.color', style: 'Dub', slot: 2 }),
+  'a padded style name is the same colour fact as the trimmed one',
+);
 assert(factKey({ type: 'discogs.changed', discogsReleaseId: 1, change: 'add' }) === null, 'a Discogs change has no fact: Discogs is the truth');
 
 const a = { at: '2026-11-18T10:00:00.000Z', origin: 'phone' };

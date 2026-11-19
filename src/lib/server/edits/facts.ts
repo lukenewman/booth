@@ -13,7 +13,8 @@ export function factKey(body: EditBody): string | null {
     case 'track.bpm': return `track:${body.trackId}:bpm`;
     case 'release.vet': return `release:${body.releaseId}:vet`;
     case 'release.tags': return `release:${body.releaseId}:tags`;
-    case 'style.color': return `style:${body.style}:color`;
+    // Trimmed, as the applier stores it, so ' Dub' and 'Dub' are one fact.
+    case 'style.color': return `style:${body.style.trim()}:color`;
     case 'playlist.create':
     case 'playlist.delete': return `playlist:${body.playlistId}`;
     case 'playlist.rename': return `playlist:${body.playlistId}:name`;
@@ -33,6 +34,24 @@ export function factKey(body: EditBody): string | null {
     case 'finding.settle': return `finding:${body.findingId}`;
     case 'discogs.changed': return null;
   }
+}
+
+/**
+ * Entry facts a removal would carry along with it: a crate removal takes the
+ * record's tracks off the playlist, a section deletion moves its tracks to
+ * Unsorted. A newer edit to any of them must not be undone by an older
+ * removal arriving late.
+ */
+export function sweptFactKeys(db: Database, body: EditBody): string[] {
+  let ids: { id: string }[] = [];
+  if (body.type === 'crate.remove') {
+    ids = db.prepare(
+      `SELECT pt.id FROM playlist_track pt JOIN track t ON t.id = pt.track_id WHERE pt.playlist_id = ? AND t.release_id = ?`,
+    ).all(body.playlistId, body.releaseId) as { id: string }[];
+  } else if (body.type === 'section.delete') {
+    ids = db.prepare(`SELECT id FROM playlist_track WHERE playlist_id = ? AND section_id = ?`).all(body.playlistId, body.sectionId) as { id: string }[];
+  }
+  return ids.flatMap(({ id }) => [`entry:${id}`, `entry:${id}:place`]);
 }
 
 export interface FactStamp {

@@ -1,7 +1,7 @@
 /**
  * Entry and crate edits through applyEdit. Load-bearing claims:
  *  - an entry added on the phone keeps the phone's entry id, so a later move or remove finds it;
- *  - adding a track to a gig crates its record, journalled as a side effect;
+ *  - adding a track to a gig crates its record, journalled as a side effect and stamped on the crate fact;
  *  - removing a crate record takes its sketched tracks with it, journalled one by one;
  *  - a drop on a plain playlist expands to track adds; on a gig, to one crate add;
  *  - edits to an entry or crate row that's gone are "missing" and change nothing;
@@ -10,6 +10,7 @@
  * Run: bun verify scripts/verify-edit-entries.ts
  */
 import { applyEdit } from '../src/lib/server/edits/apply';
+import { factStamp } from '../src/lib/server/edits/facts';
 import { expandDrop } from '../src/lib/server/edits/playlists';
 import { getPlaylist } from '../src/lib/server/library/playlists';
 import { makeFixture } from './edits-fixture';
@@ -31,6 +32,7 @@ assert(d.sections.find((s) => s.id === 'GS')!.entries.some((e) => e.entryId === 
 assert(d.crate.some((c) => c.releaseId === release), "adding to a gig crates the track's record");
 const actions = deps.log.journal.filter((x) => x.id === 'G').map((x) => (x.body as { action: string }).action);
 assert(actions.includes('track-add') && actions.includes('crate-add'), `side effect journalled: ${actions}`);
+assert(factStamp(db, `crate:G:${release}`)?.at === at(3), "the crate fact carries the add's stamp, so an older removal is stale");
 
 r = apply({ type: 'entry.move', playlistId: 'G', entryId: 'E1', sectionId: 'GU', index: 0 }, 4);
 d = getPlaylist(db, 'G')!;

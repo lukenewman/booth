@@ -2,17 +2,21 @@ import type { Database } from 'bun:sqlite';
 import type { JournalMeta } from '$lib/server/backup/journal';
 import {
   addRelease, addTrack, createPlaylist, createSection, deletePlaylist, getPlaylist, isGigNow, isSmart,
-  moveEntry, removeCrateEntry, removeEntry, renamePlaylist, renameSection, reorderSections, reorderTracks,
+  moveEntry, parseTarget, removeCrateEntry, removeEntry, renamePlaylist, renameSection, reorderSections, reorderTracks,
   sectionOf, setPlaylistRule, setTargetMinutes, setVinylOnly, deleteSection,
 } from '$lib/server/library/playlists';
 import { ulid } from 'ulid';
 import { validateRule } from '$lib/smartRule';
+import { recordFact } from './facts';
 import { applied, missing, refused, type ApplyDeps, type ApplyResult } from './result';
 import type { PlaylistEdit } from './types';
 
 type Meta = Required<JournalMeta>;
 
 const SMART = 'smart playlists are read-only';
+const BAD_TARGET = 'targetMinutes must be a positive integer or null';
+/** The routes' rule (parseTarget), for edits that never passed through a route. */
+const validTarget = (minutes: unknown) => minutes === null || (minutes !== undefined && parseTarget(minutes) !== 'invalid');
 const playlistExists = (db: Database, id: string) => !!db.prepare(`SELECT 1 FROM playlist WHERE id = ?`).get(id);
 
 /** Crate row ids now on a playlist: take before a write, pass to journalNewCrateRows after. */
@@ -59,6 +63,7 @@ export function applyPlaylist(db: Database, body: PlaylistEdit, meta: Meta, deps
     if (playlistExists(db, body.playlistId)) return { status: 'stale', reason: 'playlist already exists' };
     const name = body.name.trim();
     if (!name) return refused('name required');
+    if (!validTarget(body.targetMinutes)) return refused(BAD_TARGET);
     let rule = null;
     if (body.rule !== null) {
       rule = validateRule(body.rule);
@@ -87,6 +92,8 @@ export function applyPlaylist(db: Database, body: PlaylistEdit, meta: Meta, deps
       return applied();
     }
     case 'playlist.target': {
+      // Same order as the route: a bad value is 400 before a smart playlist's 409.
+      if (!validTarget(body.minutes)) return refused(BAD_TARGET);
       if (smart) return refused(SMART, 409);
       const before = crateIds(db, body.playlistId);
       setTargetMinutes(db, body.playlistId, body.minutes);
@@ -153,6 +160,12 @@ export function applyPlaylist(db: Database, body: PlaylistEdit, meta: Meta, deps
         const e = getPlaylist(db, body.playlistId)!.sections.flatMap((s) => s.entries).find((x) => x.entryId === res.entryId)!;
         j(body.playlistId, { action: 'track-add', entryId: res.entryId, sectionId: e.sectionId, sectionName: res.sectionName, trackId: body.trackId, ...e.snapshot });
         journalNewCrateRows(db, body.playlistId, before, meta, deps);
+        // On a gig the add puts the record in the crate too. Stamp that fact, so
+        // an older crate removal arriving later is stale rather than undoing it.
+        const rel = (db.prepare(`SELECT release_id FROM track WHERE id = ?`).get(body.trackId) as { release_id: string | null }).release_id;
+        if (rel && isGigNow(db, body.playlistId)) {
+          recordFact(db, `crate:${body.playlistId}:${rel}`, meta);
+        }
       }
       return applied({ added: res.added, sectionName: res.sectionName });
     }
