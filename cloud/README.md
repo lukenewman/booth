@@ -26,9 +26,23 @@ bun scripts/cloud-dev.ts
 
 It listens on :8787, prints the data directory and the setup secret, and prints
 the commands to connect a desktop server, get a pairing code and claim it.
-Point it only at a throwaway desktop server (a copy of the library made with
-`sqlite3 ~/.booth/booth.db ".backup <scratch>/booth.db"`, and a scratch
-`BOOTH_SETTINGS_PATH`, so connecting doesn't write your real settings file).
+Point it only at a throwaway desktop server, never the one on :5173 or your
+real `~/.booth`:
+
+```bash
+sqlite3 ~/.booth/booth.db ".backup <scratch>/booth.db"   # never cp: the database is in WAL mode
+BOOTH_DB_PATH=<scratch>/booth.db \
+BOOTH_SETTINGS_PATH=<scratch>/settings.env \
+BOOTH_BACKUP_PATH=<scratch>/backups \
+BOOTH_LIBRARY_PATH=<scratch>/library \
+BOOTH_ARTWORK_PATH=<scratch>/artwork \
+BOOTH_SYNC_INTERVAL_MINUTES=0 \
+bunx --bun vite dev --port 5197
+```
+
+The scratch settings file keeps connecting from writing your real one; the
+scratch artwork folder keeps cover uploads and fetched art out of
+`~/.booth/artwork` (copy the real folder in first if you want covers to go up).
 
 Or run the server directly:
 
@@ -43,6 +57,7 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_SETUP_SECRET`: needed once, by the Mac, to claim a fresh server. Without it, setup is refused. Shorter than 32 characters and the server won't start.
 - `PORT`: default 8787.
 - `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`; plan 3 fills it).
+- `BOOTH_CLOUD_BEHIND_FLY=1`: only when it runs behind Fly's proxy. Then the rate limiter counts attempts by the `Fly-Client-IP` header, which Fly sets; otherwise by the connection's own address, since any client can send that header. `X-Forwarded-For` is never trusted.
 
 Type-check it with `bun run check:cloud` (`bun check` doesn't cover `cloud/`).
 Its tests run it in-process, with no ports: `bun verify scripts/verify-cloud-server.ts`,
@@ -55,22 +70,31 @@ There is one account per server. Every device has its own token, sent as
 only as SHA-256 hashes.
 
 1. **The Mac claims the server** with the setup secret (`POST /api/cloud/v1/setup`, done for you by the desktop's `POST /api/cloud/connect`). It gets the desktop token and eight recovery codes, shown once.
-2. **A phone pairs**: the Mac asks for a one-time code (`POST /api/cloud/v1/pair`, via the desktop's `POST /api/cloud/pair`, which also returns the address for a QR code). The phone claims it and gets its own token, plus the cookie.
+2. **A phone pairs**: the Mac asks for a one-time code (`POST /api/cloud/v1/pair`, via the desktop's `POST /api/cloud/pair`, which also returns the address for a QR code). The phone claims it and gets its own token as an HttpOnly cookie, out of reach of page scripts; a native app with no cookie jar sends `returnToken: true` to get it in the body as well.
 3. **A lost Mac recovers** with a recovery code (`POST /api/cloud/v1/recover`), which makes a new desktop token.
 
 Whose edit it is comes from the token, never from the request: a phone can't
 claim to be the Mac.
 
 The sign-in routes are rate limited (10 failed attempts a minute from one
-address, 60 overall, then 429). Cookie-signed writes from another site are
-refused (403 `cross_site`); bearer requests are exempt. Bodies are capped (JSON
+address; overall, 120 a minute for claiming a pairing code and 30 for setup and
+recovery; then 429). Requests from another site (by `Sec-Fetch-Site` or
+`Origin`) are refused with 403 `cross_site` on the sign-in routes, so a page
+elsewhere can't sign this browser in to a cloud of its choosing, and on
+cookie-signed writes; bearer requests are exempt from the latter. Static pages
+carry a Content-Security-Policy (the page's inline bootstrap script allowed by
+its hash, computed when the file is first served), `X-Content-Type-Options:
+nosniff` and `Referrer-Policy: same-origin`. Bodies are capped (JSON
 1 MiB, art 20 MiB, snapshot 1 GiB; over that, 413). Nothing a client sends
 (bodies, tokens, codes) is ever logged.
 
 ## Endpoints
 
-Every response carries `Booth-Api: 1`. Unauthenticated requests get 401
-`{ error: 'signed_out' }`.
+Every response carries `Booth-Api: 1`, and every answer under `/api/cloud/v1/`
+to a signed-in device carries `Booth-Migration` (the database version the
+cloud runs). Requests under `/api/` without a valid token get 401
+`{ error: 'signed_out' }`, except the sign-in routes (setup, recover, claiming
+a pairing code), which need none; static files need none either.
 
 Sync and account, under `/api/cloud/v1/`:
 
@@ -78,7 +102,7 @@ Sync and account, under `/api/cloud/v1/`:
 | --- | --- | --- |
 | `POST /setup` `{ secret, deviceName }` | anyone | → `{ token, recoveryCodes }`; 403 wrong secret, 409 already set up |
 | `POST /recover` `{ code, deviceName }` | anyone | → `{ token }` (a new desktop token); 403 |
-| `POST /pair/claim` `{ code, deviceName }` | anyone | → `{ token }` and the `booth_token` cookie (90 days; `Secure` over https); 403 |
+| `POST /pair/claim` `{ code, deviceName, returnToken? }` | anyone | → the `booth_token` cookie (90 days; `Secure` over https) and `{ ok: true }`, or `{ token }` with `returnToken: true`; 403 |
 | `POST /pair` | Mac | → `{ code, expiresAt }`; a new code replaces any unused one |
 | `GET /devices` | any device | → `{ devices }` |
 | `DELETE /devices/:id` | Mac | revoke a device; its open event streams close |
@@ -88,13 +112,13 @@ Sync and account, under `/api/cloud/v1/`:
 | `POST /artwork/check` `{ files: [{ name, size, mtimeMs }] }` | Mac | → `{ missing }` |
 | `PUT /artwork/:name` (bytes; `Booth-Mtime`) | Mac | → `{ ok }` |
 | `POST /edits` `{ entries: [{ at, body }] }` | Mac | → `{ results }`, one per entry (at most 500) |
-| `GET /edits?after=N` | Mac | → `{ entries: [{ id, at, origin, body }], latest }` |
+| `GET /edits?after=N` | Mac | → `{ entries: [{ id, at, origin, body }], latest }`. The Mac stops before an edit it can't read (it is older than the cloud) and pauses pulling while `Booth-Migration` differs from its own, so nothing is acknowledged past what it applied |
 | `POST /edits/ack` `{ through }` | Mac | → `{ ok }`; acknowledged edits older than 30 days are pruned |
 
 The phone app's own paths, the same as on the Mac:
 
 - **Library reads** (releases, tracks, artists and their details, track ids, membership, attention, genres, playlists, sync runs) answer like the Mac, through the read handlers the desktop routes use. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }`.
-- **Edits** (stars, notes, tempo, vetting, genres, colours, playlists, sections, entries, crate rows, settling findings) answer with the Mac's response shapes. Each is logged with the device's origin and applied as "the person did this here, now", so it wins on the cloud and when the Mac replays it. Edits are accepted and logged even before the first snapshot.
+- **Edits** (stars, notes, tempo, vetting, genres, colours, playlists, sections, entries, crate rows, settling findings) answer with the Mac's response shapes. Each is logged with the device's origin and applied as "the person did this here, now", so it wins on the cloud and when the Mac replays it. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }` and are not logged: there is nothing to apply them to or answer from. (The Mac's own edits, sent to `POST /api/cloud/v1/edits`, are logged even then and applied once the snapshot arrives.)
 - **What needs the Mac** (playback streams, recordings, takeover, hand-over, backups, renames, cover uploads, smart-playlist copies, syncs, settings, folders, Bandcamp, Discogs) answers 409 `{ error: 'needs_mac', message: 'This needs your Mac.' }`.
 - `GET /api/artwork/:name` serves the uploaded cover.
 - Anything else under `/api/` is 404. Other paths are static files from the public folder with an `index.html` fallback (404 with none).
@@ -102,7 +126,7 @@ The phone app's own paths, the same as on the Mac:
 ## The two databases
 
 - **`cloud.db`** (`cloud/store.ts`): the account, devices and token hashes, pairing and recovery codes, and the edit log with each edit's origin. The Mac's cursor into the log and its last acknowledgement live here.
-- **`library.db`** (`cloud/library.ts`): the latest snapshot, with `library.json` beside it naming its migration, when it arrived and which logged edits it already includes. A new snapshot is checked (integrity, migration, no triggers or views, size) beside the old one and swapped in only when good; logged edits after its marker are then applied again. Without its `library.json`, the file is treated as no snapshot.
+- **`library.db`** (`cloud/library.ts`): the latest snapshot, with `library.json` beside it naming its migration, when it arrived and which logged edits it already includes. A new snapshot is checked (integrity, migration, no triggers or views, size) beside the old one and swapped in only when good; logged edits after its marker are then applied again. `library.json` is written beside and renamed into place; without it, or with one that can't be read, the file is treated as no snapshot (the server still starts). Temp files left by a swap or an art upload cut short are swept at startup.
 
 ## What it may import
 
