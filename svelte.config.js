@@ -1,4 +1,7 @@
-import adapter from '@sveltejs/adapter-node';
+import adapterNode from '@sveltejs/adapter-node';
+import adapterStatic from '@sveltejs/adapter-static';
+
+const cloud = process.env.BOOTH_BUILD === 'cloud';
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
@@ -9,7 +12,11 @@ const config = {
 	kit: {
 		// adapter-node output is run under Bun (`bun start`), not Node: the DB
 		// layer imports bun:sqlite, which only the Bun runtime provides.
-		adapter: adapter()
+		// BOOTH_BUILD=cloud builds the phone app as a static single-page app
+		// for Booth Cloud to serve (cloud/public); the API routes aren't part of it.
+		adapter: cloud
+			? adapterStatic({ pages: 'cloud/public', assets: 'cloud/public', fallback: 'index.html', strict: false })
+			: adapterNode()
 	}
 };
 

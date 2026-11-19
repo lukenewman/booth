@@ -36,3 +36,6 @@ vite.config.ts.timestamp-*
 
 # Booth Cloud data when run with `bun cloud/server.ts` from the repo
 cloud-data/
+
+# Phone app build for Booth Cloud (bun run build:cloud)
+cloud/public/

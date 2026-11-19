@@ -12,6 +12,7 @@
   import { playlists } from '$lib/stores/playlists.svelte';
   import PlaylistPicker from '$lib/components/PlaylistPicker.svelte';
   import DiscogsOnboarding from '$lib/components/DiscogsOnboarding.svelte';
+  import { CLOUD } from '$lib/cloudMode';
 
   // Which shell to mount. Decided from the viewport, which is why SSR is off
   // for this route (see +page.ts) — the server cannot know it, and rendering
@@ -25,14 +26,20 @@
 
   onMount(() => {
     const mq = window.matchMedia('(max-width: 768px)');
-    isMobile = mq.matches;
-    const onShellChange = (e: MediaQueryListEvent) => (isMobile = e.matches);
+    // The cloud build is the phone app: always the mobile shell, whatever the viewport.
+    isMobile = CLOUD || mq.matches;
+    const onShellChange = (e: MediaQueryListEvent) => (isMobile = CLOUD || e.matches);
     mq.addEventListener('change', onShellChange);
 
     // Fire-and-forget setup probe — kept out of onMount's return path so the
     // teardown below resolves synchronously (Svelte's onMount can't accept
     // an async function that also returns a cleanup).
+    // The cloud has no Discogs setup to probe.
     void (async () => {
+      if (CLOUD) {
+        probed = true;
+        return;
+      }
       try {
         const res = await fetch('/api/setup/discogs');
         const data = await res.json().catch(() => ({}));
