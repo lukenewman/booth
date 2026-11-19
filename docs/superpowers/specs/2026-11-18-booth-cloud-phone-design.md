@@ -75,7 +75,7 @@ Two new kinds join the existing ones:
 2. It skips entries whose origin is itself.
 3. It applies each through the **same code path a local edit uses**, never by writing to the database directly. Managed copies get their usual queued tag writes. The entry lands in the laptop's history log with its origin.
 4. **Newest wins, per fact.** An entry applies only if its `at` is newer than the laptop's latest change to that same fact: this track's star, this release's vetting, this section's order. Otherwise it is skipped and the skip recorded.
-   Edits made on the laptop itself always apply there, even when a phone edit with a later clock time exists for that fact; the fact clock keeps the later of the two times.
+   Edits made on the laptop itself always apply there, even when a phone edit with a later clock time exists for that fact (a phone clock running fast). The laptop's edit is stamped just after the latest known change to that fact, so it is the newer one on the cloud too and wins on both sides.
 5. An entry whose target no longer exists (a forgotten track, a deleted playlist) is skipped and reported, never retried.
 6. It records the id of the last entry it handled.
 

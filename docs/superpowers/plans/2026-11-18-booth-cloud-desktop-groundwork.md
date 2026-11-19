@@ -18,7 +18,7 @@ Found while reading the code; Task 9 writes them into the spec.
 
 1. **Playlist edits are operations keyed by ids the originating device chooses, not copies of playlist-log entries.** The playlist log records consequences (a track-add plus the crate row a gig adds as a side effect, each with locally generated ids). Replaying consequences on another device would either skip side effects or duplicate them with different ids. So an edit says what the person did ("add track T to playlist P as entry E"), and every row it creates uses an id the originator chose: playlist, Unsorted section, section and entry ids. Crate rows are addressed by (playlist, release), which the schema already keeps unique. Annotation edits keep the history-log shape.
 2. **Covers (release and playlist) and copying a smart playlist are desktop-only in milestone 1.** A cover edit carries an image file, which needs the artwork transfer from plan 2. Copying a smart playlist is rare and creates many entries at once.
-3. **Edits made on the laptop always apply locally**, even if a phone edit with a later clock time exists for that fact. The person just did it on the laptop. The fact clock keeps the later of the two times, so the cloud still resolves conflicts the same way.
+3. **Edits made on the laptop always apply locally**, even if a phone edit with a later clock time exists for that fact. The person just did it on the laptop. The laptop's edit is stamped just after the latest known change to that fact (and to any entry a crate removal or section deletion carries with it), and that stamp is what it sends on, so it wins on both sides.
 
 ## Global Constraints
 
