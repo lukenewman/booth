@@ -55,6 +55,9 @@ const note = (db.prepare(`SELECT note FROM track WHERE id = ?`).get(t1) as { not
 assert(note === 'laptop', `newest note kept: ${note}`);
 const phoneEntries = deps.log.journal.filter((x) => x.origin === 'phone');
 assert(phoneEntries.length > 0 && phoneEntries.every((x) => phone.some((e) => e.at === x.at)), 'every phone log entry carries its own time');
+phone.forEach((e, i) => {
+  if (first[i].status === 'applied') assert(phoneEntries.some((x) => x.at === e.at), `applied phone edit ${i} journalled at its own time`);
+});
 
 // The same batch again: nothing changes.
 const before = dump(db);
@@ -71,6 +74,18 @@ applyEdit(other.db, remap({ at: at(100), origin: 'desktop', body: { type: 'track
 for (const e of [...phone].reverse()) applyEdit(other.db, remap(e), other.deps);
 const otherNote = (other.db.prepare(`SELECT note FROM track WHERE id = ?`).get(other.tracks[0]) as { note: string }).note;
 assert(otherNote === 'laptop', `reverse order, same winner: ${otherNote}`);
+
+// Two devices, neither local, same fact: the newer wins in either arrival order.
+for (const order of ['older first', 'newer first'] as const) {
+  const f = makeFixture();
+  const older: EditEntry = { at: f.at(200), origin: 'phone', body: { type: 'track.note', trackId: f.tracks[0], note: 'older' } };
+  const newer: EditEntry = { at: f.at(300), origin: 'web', body: { type: 'track.note', trackId: f.tracks[0], note: 'newer' } };
+  const seq = order === 'older first' ? [older, newer] : [newer, older];
+  const results = seq.map((e) => applyEdit(f.db, e, f.deps).status);
+  const n = (f.db.prepare(`SELECT note FROM track WHERE id = ?`).get(f.tracks[0]) as { note: string }).note;
+  assert(n === 'newer', `${order}: newest note wins, got ${n}`);
+  if (order === 'newer first') assert(results[1] === 'stale', `${order}: the older edit is stale: ${results}`);
+}
 
 const after = rowCounts();
 assert(after.tracks === counts.tracks && after.releases === counts.releases, 'no track or release row deleted');
