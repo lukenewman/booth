@@ -1,0 +1,27 @@
+# Booth Cloud on Fly. See cloud/DEPLOY.md. The app name and region are Luke's to choose.
+app = "booth-cloud-CHANGE-ME"
+primary_region = "CHANGE-ME"   # e.g. "lhr", "ewr", "sjc": pick the one nearest you
+
+[build]
+
+[env]
+  BOOTH_CLOUD_DATA = "/data"
+  BOOTH_CLOUD_BEHIND_FLY = "1"
+  PORT = "8787"
+
+[[mounts]]
+  source = "booth_cloud_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+# Sized against the real library: see "Memory" in cloud/DEPLOY.md.
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1

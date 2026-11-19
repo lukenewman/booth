@@ -709,13 +709,20 @@ export function createCloud(opts: {
 }
 
 if (import.meta.main) {
+  const behindFly = process.env.BOOTH_CLOUD_BEHIND_FLY === '1';
+  // Deployed, passkeys are bound to the pinned origin and the cross-site check compares against
+  // it; without one each request's own origin would be trusted, which only suits development.
+  if (behindFly && !process.env.BOOTH_CLOUD_ORIGIN) {
+    console.error('[cloud] refusing to start: BOOTH_CLOUD_ORIGIN is not set. Behind Fly it must be the public address, e.g. `fly secrets set BOOTH_CLOUD_ORIGIN=https://<app>.fly.dev` (see cloud/DEPLOY.md).');
+    process.exit(1);
+  }
   const dataDir = process.env.BOOTH_CLOUD_DATA ?? join(process.cwd(), 'cloud-data');
   const cloud = createCloud({
     dataDir,
     migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'),
     setupSecret: process.env.BOOTH_CLOUD_SETUP_SECRET || undefined,
     publicDir: process.env.BOOTH_CLOUD_PUBLIC ?? join(import.meta.dir, 'public'),
-    behindFly: process.env.BOOTH_CLOUD_BEHIND_FLY === '1',
+    behindFly,
     origin: process.env.BOOTH_CLOUD_ORIGIN || undefined,
     discogsToken: process.env.BOOTH_CLOUD_DISCOGS_TOKEN || undefined,
   });

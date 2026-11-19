@@ -1,0 +1,23 @@
+# Only the source the cloud and its phone app build from goes into the image.
+node_modules
+.svelte-kit
+build
+dist
+cloud-data
+cloud/public
+.superpowers
+.claude
+.github
+.git
+.booth
+*.db
+*.db-wal
+*.db-shm
+.env*
+.booth-settings.env
+recordings
+desktop
+site
+docs
+packaging
+.DS_Store

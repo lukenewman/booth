@@ -2,7 +2,8 @@
  * Run Booth Cloud locally on :8787 with a fresh data directory and a random
  * setup secret, for trying it against a throwaway desktop server. Nothing is
  * served at / (no phone pages yet). Ctrl-C stops it; the data directory is
- * left behind for poking at with sqlite3.
+ * left behind for poking at with sqlite3. Set BOOTH_CLOUD_DISCOGS_TOKEN
+ * (optional) to try Discogs search from the phone.
  *
  * Run: bun scripts/cloud-dev.ts
  */
@@ -16,13 +17,16 @@ const dataDir = mkdtempSync(join(tmpdir(), 'booth-cloud-dev-'));
 // 48 hex characters: above the cloud's 32-character minimum.
 const setupSecret = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
 
-const cloud = createCloud({ dataDir, migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'), setupSecret });
+// Optional: Booth Cloud's own Discogs token, so search and add/remove work locally too.
+const discogsToken = process.env.BOOTH_CLOUD_DISCOGS_TOKEN || undefined;
+const cloud = createCloud({ dataDir, migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'), setupSecret, discogsToken });
 // The same server settings as `bun cloud/server.ts`.
 const server = Bun.serve({ port, fetch: (req, srv) => cloud.fetch(req, srv), idleTimeout: 60, maxRequestBodySize: LIMITS.snapshot + 1024 * 1024 });
 
 console.log(`Booth Cloud on http://localhost:${port}
 data:         ${dataDir}
 setup secret: ${setupSecret}   (shown once; it is not saved anywhere)
+discogs:      ${discogsToken ? 'using BOOTH_CLOUD_DISCOGS_TOKEN' : 'off (set BOOTH_CLOUD_DISCOGS_TOKEN to search Discogs from the phone)'}
 
 Try it against a throwaway desktop server on :5197 (scratch library copy and
 scratch BOOTH_SETTINGS_PATH, never your real one):

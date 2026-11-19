@@ -1,0 +1,145 @@
+# Deploying Booth Cloud to Fly
+
+Booth Cloud runs as one small Fly machine with a 1 GB volume for its data. The
+repo carries the `Dockerfile`, `.dockerignore` and `fly.toml`; the guarded
+`scripts/deploy-cloud.sh` runs the cloud checks before anything is deployed.
+
+Deploy from the same commit the desktop app runs. The cloud only accepts
+snapshots from a Mac on the same database version (the latest migration), so a
+cloud ahead of or behind the Mac refuses snapshots until the two match.
+
+## First deploy
+
+1. **Install flyctl and log in.**
+
+   ```bash
+   brew install flyctl
+   fly auth login
+   ```
+
+2. **Choose the app name and region.** Edit `fly.toml`: replace
+   `booth-cloud-CHANGE-ME` with a name of your own (it becomes
+   `https://<app>.fly.dev`) and `primary_region` with the region nearest you
+   (`fly platform regions` lists them). Commit the change: the deploy script
+   only deploys a clean tree.
+
+3. **Create the app without deploying it.**
+
+   ```bash
+   fly launch --no-deploy --copy-config
+   ```
+
+   (or `fly apps create <app>` if you'd rather not go through `launch`). If
+   `launch` offers to add a database or tweak settings, say no.
+
+4. **Create the volume** in the same region:
+
+   ```bash
+   fly volumes create booth_cloud_data --size 1 --region <region>
+   ```
+
+5. **Set the secrets.** The setup secret is any 32+ random characters
+   (`openssl rand -hex 24` makes one); keep it until step 7. The origin must be
+   the exact public address, with no trailing slash or path: behind Fly the
+   server refuses to start without it, since passkeys and the cross-site check
+   are pinned to it. The Discogs token is optional; with it the phone can
+   search Discogs and add or remove records while the Mac is away.
+
+   ```bash
+   fly secrets set \
+     BOOTH_CLOUD_SETUP_SECRET=<32+ random chars> \
+     BOOTH_CLOUD_ORIGIN=https://<app>.fly.dev \
+     BOOTH_CLOUD_DISCOGS_TOKEN=<token>
+   ```
+
+6. **Deploy.**
+
+   ```bash
+   scripts/deploy-cloud.sh --deploy
+   ```
+
+   It refuses unless you're on `main` with a clean tree, prints the commit and
+   the latest migration, runs `bun run check:cloud` and each cloud verify
+   script, then asks you to type `deploy` before it runs `fly deploy`. Without
+   `--deploy` it runs the same checks and prints the command instead.
+
+7. **Connect the Mac.** In Booth on the Mac: Sources → Booth Cloud, enter
+   `https://<app>.fly.dev` and the setup secret. **Save the recovery codes it
+   shows** (once only) somewhere safe, such as your password manager: they're
+   the way back in if the Mac's token is lost.
+
+8. **Remove the setup secret.** Setup is one-time; once the Mac is connected
+   the secret has no further use and shouldn't sit around:
+
+   ```bash
+   fly secrets unset BOOTH_CLOUD_SETUP_SECRET
+   ```
+
+9. **Add a phone.** In the same Booth Cloud panel, add a phone and scan the
+   code with it. On the phone, save a passkey when it offers.
+
+## Updating
+
+Deploy again from the commit the Mac runs, usually right after updating the
+desktop app:
+
+```bash
+git checkout main && git pull   # the commit the Mac's build came from
+scripts/deploy-cloud.sh --deploy
+```
+
+Until both sides match, the cloud refuses the Mac's snapshots and the Mac
+reports that Booth Cloud needs updating. Edits on both sides wait in their
+queues meanwhile and go through once the versions match.
+
+## Memory
+
+A snapshot is held in memory twice at once while it's taken in: the compressed
+upload and its decompressed copy (which is then written to the volume and
+checked there). Measured on 2026-11-19:
+
+| | size |
+|---|---|
+| the library database (`~/.booth/booth.db`) | 44.0 MB (43,974,656 bytes) |
+| a consistent copy of it | 42 MB |
+| that copy gzipped | 9.0 MB (8,979,507 bytes) |
+
+So a snapshot today peaks at roughly 9 + 42 ≈ 51 MB on top of the server's own
+baseline (Bun plus the open library, well under 100 MB): around 150 MB in all.
+1 GB leaves room for the library to grow several times over before the
+machine needs resizing; 512 MB would likely do today, but the difference in
+cost is small and a snapshot that runs out of memory would leave the phone on
+a stale copy. If the library ever approaches a few hundred MB, raise `memory`
+in `fly.toml` (the server's own caps, 1 GiB compressed and 2 GiB decompressed,
+are far above what the machine could hold).
+
+## Costs
+
+Roughly $2–4 a month: one shared-CPU machine with 1 GB of memory, which stops
+when nothing has talked to it for a while (`auto_stop_machines`) and starts
+again on the next request, plus a 1 GB volume (cents a month). The Mac syncs
+every ten seconds while it's awake, so the machine runs whenever the Mac is
+awake or the phone is in use, and stops overnight. Check Fly's pricing page
+for current rates.
+
+## Backups
+
+Fly takes daily snapshots of the volume and keeps them for a few days
+(`fly volumes snapshots list <volume id>`; `fly volumes list` shows the id).
+The Mac is the source of truth anyway: if the volume is lost, create a new
+one, deploy, and connect the Mac again with a fresh setup secret. The only
+thing the cloud holds that the Mac doesn't is phone edits made since the
+Mac's last pull.
+
+## Trying the image locally
+
+```bash
+docker build -t booth-cloud-local .
+docker run --rm -p 8788:8787 -v <scratch dir>:/data \
+  -e BOOTH_CLOUD_SETUP_SECRET=<32+ chars> -e BOOTH_CLOUD_BEHIND_FLY=0 \
+  booth-cloud-local
+```
+
+The image's own default is `BOOTH_CLOUD_BEHIND_FLY=1`, so run as-is without
+`BOOTH_CLOUD_ORIGIN` it refuses to start, as it would on Fly. Remove the image
+afterwards with `docker rmi booth-cloud-local`.
