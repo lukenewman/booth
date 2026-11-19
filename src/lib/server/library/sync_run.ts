@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { ulid } from 'ulid';
 import { runMigrations } from '../db/migrate';
 import { withLibraryLock } from './lock';
+import { parseSyncRunRow } from './sync_history';
 import { collate, type CollateSummary } from './collate';
 import type { FileScanSummary } from './fileList';
 import { refreshFindings, type FindingsSummary } from './findings';
@@ -26,6 +27,8 @@ import {
   startBackgroundAnalysis,
   type AnalysisCounts,
 } from '../analysis/run';
+
+export { listSyncRuns } from './sync_history';
 
 /**
  * What lands in `sync_run.summary`: the collate counts plus, for file-backed
@@ -304,30 +307,6 @@ function recordAnalysisOutcome(db: Database, runId: string, counts: AnalysisCoun
   db.prepare(`UPDATE sync_run SET summary = ? WHERE id = ?`).run(JSON.stringify(summary), runId);
 }
 
-export function listSyncRuns(
-  db: Database,
-  sourceId: string,
-  limit = 20,
-): SyncRunRow[] {
-  const rows = db
-    .prepare(
-      `SELECT id, source, started_at, finished_at, summary, error
-         FROM sync_run
-        WHERE source = ?
-        ORDER BY started_at DESC
-        LIMIT ?`,
-    )
-    .all(sourceId, limit) as Array<{
-      id: string;
-      source: string;
-      started_at: string;
-      finished_at: string | null;
-      summary: string | null;
-      error: string | null;
-    }>;
-  return rows.map(parseRow);
-}
-
 /**
  * The input provenance recorded by the most recent prior run of this source
  * that got far enough to write a summary. Excludes `exceptId` so the in-flight
@@ -361,25 +340,7 @@ function loadSyncRun(db: Database, id: string): SyncRunRow {
       summary: string | null;
       error: string | null;
     };
-  return parseRow(row);
-}
-
-function parseRow(row: {
-  id: string;
-  source: string;
-  started_at: string;
-  finished_at: string | null;
-  summary: string | null;
-  error: string | null;
-}): SyncRunRow {
-  return {
-    id: row.id,
-    source: row.source,
-    started_at: row.started_at,
-    finished_at: row.finished_at,
-    summary: row.summary ? (JSON.parse(row.summary) as SyncRunSummary) : null,
-    error: row.error,
-  };
+  return parseSyncRunRow(row);
 }
 
 /**

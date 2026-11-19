@@ -1,13 +1,9 @@
 import type { Database } from 'bun:sqlite';
 import type { EntityKind } from '../sources/types';
 import { DEFAULT_SORT, type SortKey } from '$lib/types';
-import { listSources } from '../sources/registry';
-import { isPlayable } from '../sources/types';
+import { PLAYABLE_SOURCE_IDS } from './playableSources';
 
-// Computed once at module load — source registry is static.
-const playableSources = new Set(
-  listSources().filter(isPlayable).map((s) => s.id),
-);
+const playableSources = PLAYABLE_SOURCE_IDS;
 
 /**
  * Tracks whose local file is known to be missing. canPlay used to come only

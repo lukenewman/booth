@@ -1,0 +1,106 @@
+/**
+ * Booth Cloud runs the library read queries and the edit applier on a server
+ * with no music, no Music.app and no drives. Load-bearing claim: nothing those
+ * modules import at runtime can scan a disk, write a file, run a sync or open
+ * the real database. A link to any of that would let the cloud conclude a
+ * library had vanished. Type-only imports are erased and don't count.
+ *
+ * Also checks the playable-sources constant against the adapters, since the
+ * queries no longer ask the registry.
+ *
+ * Run: bun verify scripts/verify-cloud-safe-imports.ts
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { PLAYABLE_SOURCE_IDS } from '../src/lib/server/library/playableSources';
+
+function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
+function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
+
+const root = process.cwd();
+
+/** Modules the cloud may import. Later tasks append to this list. */
+const CLOUD_SAFE_MODULES = [
+  'src/lib/server/library/queries.ts',
+  'src/lib/server/library/playlists.ts',
+  'src/lib/server/library/findings.ts',
+  'src/lib/server/library/annotations.ts',
+  'src/lib/server/library/sync_history.ts',
+  'src/lib/server/genres/colors.ts',
+  'src/lib/server/genres/manual.ts',
+];
+
+const FORBIDDEN_EXTERNAL = new Set([
+  'fs', 'node:fs', 'fs/promises', 'node:fs/promises', 'child_process', 'node:child_process',
+  'taglib-wasm', 'music-metadata', '$env/dynamic/private', '@sveltejs/kit',
+]);
+const FORBIDDEN_FILES = [
+  'src/lib/server/db/index.ts',
+  'src/lib/server/env.ts',
+  'src/lib/server/sources/registry.ts',
+];
+const FORBIDDEN_DIRS = [
+  'src/lib/server/sources/local/', 'src/lib/server/sources/discogs/', 'src/lib/server/takeover/',
+  'src/lib/server/handover/', 'src/lib/server/analysis/', 'src/lib/server/recording/', 'src/lib/server/backup/',
+];
+
+function resolveSpec(from: string, spec: string): string {
+  let p: string;
+  if (spec.startsWith('$lib/')) p = resolve(root, 'src/lib', spec.slice(5));
+  else if (spec.startsWith('.')) p = resolve(dirname(from), spec);
+  else return `EXT:${spec}`;
+  for (const c of [p, `${p}.ts`, join(p, 'index.ts'), p.replace(/\.js$/, '.ts')]) {
+    if (existsSync(c) && c.endsWith('.ts')) return c;
+  }
+  fail(`cannot resolve ${spec} from ${from}`);
+}
+
+/** Runtime imports only: `import type` and `export type` lines are skipped. */
+function runtimeImports(file: string): string[] {
+  const src = readFileSync(file, 'utf8');
+  const out: string[] = [];
+  const re = /^\s*(?:import|export)\s+(type\s+)?(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/gm;
+  for (const m of src.matchAll(re)) if (!m[1]) out.push(resolveSpec(file, m[2]));
+  for (const m of src.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push(resolveSpec(file, m[1]));
+  return out;
+}
+
+/** Walk the graph from one entry; return the first forbidden chain found. */
+function findForbidden(entry: string): string[] | null {
+  const parent = new Map<string, string | null>([[entry, null]]);
+  const queue = [entry];
+  while (queue.length) {
+    const f = queue.shift()!;
+    const rel = f.startsWith('EXT:') ? f : f.replace(`${root}/`, '');
+    const bad = f.startsWith('EXT:')
+      ? FORBIDDEN_EXTERNAL.has(f.slice(4))
+      : FORBIDDEN_FILES.includes(rel) || FORBIDDEN_DIRS.some((d) => rel.startsWith(d));
+    if (bad) {
+      const chain: string[] = [];
+      for (let c: string | null = f; c; c = parent.get(c) ?? null) chain.unshift(c.replace(`${root}/`, ''));
+      return chain;
+    }
+    if (f.startsWith('EXT:')) continue;
+    for (const d of runtimeImports(f)) if (!parent.has(d)) { parent.set(d, f); queue.push(d); }
+  }
+  return null;
+}
+
+for (const m of CLOUD_SAFE_MODULES) {
+  const chain = findForbidden(resolve(root, m));
+  assert(!chain, `${m} reaches disk code: ${chain?.join(' → ')}`);
+}
+
+// The constant must match the adapters that implement streaming.
+const sourcesDir = resolve(root, 'src/lib/server/sources');
+const streaming = readdirSync(sourcesDir, { withFileTypes: true })
+  .filter((d) => d.isDirectory() && existsSync(join(sourcesDir, d.name, 'index.ts')))
+  .filter((d) => /resolveTrackStream\s*\(/.test(readFileSync(join(sourcesDir, d.name, 'index.ts'), 'utf8')))
+  .map((d) => d.name)
+  .sort();
+assert(
+  JSON.stringify([...PLAYABLE_SOURCE_IDS].sort()) === JSON.stringify(streaming),
+  `PLAYABLE_SOURCE_IDS ${[...PLAYABLE_SOURCE_IDS]} != adapters that stream ${streaming}`,
+);
+
+console.log(`OK: ${CLOUD_SAFE_MODULES.length} cloud-safe modules reach no disk code; playable sources match`);

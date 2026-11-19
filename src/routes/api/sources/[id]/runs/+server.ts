@@ -1,7 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getSource } from '$lib/server/sources/registry';
-import { listSyncRuns } from '$lib/server/library/sync_run';
+import { listSyncRuns } from '$lib/server/library/sync_history';
 import { getDb } from '$lib/server/db';
 
 export const GET: RequestHandler = async ({ params, url }) => {
