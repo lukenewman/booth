@@ -33,3 +33,6 @@ vite.config.ts.timestamp-*
 
 # Packaged Mac zips (packaging/build-mac.sh)
 /dist
+
+# Booth Cloud data when run with `bun cloud/server.ts` from the repo
+cloud-data/

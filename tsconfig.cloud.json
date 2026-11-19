@@ -1,0 +1,4 @@
+{
+	"extends": "./tsconfig.json",
+	"include": ["cloud/**/*.ts", "scripts/cloud-dev.ts", ".svelte-kit/ambient.d.ts", "src/app.d.ts"]
+}

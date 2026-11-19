@@ -180,6 +180,15 @@ src/
         playlists.ts                          per-kind edits: playlists, sections, entries, crate rows
         findings.ts                           per-kind edits: settling a finding by decision
         live.ts                               the desktop's real logs, file queue and Discogs sync; desktop only
+        validate.ts                           checks an edit body from another device before it is logged or applied
+      api/
+        reads.ts                              the library read handlers the desktop routes and Booth Cloud share
+      cloud/                                  the Mac's side of Booth Cloud (runs on the Mac, not the server)
+        config.ts                             the configured cloud (BOOTH_CLOUD_URL / BOOTH_CLOUD_TOKEN), or none
+        outbox.ts                             cloud_outbox and cloud_state: edits waiting for the cloud, the cursor
+        queue.ts                              queueForCloud: an applied local edit into the outbox, only when a cloud is configured
+        sync.ts                               the sync loop's logic, with its dependencies injected (tested in-process)
+        live.ts                               the loop wired to the real database, network and art folder; the 10 s timer
     stores/
       session.svelte.ts                       in-memory session log (entries, count, last)
       toast.svelte.ts                         toast queue with auto-dismiss + retry actions
@@ -229,6 +238,17 @@ src/
         [trackId]/+server.ts                  GET → resolves a track's playable source via resolveTrackStream; 302 for {kind:'redirect'}, HTTP-range file stream (206/416) for {kind:'file'}; 404 when no source resolves
       artwork/
         [filename]/+server.ts                 GET → serves cached cover art from ~/.booth/artwork/ (path-traversal-guarded, immutable cache)
+      cloud/
+        connect/+server.ts                    POST { url, setupSecret } → claim a Booth Cloud, save the token, start syncing; returns the recovery codes once. DELETE → disconnect
+        status/+server.ts                     GET → this Mac's sync state and the cloud's /status (never the token)
+        pair/+server.ts                       POST → a one-time pairing code and the address for its QR code
+cloud/                                        Booth Cloud, the server (plain Bun; see cloud/README.md)
+  server.ts                                   createCloud: auth, sync endpoints, the phone's reads and edits at the desktop's paths; `bun cloud/server.ts` runs it
+  store.ts                                    cloud.db: the account, devices and token hashes, pairing and recovery codes, the edit log
+  library.ts                                  library.db: the latest snapshot, checked and swapped in, with logged edits applied on top
+  editRoutes.ts                               the phone's edit endpoints turned into edit bodies, answered in the desktop's shapes
+scripts/
+  cloud-dev.ts                                runs Booth Cloud on :8787 with a scratch data directory and a random setup secret, for trying by hand
 docs/
   CONTEXT.md                                  ← this file (deferred work lives in Linear; see ## Backlog below)
   superpowers/
@@ -616,6 +636,21 @@ Specs: `docs/superpowers/specs/2026-11-18-booth-cloud-phone-design.md`; plan: `d
 - **A `discogs.changed` edit triggers a Discogs sync**, and the sync can remove a release that has left the Discogs collection, with its stars and playlist rows by cascade. That is the one indirect exception to "applying an edit never deletes a release": Discogs is the truth, the same as when the desktop's own sync notices the removal.
 - **Dropping a record on a plain playlist now applies one edit per track, not one transaction.** A failure partway through leaves the earlier tracks added.
 - **Verified end to end** by `scripts/verify-edit-replay.ts`: a phone session applied once, again (no change, no new log entries), with gone targets skipped; and two non-desktop edits to one fact applied in both arrival orders (same winner, the older one stale).
+
+### Booth Cloud (BOO-120, BOO-121, BOO-122, BOO-123)
+Plan: `docs/superpowers/plans/2026-11-18-booth-cloud-service-and-sync.md`; how to run it and its endpoints: `cloud/README.md`. A server that holds a copy of the library and a log of edits so the phone works while the Mac sleeps, and the Mac's sync loop that keeps it in step. It runs locally only; nothing is deployed yet.
+- **The server is separate code, in `cloud/`, plain Bun.** It faces the internet and has no music files, so it must not carry the desktop's disk code: it imports only the cloud-safe modules (read queries, the applier, the shared read handlers in `api/reads.ts`, the edit-body validator), checked file by file by `verify-cloud-safe-imports`. Keeping the boundary that tight also lets `cloud/` move to a private repo later (BOO-131). It answers the phone at the desktop's own `/api/...` paths with the desktop's response shapes, so one phone interface works against either; sync and account live under `/api/cloud/v1/`, with `Booth-Api: 1` on every response as the contract's version.
+- **Who made an edit comes from the token, never the request.** Each device has its own token (stored only as a SHA-256 hash); a phone can't claim to be the Mac. Only the Mac's token can send snapshots and art, pull and acknowledge edits, make pairing codes or revoke devices.
+- **The cloud is never "local".** Its applier's local origin is `'cloud'`, which no edit carries, so the Mac's edits replayed there go through newest-wins like any other device's, and both copies reach the same answer whatever order edits arrive in. A person's own tap on the cloud's endpoints is the exception, as on the Mac: it always applies, stamped just past any newer change it overrides, and is logged with that stamp so the Mac judges it the same way.
+- **Snapshots carry everything bulk; edits carry what people do.** A sync, a takeover or a hand-over changes thousands of rows that no edit describes, so the Mac uploads the whole database (VACUUM INTO, gzipped off the main thread) when it changed: at most once a minute, or 15 s after applying phone edits. Each snapshot says which logged edits it already includes (the Mac's cursor); the cloud checks the new file beside the old one (integrity, migration, no triggers or views, size), swaps it in, and applies again every logged edit after that mark, so a phone edit made during the upload isn't lost. `library.json` beside the copy records that mark; a copy without it counts as no snapshot.
+- **Versions must match.** A snapshot from a different migration is refused with 409 and the cloud keeps the copy it has: its read code expects its own schema. The Mac then holds off for that migration and tries again every 30 minutes, since the cloud may have been updated without Booth restarting.
+- **The outbox and the 10-second loop.** With a cloud configured, every edit `applyEdit` applies on the Mac is queued in `cloud_outbox` (migration 029) with the stamp it was applied with, best effort like the history logs (a dropped one is healed by the next snapshot). Every 10 s while awake the loop sends the outbox in order (byte-budgeted under the cloud's JSON cap), pulls other devices' edits after its cursor and applies them through `applyEdit` with the real dependencies (so managed files get their tag writes) but not back into the outbox, acknowledges them, then sends a snapshot and any art the cloud lacks. One bad edit is logged and skipped rather than stalling the cursor. Polling rather than a push channel because it survives sleeps without bookkeeping: a 2 s timer checks whether a tick is due, so a Mac waking from sleep syncs within seconds. Nothing at all runs without a cloud configured: no outbox rows, no timers, no network.
+- **Change detection is `total_changes()`.** It counts every row written on the Mac's one connection, edits, syncs and imports alike, for free. It is per connection, so the marker lives in memory: the first tick after a restart always pushes once.
+- **Art goes by manifest** (name, size, modified time), not by name alone, because a hand-set cover keeps its file name when replaced. An unchanged art folder costs no request; the list goes up in slices.
+- **Before the first snapshot, library reads answer 503 `waiting_for_mac`.** Edits are still accepted and logged, and land once a snapshot arrives. An empty library would look like everything had been deleted.
+- **Claiming a fresh server needs a setup secret set on it** (`BOOTH_CLOUD_SETUP_SECRET`, at least 32 characters), or whoever reached it first would own it. The Mac connects with it once (`POST /api/cloud/connect`) and gets its token, saved to the settings file as `BOOTH_CLOUD_URL` / `BOOTH_CLOUD_TOKEN`, and eight recovery codes, shown once and never stored. Phones pair with a one-time code from the Mac. Sign-in routes are rate limited, cookie-signed writes from other sites are refused, bodies are capped, and nothing a client sends is logged.
+- **Verified** in-process by `verify-cloud-store`, `verify-cloud-library`, `verify-cloud-server`, `verify-cloud-outbox`, `verify-cloud-sync` and `verify-cloud-e2e` (the spec's behaviours: phone, cloud and Mac together, including a Mac asleep for days), and once by hand (2026-11-19) with `scripts/cloud-dev.ts` and a throwaway desktop server on a copy of the real library: connect, snapshot and all 1,248 covers up, pair, a phone star on the Mac within seconds, a Mac star on the cloud within one tick. `bun run check:cloud` type-checks `cloud/`, which `bun check` doesn't cover.
+- **Deferred to plan 3 (BOO-124):** the phone interface in cloud mode, with its sign-in and pairing page and a sync status line; passkeys; Discogs from the cloud; deploying to Fly; a login-CSRF check (Origin) on pairing and claiming; trusting `fly-client-ip` for rate limiting only when configured as behind Fly (today any client can set it, and the overall cap can block pairing for everyone for a minute).
 
 ## Data model
 
