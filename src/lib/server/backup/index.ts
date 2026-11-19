@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { homedir } from 'os';
 import { join } from 'path';
 import { env } from '$lib/server/env';
-import { appendEvent, type AnnotationEvent } from './journal';
+import { appendEvent, type AnnotationEvent, type JournalMeta } from './journal';
 import { snapshotDb, newestSnapshotMtime, shouldSnapshot } from './snapshot';
 import { appendPlaylistEvent, baselineFromDetail, type PlaylistEventBody } from './playlistJournal';
 import { getPlaylist, listPlaylists, unsortedSectionId } from '$lib/server/library/playlists';
@@ -32,14 +32,15 @@ export function playlistJournalPath(): string {
  * write succeeds (for `delete`, before it — the name is gone afterwards).
  * Best-effort like recordAnnotation: a failed append never fails the request.
  */
-export function recordPlaylistEvent(db: Database, playlistId: string, body: PlaylistEventBody): void {
+export function recordPlaylistEvent(db: Database, playlistId: string, body: PlaylistEventBody, meta?: JournalMeta): void {
   try {
     const row = db.prepare(`SELECT name FROM playlist WHERE id = ?`).get(playlistId) as { name: string } | undefined;
     appendPlaylistEvent(playlistJournalPath(), {
-      at: new Date().toISOString(),
+      at: meta?.at ?? new Date().toISOString(),
       playlistId,
       playlistName: row?.name ?? '(unknown)',
       unsortedId: row ? unsortedSectionId(db, playlistId) : '',
+      ...(meta?.origin ? { origin: meta.origin } : {}),
       ...body,
     });
   } catch (e) {
@@ -57,10 +58,10 @@ export function crateEntryIds(db: Database, playlistId: string): Set<string> {
  * effect (a sketched track's record, or the backfill when a playlist becomes a
  * gig), so replay never has to re-derive them.
  */
-export function recordNewCrateRows(db: Database, playlistId: string, before: Set<string>): void {
+export function recordNewCrateRows(db: Database, playlistId: string, before: Set<string>, meta?: JournalMeta): void {
   for (const c of getPlaylist(db, playlistId)?.crate ?? []) {
     if (before.has(c.entryId) || !c.releaseId) continue;
-    recordPlaylistEvent(db, playlistId, { action: 'crate-add', entryId: c.entryId, releaseId: c.releaseId, artist: c.artist, title: c.title, year: c.year });
+    recordPlaylistEvent(db, playlistId, { action: 'crate-add', entryId: c.entryId, releaseId: c.releaseId, artist: c.artist, title: c.title, year: c.year }, meta);
   }
 }
 
@@ -100,6 +101,7 @@ export function recordAnnotation(
   id: string,
   action: AnnotationEvent['action'],
   value: string | null,
+  meta?: JournalMeta,
 ): void {
   try {
     const row =
@@ -120,7 +122,7 @@ export function recordAnnotation(
             .get(id) as { artist: string; title: string; album: string | null } | undefined);
 
     appendEvent(journalPath(), {
-      at: new Date().toISOString(),
+      at: meta?.at ?? new Date().toISOString(),
       kind,
       id,
       action,
@@ -128,6 +130,7 @@ export function recordAnnotation(
       artist: row?.artist ?? '(unknown)',
       title: row?.title ?? '(unknown)',
       album: row?.album ?? null,
+      ...(meta?.origin ? { origin: meta.origin } : {}),
     });
   } catch (e) {
     console.warn('[backup] journal append failed:', e);
@@ -135,10 +138,10 @@ export function recordAnnotation(
 }
 
 /** Colour pins are hand-made; journal them like stars. `id` and `title` are the style name. */
-export function recordStyleColor(style: string, slot: number | null): void {
+export function recordStyleColor(style: string, slot: number | null, meta?: JournalMeta): void {
   try {
     appendEvent(journalPath(), {
-      at: new Date().toISOString(),
+      at: meta?.at ?? new Date().toISOString(),
       kind: 'style',
       id: style,
       action: 'color',
@@ -146,6 +149,7 @@ export function recordStyleColor(style: string, slot: number | null): void {
       artist: '',
       title: style,
       album: null,
+      ...(meta?.origin ? { origin: meta.origin } : {}),
     });
   } catch (e) {
     console.warn('[backup] journal append failed:', e);

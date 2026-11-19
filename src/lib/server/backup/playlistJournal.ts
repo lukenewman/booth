@@ -29,7 +29,7 @@ export type PlaylistEventBody =
   | { action: 'track-remove'; entryId: string }
   | { action: 'crate-add'; entryId: string; releaseId: string; artist: string; title: string; year: number | null }
   | { action: 'crate-remove'; entryId: string };
-export type PlaylistEvent = { at: string; playlistId: string; playlistName: string; unsortedId: string } & PlaylistEventBody;
+export type PlaylistEvent = { at: string; playlistId: string; playlistName: string; unsortedId: string; origin?: string } & PlaylistEventBody;
 export interface ReplayedEntry { entryId: string; trackId: string | null; artist: string; title: string; album: string | null; position: string | null }
 export interface ReplayedSection { id: string; name: string; isUnsorted: boolean; entryIds: string[] }
 export interface ReplayedCrate { entryId: string; releaseId: string | null; artist: string; title: string; year: number | null }

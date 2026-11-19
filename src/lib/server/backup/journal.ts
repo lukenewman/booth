@@ -33,6 +33,17 @@ export interface AnnotationEvent {
   artist: string;
   title: string;
   album: string | null;
+  /**
+   * Where the edit was made: 'desktop', 'phone', 'web', later a device name.
+   * Absent on entries written before Booth Cloud, which were all desktop.
+   */
+  origin?: string;
+}
+
+/** When and where an entry's edit happened, when the caller knows better than "now, here". */
+export interface JournalMeta {
+  at?: string;
+  origin?: string;
 }
 
 export interface ReplayResult {
