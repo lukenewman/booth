@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto, replaceState } from '$app/navigation';
+  import { savePasskey } from '$lib/cloud/passkeys';
 
   /** Claims the pairing code in the link the Mac showed, then lets the app load. */
   type Phase = 'claiming' | 'paired' | 'expired' | 'too_many' | 'offline' | 'server';
@@ -48,19 +49,37 @@
   });
 
   const enter = () => goto('/', { replaceState: true });
+
+  /** Saving a passkey after pairing is optional: either way the phone can go on into the app. */
+  let passkey = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  async function save() {
+    passkey = 'saving';
+    passkey = (await savePasskey()) ? 'saved' : 'failed';
+  }
 </script>
 
 {#if phase === 'paired'}
   <main class="cloud-screen">
     <h1>Booth</h1>
     <p>This phone is connected to your library.</p>
-    <!-- Task 4 makes this "Save a passkey for next time"; for now it just goes on. -->
-    <button class="primary" onclick={enter}>Continue</button>
+    {#if passkey === 'saved'}
+      <p role="status">Saved. Next time, sign in with your passkey.</p>
+    {:else}
+      <button class="primary" onclick={save} disabled={passkey === 'saving'}>{passkey === 'saving' ? 'Saving…' : 'Save a passkey for next time'}</button>
+      {#if passkey === 'failed'}
+        <p role="alert">This browser can’t save a passkey; you can pair again from your Mac.</p>
+      {/if}
+    {/if}
+    <button class={passkey === 'saved' ? 'primary' : 'secondary'} onclick={enter}>Continue</button>
+    <p class="how">On your Mac: Booth → Sources → Booth Cloud → Add a phone.</p>
   </main>
 {:else if phase === 'claiming'}
   <main class="cloud-screen"><p class="dim">Connecting…</p></main>
 {:else}
-  <main class="cloud-screen"><p>{MESSAGES[phase]}</p></main>
+  <main class="cloud-screen">
+    <p>{MESSAGES[phase]}</p>
+    <p class="how">On your Mac: Booth → Sources → Booth Cloud → Add a phone.</p>
+  </main>
 {/if}
 
 <style>
@@ -73,9 +92,12 @@
   h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
   p { margin: 0; font-size: 15px; line-height: 1.45; }
   .dim { color: var(--text-muted); }
-  .primary {
+  .how { color: var(--text-muted); }
+  .primary, .secondary {
     margin-top: 8px; min-height: 44px; border-radius: 8px;
-    background: var(--accent-bg); border: 1px solid var(--accent-border);
     color: var(--text); font-size: 15px; cursor: pointer;
   }
+  .primary { background: var(--accent-bg); border: 1px solid var(--accent-border); }
+  .secondary { background: none; border: 1px solid var(--border-strong); }
+  .primary:disabled { opacity: 0.6; cursor: default; }
 </style>

@@ -273,7 +273,11 @@ export function createCloud(opts: {
     return json(200, returnToken === true ? { token } : { ok: true }, { 'set-cookie': `booth_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7776000${secure}` });
   }
 
-  const passkeyRefused = () => json(403, { error: 'passkey_refused' });
+  /** A refusal, logged with a fixed reason only: never the credential id, the challenge or anything the caller sent. */
+  const passkeyRefused = (reason?: string) => {
+    if (reason) console.warn(`[cloud] ${reason}`);
+    return json(403, { error: 'passkey_refused' });
+  };
 
   /** Sign in with a passkey: the challenge is spent before checking, and the library's errors (which quote challenges) are never logged. */
   async function passkeyLogin(req: Request, url: URL, b: any): Promise<Response> {
@@ -286,12 +290,13 @@ export function createCloud(opts: {
     }
     const challenge = typeof b?.challengeId === 'string' ? challenges.take(`login:${b.challengeId}`) : null;
     const credential = b?.credential;
-    if (!challenge || typeof credential?.id !== 'string') return passkeyRefused();
+    if (!challenge) return passkeyRefused('passkey sign-in refused: no or expired challenge');
+    if (typeof credential?.id !== 'string') return passkeyRefused('passkey sign-in refused: no credential');
     const passkey = store.passkeyById(credential.id);
-    if (!passkey) return passkeyRefused();
+    if (!passkey) return passkeyRefused('passkey sign-in refused: unknown or revoked passkey');
     // A discoverable credential names its user: it must be the device the passkey belongs to.
     const handle = credential.response?.userHandle;
-    if (handle !== undefined && handle !== null && handle !== Buffer.from(passkey.deviceId).toString('base64url')) return passkeyRefused();
+    if (handle !== undefined && handle !== null && handle !== Buffer.from(passkey.deviceId).toString('base64url')) return passkeyRefused('passkey sign-in refused: user handle mismatch');
     let newCounter: number;
     try {
       const v = await verifyAuthenticationResponse({
@@ -302,8 +307,7 @@ export function createCloud(opts: {
       newCounter = v.authenticationInfo.newCounter;
     } catch {
       // A fixed reason only: the library's messages quote the challenge.
-      console.warn('[cloud] passkey sign-in refused: verification failed');
-      return passkeyRefused();
+      return passkeyRefused('passkey sign-in refused: verification failed');
     }
     // Conditional on the stored count, so two sign-ins racing with one assertion can't both win.
     if (!store.updatePasskeyCounter(credential.id, newCounter)) return passkeyRefused();
@@ -328,7 +332,8 @@ export function createCloud(opts: {
     const b = await readJson(req);
     if (b === TOO_LARGE) return tooLarge();
     const challenge = challenges.take(`register:${device.id}`);
-    if (!challenge || !b?.credential) return passkeyRefused();
+    if (!challenge) return passkeyRefused('passkey registration refused: no or expired challenge');
+    if (!b?.credential) return passkeyRefused('passkey registration refused: no credential');
     let cred: { id: string; publicKey: Uint8Array; counter: number; transports?: string[] };
     try {
       const v = await verifyRegistrationResponse({ response: b.credential, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: false });
@@ -336,8 +341,7 @@ export function createCloud(opts: {
       cred = v.registrationInfo.credential;
     } catch {
       // A fixed reason only: the library's messages quote the challenge.
-      console.warn('[cloud] passkey registration refused: verification failed');
-      return passkeyRefused();
+      return passkeyRefused('passkey registration refused: verification failed');
     }
     // Outside the catch: a database failure is a 500 through the normal crash path, not a refusal.
     if (!store.addPasskey(device.id, cred, now())) return json(409, { error: 'passkey_exists' });

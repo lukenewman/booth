@@ -32,6 +32,14 @@ for (const k of ['log', 'error', 'warn', 'info', 'debug'] as const) {
   console[k] = (...args: unknown[]) => { printed.push(args.map(String).join(' ')); orig(...args); };
 }
 const secrets: string[] = [];
+/** Runs a request that should be refused and checks it logged exactly `line` (a fixed reason). */
+async function refusedWith(line: string, what: string, run: () => Promise<{ status: number }>) {
+  const mark = printed.length;
+  const res = await run();
+  assert(res.status === 403, `${what}: ${res.status}`);
+  const fresh = printed.slice(mark);
+  assert(fresh.includes(`[cloud] ${line}`), `${what} logs "${line}": ${JSON.stringify(fresh)}`);
+}
 
 // ---- A software authenticator -------------------------------------------------
 
@@ -185,13 +193,13 @@ assert((await call('POST', '/api/cloud/v1/passkey/register/options', { token: de
 const badOrigin = await register(phone, auth, { origin: 'http://evil.test' });
 const badOriginRes = await badOrigin.verify();
 assert(badOriginRes.status === 403, `a registration from another origin is refused: ${badOriginRes.status}`);
-assert((await call('POST', '/api/cloud/v1/passkey/register/verify', { token: phone.token, json: { credential: await (await makeAuthenticator()).create(badOrigin.options, { origin: ORIGIN }) } })).status === 403, 'a spent registration challenge is refused');
+await refusedWith('passkey registration refused: no or expired challenge', 'a spent registration challenge is refused', async () => call('POST', '/api/cloud/v1/passkey/register/verify', { token: phone.token, json: { credential: await (await makeAuthenticator()).create(badOrigin.options, { origin: ORIGIN }) } }));
 assert((await (await register(phone, auth, { rpId: 'evil.test' })).verify()).status === 403, 'a registration for another RP ID is refused');
 
 // An expired registration challenge.
 const late = await register(phone, auth);
 tick(5 * 60_000 + 1000);
-assert((await late.verify()).status === 403, 'an expired registration challenge is refused');
+await refusedWith('passkey registration refused: no or expired challenge', 'an expired registration challenge is refused', () => late.verify());
 
 // The real thing.
 const reg = await register(phone, auth);
@@ -226,7 +234,7 @@ assert((await call('GET', '/api/cloud/v1/status', { token: phone.token })).statu
 assert((await cloud.fetch(new Request(`${ORIGIN}/api/cloud/v1/devices`, { headers: { authorization: `Bearer ${desktop}` } }))).status === 200, 'desktop still fine');
 
 // Replays: the same assertion again (its challenge is spent), and a fresh challenge with a stale counter.
-assert((await first.verify()).status === 403, 'a replayed assertion is refused');
+await refusedWith('passkey sign-in refused: no or expired challenge', 'a replayed assertion is refused', () => first.verify());
 const stale = await login(auth, { keepCounter: true });
 assert((await stale.verify()).status === 403, `a stale sign counter is refused (counter ${auth.counter})`);
 const withToken = await login(auth, { returnToken: true });
@@ -237,20 +245,24 @@ secrets.push(tokenRes.data.token);
 // Wrong origin, wrong RP ID, unknown credential, expired challenge, nonsense.
 assert((await (await login(auth, { origin: 'http://evil.test' })).verify()).status === 403, 'an assertion from another origin is refused');
 assert((await (await login(auth, { rpId: 'evil.test' })).verify()).status === 403, 'an assertion for another RP ID is refused');
-assert((await (await login(await makeAuthenticator())).verify()).status === 403, 'an unknown passkey is refused');
+const stranger = await makeAuthenticator();
+secrets.push(stranger.id);
+await refusedWith('passkey sign-in refused: unknown or revoked passkey', 'an unknown passkey is refused', async () => (await login(stranger)).verify());
 const expiring = await login(auth);
 tick(5 * 60_000 + 1000);
-assert((await expiring.verify()).status === 403, 'an expired login challenge is refused');
+await refusedWith('passkey sign-in refused: no or expired challenge', 'an expired login challenge is refused', () => expiring.verify());
 const garbage = await login(auth);
 const mangled = { ...garbage.body, credential: { ...garbage.credential, response: { ...garbage.credential.response, clientDataJSON: 'not-json', signature: '!!' } } };
 const mangledRes = await garbage.verify(mangled);
 assert(mangledRes.status === 403, `a mangled assertion is refused, not a 500: ${mangledRes.status}`);
-assert((await call('POST', '/api/cloud/v1/passkey/login/verify', { json: { challengeId: 'nope', credential: null } })).status === 403, 'no credential is refused');
+await refusedWith('passkey sign-in refused: no or expired challenge', 'no credential is refused', () => call('POST', '/api/cloud/v1/passkey/login/verify', { json: { challengeId: 'nope', credential: null } }));
+const noCredential = await login(auth);
+await refusedWith('passkey sign-in refused: no credential', 'a live challenge with no credential is refused', () => noCredential.verify({ ...noCredential.body, credential: null }));
 assert((await call('POST', '/api/cloud/v1/passkey/login/verify', { json: null })).status === 403, 'no body is refused');
 // A passkey that says it belongs to another device.
 const lying = await login(auth);
 lying.credential.response.userHandle = b64u(utf8(other.id));
-assert((await lying.verify()).status === 403, 'a user handle that is not the passkey device is refused');
+await refusedWith('passkey sign-in refused: user handle mismatch', 'a user handle that is not the passkey device is refused', () => lying.verify());
 const ok = await login(auth);
 assert((await ok.verify()).status === 200, 'still signs in after all that');
 // The right credential id, client data and authenticator data, but signed by another key.
@@ -293,7 +305,7 @@ for (let i = 0; i < 4; i++) assert((await (await login(auth, { peer: regular }))
 
 // Revoking the device revokes its passkeys.
 assert((await call('DELETE', `/api/cloud/v1/devices/${phone.id}`, { token: desktop })).status === 200, 'revoke the phone');
-assert((await (await login(auth)).verify()).status === 403, 'a revoked device\'s passkey cannot sign in');
+await refusedWith('passkey sign-in refused: unknown or revoked passkey', 'a revoked device\'s passkey cannot sign in', async () => (await login(auth)).verify());
 cloud.close();
 
 // The store on its own.
@@ -372,7 +384,8 @@ for (const behindFly of [false, true]) {
   c.cloud.close();
 }
 
-// Nothing printed a challenge or a token.
+// Nothing printed a challenge, a token or a credential id.
+secrets.push(auth.id);
 for (const s of secrets) assert(s && !printed.some((line) => line.includes(s)), 'a secret was printed');
 console.log(`OK: passkeys register, sign in and refuse replays, wrong origins, spent challenges and revoked devices (${secrets.length} secrets kept out of ${printed.length} log lines)`);
 process.exit(0);

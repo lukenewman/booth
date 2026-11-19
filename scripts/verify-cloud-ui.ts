@@ -15,7 +15,14 @@
  *  (h) no Content-Security-Policy violations and no uncaught errors throughout;
  *  (i) live updates keep the phone's place: its own edits come back without a
  *      list reload, a change from elsewhere reloads the rows already loaded
- *      (past the first page) in place, and the Add tab's search survives one.
+ *      (past the first page) in place, and the Add tab's search survives one;
+ *  (j) passkeys, on a virtual authenticator: a save the cloud refuses says the
+ *      browser can't; after pairing, "Save a passkey for next time" saves one;
+ *      with the cookies cleared, "Sign in with your passkey" loads the app; once
+ *      the phone is revoked, the passkey sign-in says it didn't work. Every
+ *      sign-in and paired screen keeps the pairing instructions.
+ *
+ * The page is served as http://localhost (a secure context with a valid RP ID).
  *
  * Builds the cloud app first (BOOTH_UI_SKIP_BUILD=1 to reuse cloud/public).
  * Screenshots and the console capture go to BOOTH_UI_OUT (default: a temp dir,
@@ -89,13 +96,15 @@ const migrationsDir = join(root, 'src/lib/server/db/migrations');
 cloud = createCloud({ dataDir: join(scratch, 'cloud'), migrationsDir, setupSecret: SECRET, publicDir: join(root, 'cloud/public') });
 const c = cloud;
 server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req, srv) => c.fetch(req, srv), idleTimeout: 60, maxRequestBodySize: LIMITS.snapshot + 1024 * 1024 });
-const base = `http://127.0.0.1:${server.port}`;
+// The page goes to localhost: passkeys need a secure context and a domain RP ID, which an IP isn't.
+const base = `http://localhost:${server.port}`;
+const apiBase = `http://127.0.0.1:${server.port}`;
 
 async function api(method: string, path: string, opts: { token?: string; json?: unknown; body?: BodyInit; headers?: Record<string, string> } = {}) {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.json !== undefined) headers['content-type'] = 'application/json';
-  const res = await fetch(base + path, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body });
+  const res = await fetch(apiBase + path, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body });
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -231,15 +240,21 @@ await send('Log.enable');
 await send('Network.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
+// A platform authenticator that holds discoverable credentials and verifies the user.
+await send('WebAuthn.enable');
+const { authenticatorId } = await send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
 // Violations reported to the page land in the console capture (injected scripts run regardless of the CSP).
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('securitypolicyviolation', (e) => console.error('CSP-VIOLATION', e.violatedDirective, e.blockedURI));` });
 
 const shots: string[] = [];
+const PAIR_HOW = 'On your Mac: Booth → Sources → Booth Cloud → Add a phone.';
+const buttonNamed = (name: string) => `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
 
 // ---- (a) No token: the sign-in screen ---------------------------------------------------------
 await navigate(`${base}/`);
 await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen');
 assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'the app shell is not mounted when signed out');
+assert(await js<boolean>(`!!${buttonNamed('Sign in with your passkey')}`), 'the sign-in screen offers a passkey');
 shots.push(await screenshot('a-sign-in'));
 
 // ---- (b) Pair through /pair#<code>; before a snapshot, the waiting screen ---------------------
@@ -247,6 +262,16 @@ const pair = await api('POST', '/api/cloud/v1/pair', { token: desk });
 assert(pair.status === 200 && typeof pair.data.code === 'string', `pairing code: ${pair.status}`);
 await navigate(`${base}/pair#${pair.data.code}`);
 await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Continue')`, 'the paired screen');
+assert(await js<boolean>(hasText(PAIR_HOW)), 'the paired screen keeps the pairing instructions');
+// (j) A save the cloud refuses (the authenticator reports no user presence): the browser can't.
+await send('WebAuthn.setResponseOverrideBits', { authenticatorId, isBadUP: true });
+await tapEl(buttonNamed('Save a passkey for next time'), 'Save a passkey');
+await waitFor(hasText('This browser can’t save a passkey; you can pair again from your Mac.'), 'the can\'t-save message');
+assert(await js<boolean>(`!!${buttonNamed('Continue')}`), 'the phone can still go on without a passkey');
+shots.push(await screenshot('j-save-refused'));
+await send('WebAuthn.setResponseOverrideBits', { authenticatorId, isBadUP: false });
+// The authenticator kept the refused credential; drop it so only the saved one is offered later.
+await send('WebAuthn.clearCredentials', { authenticatorId });
 const cookies = (await send('Network.getCookies', { urls: [base] })).cookies as { name: string; httpOnly: boolean }[];
 const tokenCookie = cookies.find((k) => k.name === 'booth_token');
 assert(tokenCookie?.httpOnly, `the HttpOnly booth_token cookie is set: ${JSON.stringify(cookies.map((k) => k.name))}`);
@@ -262,6 +287,14 @@ await waitFor(hasText('Waiting for your Mac'), 'the waiting screen');
 const pair2 = await api('POST', '/api/cloud/v1/pair', { token: desk });
 await navigate(`${base}/pair#${pair2.data.code}`);
 await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Continue')`, 'the paired screen');
+// (j) Save a passkey after pairing.
+await tapEl(buttonNamed('Save a passkey for next time'), 'Save a passkey');
+await waitFor(hasText('Saved. Next time, sign in with your passkey.'), 'the saved message');
+assert(!(await js<boolean>(`!!${buttonNamed('Save a passkey for next time')}`)), 'no second save offered once saved');
+assert(await js<boolean>(hasText(PAIR_HOW)), 'the saved screen keeps the pairing instructions');
+const held = (await send('WebAuthn.getCredentials', { authenticatorId })).credentials as { isResidentCredential: boolean; rpId: string }[];
+assert(held.length === 1 && held[0].isResidentCredential && held[0].rpId === 'localhost', `one discoverable passkey for localhost: ${JSON.stringify(held.map((k) => ({ resident: k.isResidentCredential, rpId: k.rpId })))}`);
+shots.push(await screenshot('j-passkey-saved'));
 await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continue').click()`);
 await waitFor(hasText('Waiting for your Mac to send your library. Open Booth on your Mac and connect it to Booth Cloud.'), 'the waiting screen');
 const loc = await js<{ path: string; hash: string }>(`({ path: location.pathname, hash: location.hash })`);
@@ -272,10 +305,11 @@ assert(phones.length === 2 && phones.every((d) => d.name === 'iPhone'), `the pho
 // The one this browser holds now: the second pairing's.
 const phone = phones.at(-1)!;
 
-// An expired or used code: the one message, nothing else.
+// An expired or used code: the one message and the way to pair, nothing else.
 await navigate(`${base}/pair#${pair.data.code}`);
 await waitFor(hasText('That code has expired. Make a new one on your Mac.'), 'the expired-code message');
-assert((await bodyText()).trim() === 'That code has expired. Make a new one on your Mac.', `nothing but the message: ${JSON.stringify(await bodyText())}`);
+const expiredLines = (await bodyText()).split('\n').map((l) => l.trim()).filter(Boolean);
+assert(JSON.stringify(expiredLines) === JSON.stringify(['That code has expired. Make a new one on your Mac.', PAIR_HOW]), `nothing but the message and the way to pair: ${JSON.stringify(expiredLines)}`);
 await navigate(`${base}/`);
 await waitFor(hasText('Waiting for your Mac'), 'the waiting screen again (still paired)');
 await js(`window.__noReload = 1`);
@@ -375,6 +409,20 @@ assert(searches().length === searchesBefore, `no search re-run on a change: ${se
 assert(listReqs().length === listBefore, `no list reload behind the Add tab: ${listReqs().slice(listBefore).join(', ')}`);
 assert((await js<string>(`document.querySelector('input.search').value`)) === 'kerri chandler', 'the query is kept');
 
+// ---- (j) Cookies gone: sign in with the passkey ------------------------------------------------
+await send('Network.clearBrowserCookies');
+await navigate(`${base}/`);
+await waitFor(`${buttonNamed('Sign in with your passkey')}`, 'the sign-in screen without cookies');
+assert(await js<boolean>(hasText(PAIR_HOW)), 'the sign-in screen keeps the pairing instructions');
+await tapEl(buttonNamed('Sign in with your passkey'), 'Sign in with your passkey');
+await waitFor(`document.querySelector('.card-btn')`, 'the library after the passkey sign-in');
+await waitFor(hasText('Updated from your Mac'), 'the status line after the passkey sign-in');
+const passkeyCookie = ((await send('Network.getCookies', { urls: [base] })).cookies as { name: string; httpOnly: boolean }[]).find((k) => k.name === 'booth_token');
+assert(passkeyCookie?.httpOnly, 'the passkey sign-in set the HttpOnly cookie');
+const whoAmI = await js<{ deviceId: string }>(`fetch('/api/cloud/v1/status').then((r) => r.json())`);
+assert(whoAmI.deviceId === phone.id, `the passkey signs in as the phone that saved it: ${whoAmI.deviceId}`);
+shots.push(await screenshot('j-passkey-signed-in'));
+
 // ---- (f) Revoked: back to the sign-in screen ---------------------------------------------------
 const revoke = await api('DELETE', `/api/cloud/v1/devices/${phone.id}`, { token: desk });
 assert(revoke.status === 200 || revoke.status === 204, `revoke: ${revoke.status}`);
@@ -383,6 +431,12 @@ for (let i = 0; i < 20 && !(await js<boolean>(hasText('Add a phone.'))); i++) aw
 if (!(await js<boolean>(hasText('Add a phone.')))) await js(`fetch('/api/library/tracks/${fx.tracks[1]}/star', { method: 'PUT' }).then((r) => r.status)`);
 await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen after the revoke');
 assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'the app shell is gone once signed out');
+// (j) The revoked phone's passkey went with it.
+await tapEl(buttonNamed('Sign in with your passkey'), 'Sign in with your passkey');
+await waitFor(hasText('That didn’t work. Try again, or pair this phone from Booth on your Mac.'), 'the passkey sign-in failure');
+assert(await js<boolean>(hasText(PAIR_HOW)), 'the failure keeps the pairing instructions');
+assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'no app after a refused passkey');
+shots.push(await screenshot('j-passkey-refused'));
 
 // ---- Pairing and first-load failures say what happened -------------------------------------
 // Ten wrong codes from this address, then the page's own try is rate limited.
@@ -410,7 +464,7 @@ assert(problems.length === 0, `console problems:\n  ${problems.join('\n  ')}`);
 
 ws.close();
 cleanup();
-console.log(`OK: the phone app signs in, pairs, waits for the Mac and stays live (a–i)
+console.log(`OK: the phone app signs in, pairs, saves and uses a passkey, waits for the Mac and stays live (a–j)
 screenshots: ${shots.join(', ')}
 console:     ${join(outDir, 'console.txt')}`);
 process.exit(0);
