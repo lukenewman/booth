@@ -16,6 +16,9 @@
  *  (i) live updates keep the phone's place: its own edits come back without a
  *      list reload, a change from elsewhere reloads the rows already loaded
  *      (past the first page) in place, and the Add tab's search survives one;
+ *      a reload that errs leaves the list alone, a change that lands while a
+ *      scroll page is loading reloads once that page is in, and a steady stream
+ *      of changes still reloads within about 2 s;
  *  (j) passkeys, on a virtual authenticator: a save the cloud refuses says the
  *      browser can't; after pairing, "Save a passkey for next time" saves one;
  *      with the cookies cleared, "Sign in with your passkey" loads the app; once
@@ -169,12 +172,19 @@ ws.onmessage = (ev) => {
   } else if (msg.method === 'Network.requestWillBeSent') {
     const u = new URL(p.request.url);
     if (u.pathname.startsWith('/api/')) requests.push(`${p.request.method} ${u.pathname}${u.search}`);
+  } else if (msg.method === 'Fetch.requestPaused') {
+    // Only while a step intercepts requests: let them through unless it holds or fails one.
+    void (onPaused ?? continueRequest)(p);
   } else if (msg.method === 'Log.entryAdded') {
     const e = p.entry;
     consoleLines.push(`[log.${e.source}.${e.level}] ${e.text}${e.url ? ` (${e.url})` : ''}`);
     if (e.source === 'security' || /Content Security Policy/i.test(e.text)) problems.push(`CSP: ${e.text}`);
   }
 };
+type Paused = { requestId: string; request: { url: string } };
+let onPaused: ((p: Paused) => unknown) | null = null;
+// A request can be gone by the time it's let through (a navigation, or interception turned off).
+const continueRequest = (p: Paused) => send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => undefined);
 function send(method: string, params: Record<string, unknown> = {}): Promise<any> {
   const id = nextId++;
   ws.send(JSON.stringify({ id, method, params }));
@@ -355,6 +365,55 @@ await Bun.sleep(500);
 assert((await js<number>(cards)) === TOTAL_RELEASES, `still ${TOTAL_RELEASES} rows after the reload: ${await js(cards)}`);
 assert((await js<number>(`${scroller}.scrollTop`)) > 0, 'the scroll position survives the reload');
 
+// A reload that errs leaves the rows alone (it used to swap in the error's empty list).
+const vetFromMac = (releaseId: string, vetted: boolean) => api('POST', '/api/cloud/v1/edits', { token: desk, json: { entries: [{ at: new Date().toISOString(), body: { type: 'release.vet', releaseId, vetted } }] } });
+await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/library/releases?*', requestStage: 'Request' }] });
+let failed = 0;
+onPaused = (p) => {
+  if (!p.request.url.includes(`limit=${TOTAL_RELEASES}`)) return continueRequest(p);
+  failed++;
+  return send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 500, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: btoa('{"error":"internal"}') }).catch((e) => fail(`failing the reload: ${e.message}`));
+};
+assert((await vetFromMac(extra[2], true)).status === 200, 'the Mac\'s second edit');
+await until(() => failed > 0, 'the in-place reload (answered with a 500)');
+await Bun.sleep(500);
+assert((await js<number>(cards)) === TOTAL_RELEASES, `a failed reload leaves the ${TOTAL_RELEASES} rows: ${await js(cards)}`);
+
+// A change while a scroll page is loading: the reload waits for the page, then runs.
+await js(`${scroller}.scrollTop = 0`);
+await navigate(`${base}/`);
+await waitFor(`${cards} === 200`, 'the first page again');
+let heldPage: Paused | null = null;
+onPaused = (p) => {
+  if (p.request.url.includes('offset=200')) { heldPage = p; return; }
+  return continueRequest(p);
+};
+await js(`${scroller}.scrollTop = 1e6`);
+await until(() => heldPage !== null, 'the second page requested (and held)');
+before = listReqs().length;
+assert((await vetFromMac(extra[3], true)).status === 200, 'the Mac\'s edit during the scroll page');
+await Bun.sleep(1200);
+assert(listReqs().length === before, `no in-place reload over a page still loading: ${listReqs().slice(before).join(', ')}`);
+await continueRequest(heldPage!);
+await waitFor(`${cards} === ${TOTAL_RELEASES}`, 'the second page in');
+await until(() => listReqs().slice(before).some((r) => r.includes(`limit=${TOTAL_RELEASES}`) && r.includes('offset=0')), 'the reload, once the page was in');
+onPaused = null;
+await send('Fetch.disable');
+await js(`window.__noReload = 1`);
+
+// A steady stream of changes (one every 300 ms for 4 s) still reloads within about 2 s, not only
+// once it stops.
+before = listReqs().length;
+const streamStart = Date.now();
+let firstReloadAt = 0;
+const stream = (async () => { for (let i = 0; Date.now() - streamStart < 4000; i++) { await vetFromMac(extra[4 + (i % 20)], i % 2 === 0); await Bun.sleep(300); } })();
+await until(() => listReqs().length > before, 'a reload during the stream', 6000);
+firstReloadAt = Date.now() - streamStart;
+await stream;
+assert(firstReloadAt < 3000, `the first reload came ${firstReloadAt} ms into a steady stream (want ≤ ~2 s)`);
+await Bun.sleep(1000);
+assert((await js<number>(cards)) === TOTAL_RELEASES, `still ${TOTAL_RELEASES} rows after the stream`);
+
 // ---- (g) Nothing that needs the Mac ------------------------------------------------------------
 const desktopOnly = `[...document.querySelectorAll('.bar .transport, .player-bar, audio, .idx-transport, .index.playable, .cover-btn, .cover-file, .title-edit, .record-cta, .takeover, [aria-label^="Play"], [title^="Play"]')].map((e) => e.className || e.tagName)`;
 assert((await js<string[]>(desktopOnly)).length === 0, `no desktop-only controls in the library: ${await js(desktopOnly)}`);
@@ -446,14 +505,12 @@ await navigate(`${base}/pair#ANOTHER1`);
 await waitFor(hasText('Too many tries. Wait a minute and try again.'), 'the rate-limit message');
 // The first status check gets no answer: a "can't reach" screen with Try again, not a bare app.
 await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/cloud/v1/status*' }] });
-const failStatus = (m: any) => { if (m.method === 'Fetch.requestPaused') void send('Fetch.failRequest', { requestId: m.params.requestId, errorReason: 'InternetDisconnected' }); };
-const prevOnMessage = ws.onmessage!;
-ws.onmessage = (ev) => { prevOnMessage.call(ws, ev); failStatus(JSON.parse(String(ev.data))); };
+onPaused = (p) => send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'InternetDisconnected' }).catch(() => undefined);
 await navigate(`${base}/`);
 await waitFor(hasText('Can’t reach Booth Cloud. Check your connection and try again.'), 'the unreachable screen');
 assert(await js<boolean>(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Try again')`), 'a Try again button');
 assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'no app mounted without an answer');
-ws.onmessage = prevOnMessage;
+onPaused = null;
 await send('Fetch.disable');
 await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Try again').click()`);
 await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen after Try again');

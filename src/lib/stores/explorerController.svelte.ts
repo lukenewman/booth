@@ -185,7 +185,8 @@ export function createExplorerController() {
    */
   async function reloadListInPlace() {
     if (explorerState.nav.section === 'add' || explorerState.nav.section === 'playlist' || isAttentionView) return;
-    if (listLoading) return;
+    // A page is loading (a scroll, or a fresh load): reload once it's in, so the change isn't lost.
+    if (listLoading) { reloadAfterPage = true; return; }
     const gen = loadGen;
     const startLength = listItems.length;
     const want = Math.max(startLength, 200);
@@ -195,7 +196,8 @@ export function createExplorerController() {
     while (rows.length < want) {
       const request = listRequest(rows.length, Math.min(500, want - rows.length));
       if (!request) return;
-      const res = await fetch(request).then((r) => r.json()).catch(() => null);
+      // Anything but a good answer leaves the list as it is (an error body has no rows).
+      const res = await fetch(request).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       // A navigation started a fresh load meanwhile: that one wins.
       if (gen !== loadGen || !res) return;
       const items: any[] = res.items ?? [];
@@ -204,13 +206,18 @@ export function createExplorerController() {
       more = !!res.hasMore;
       if (!more || items.length === 0) break;
     }
-    // A newer load, or a page appended by scrolling meanwhile: leave the list to it.
-    if (gen !== loadGen || listItems.length !== startLength) return;
+    // A newer load won: it has the change. A page appended by scrolling meanwhile: these rows
+    // are short of it, so start over with the longer list.
+    if (gen !== loadGen) return;
+    if (listItems.length !== startLength) { void reloadListInPlace(); return; }
     listItems = listRows(rows);
     listTotal = total;
     if (!explorerState.q) unfilteredTotal = total;
     listHasMore = more;
   }
+
+  /** An in-place reload asked for while a page was loading; it runs when the page is in. */
+  let reloadAfterPage = false;
 
   // Add → Discogs uses the Discogs search API; everything else uses library endpoints.
   async function loadList(reset: boolean) {
@@ -267,7 +274,14 @@ export function createExplorerController() {
       if (!q) unfilteredTotal = listTotal;
       listHasMore = !!res.hasMore;
     } finally {
-      if (gen === loadGen) listLoading = false;
+      if (gen === loadGen) {
+        listLoading = false;
+        // Whichever page this was, it may have been fetched before the change: reload what's loaded.
+        if (reloadAfterPage) {
+          reloadAfterPage = false;
+          void reloadListInPlace();
+        }
+      }
     }
   }
 

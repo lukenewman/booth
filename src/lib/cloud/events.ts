@@ -12,13 +12,16 @@ export function onCloudChange(fn: Listener): () => void {
 
 /** Changes are gathered for this long before acting, so a burst of edits costs one reload. */
 const SETTLE_MS = 500;
+/** ...but never longer than this after the first of them, so a steady stream still reloads. */
+const MAX_WAIT_MS = 2000;
 
 /**
  * Follow the cloud's event stream. Every change refreshes the status (the
  * waiting-for-your-Mac count moves with this phone's own edits too); changes
  * made elsewhere (another device, or a snapshot, which names none) also tell
  * the listeners to reload what's on screen. This phone's own edits are already
- * on its screen, so their echoes don't. Both settle for SETTLE_MS first.
+ * on its screen, so their echoes don't. Both settle for SETTLE_MS first, and
+ * act at most MAX_WAIT_MS after the first change of a steady stream.
  *
  * On an error the stream is closed and the status asked for: a 401 means
  * signed out and the stream stays shut; otherwise it reconnects after a backoff
@@ -28,6 +31,8 @@ export function followCloudEvents(): () => void {
   let source: EventSource | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let settle: ReturnType<typeof setTimeout> | null = null;
+  /** When the first change still waiting to be acted on arrived. */
+  let firstQueuedAt = 0;
   let reloadScreen = false;
   let delay = 1000;
   let stopped = false;
@@ -36,6 +41,8 @@ export function followCloudEvents(): () => void {
   const queue = (fromElsewhere: boolean) => {
     reloadScreen ||= fromElsewhere;
     if (settle) clearTimeout(settle);
+    else firstQueuedAt = Date.now();
+    const wait = Math.max(0, Math.min(SETTLE_MS, firstQueuedAt + MAX_WAIT_MS - Date.now()));
     settle = setTimeout(() => {
       settle = null;
       const reload = reloadScreen;
@@ -43,7 +50,7 @@ export function followCloudEvents(): () => void {
       if (stopped) return;
       void cloudSession.refresh();
       if (reload) for (const fn of listeners) fn();
-    }, SETTLE_MS);
+    }, wait);
   };
 
   const connect = () => {
