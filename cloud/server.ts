@@ -430,8 +430,16 @@ export function createCloud(opts: {
       const answer = await discogs!.route(method, path, url, db, b);
       if (!answer) return json(404, { message: 'Not found' });
       // Discogs agreed: log it from this device, so the Mac's next pull runs a Discogs sync.
+      // Discogs has already changed, so the phone still hears success if logging fails; the Mac's scheduled sync catches up.
       if (answer.change) {
-        for (const r of library.applyAsPerson([answer.change], device, now())) if (r.id !== null) notify('edit', r.id, device.id);
+        try {
+          for (const r of library.applyAsPerson([answer.change], device, now())) {
+            if (r.id !== null) notify('edit', r.id, device.id);
+            else console.warn(`[cloud] a Discogs ${answer.change.change} was not logged: ${r.status}${r.reason ? ` (${r.reason})` : ''}`);
+          }
+        } catch (e) {
+          console.error(`[cloud] a Discogs ${answer.change.change} was not logged: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       return json(answer.result.status, answer.result.body, answer.result.headers);
     }

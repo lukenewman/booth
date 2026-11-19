@@ -56,7 +56,7 @@ const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {})
   seen.push({ method, url: url.pathname + url.search, auth: headers.get('authorization'), ua: headers.get('user-agent'), signal: init.signal instanceof AbortSignal });
   const ok = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'X-Discogs-Ratelimit-Remaining': '42' } });
   const p = url.pathname;
-  if (p === '/oauth/identity') return ok({ username: 'tester' });
+  if (p === '/oauth/identity') return headers.get('authorization') === 'Discogs token=broken-identity' ? new Response('down', { status: 500 }) : ok({ username: 'tester' });
   if (p === '/database/search') return ok(search);
   if (p === '/releases/123' || p === '/releases/124') return ok(release);
   if (p === '/releases/429') return new Response('slow down', { status: 429, headers: { 'Retry-After': '17' } });
@@ -229,8 +229,24 @@ assert(noInstance.status === 409 && /instance_id/.test(noInstance.data.message),
 const broken = await call('DELETE', '/api/discogs/collection/remove', { json: { releaseId: 500 } });
 assert(broken.status === 503 && broken.data.error === 'discogs_remove_unavailable', `Discogs's broken remove maps to 503: ${JSON.stringify(broken.data)}`);
 assert((await call('DELETE', '/api/discogs/collection/remove', { json: {} })).status === 400, 'releaseId required');
+// Ids from the internet must be positive safe integers.
+for (const id of [0, -1, 1.5, 2 ** 60]) {
+  const a = await call('POST', '/api/discogs/collection/add', { json: { ...addBody, releaseId: id } });
+  assert(a.status === 400 && a.data.message === 'releaseId must be a positive integer', `add refuses releaseId ${id}: ${JSON.stringify(a.data)}`);
+  const r = await call('DELETE', '/api/discogs/collection/remove', { json: { releaseId: id } });
+  assert(r.status === 400, `remove refuses releaseId ${id}`);
+  const i = await call('DELETE', '/api/discogs/collection/remove', { json: { releaseId: 123, instanceId: id } });
+  assert(i.status === 400 && i.data.message === 'instanceId must be a positive integer', `remove refuses instanceId ${id}: ${JSON.stringify(i.data)}`);
+}
 assert((await edits()).length === 4, 'failed removes log nothing');
 cloud.close();
+
+// ---- Who-am-I failing is an ordinary Discogs failure, not the broken remove ---------------------
+const noIdentity = await startCloud('broken-identity');
+const ni = await callOn(noIdentity.cloud, 'DELETE', '/api/discogs/collection/remove', { token: noIdentity.phone, json: { releaseId: 123 } });
+assert(ni.status === 500 && ni.data.error === 'discogs_error', `a failed username lookup on remove passes through: ${ni.status} ${JSON.stringify(ni.data)}`);
+assert((await callOn(noIdentity.cloud, 'GET', '/api/cloud/v1/edits?after=0', { token: noIdentity.desktop })).data.entries.length === 0, 'and logs nothing');
+noIdentity.cloud.close();
 
 // ---- No token: every Discogs route needs the Mac ------------------------------------------------
 const bare = await startCloud(undefined);

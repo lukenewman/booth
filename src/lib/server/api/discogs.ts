@@ -60,6 +60,102 @@ export function discogsRemoveFailure(e: unknown): DiscogsResult {
   return discogsFailure(e);
 }
 
+// ----- Collection add/remove: request checks and the instance lookup --------
+
+const refuse = (status: number, message: string) => ({ ok: false as const, result: { status, body: { message } } });
+type Checked<T> = { ok: true; value: T } | { ok: false; result: DiscogsResult };
+
+/**
+ * `strictIds` (the cloud, which faces the internet) also requires ids to be
+ * positive safe integers; the desktop keeps its looser checks.
+ */
+const isId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+
+export interface AddRequestBody {
+  releaseId: number;
+  title: string;
+  artist: string;
+  year?: number | null;
+  country?: string | null;
+  label?: string | null;
+  catno?: string | null;
+  thumbUrl?: string | null;
+  coverUrl?: string | null;
+}
+
+/** The body of POST /api/discogs/collection/add, already parsed as JSON. */
+export function checkAddBody(b: unknown, opts: { strictIds?: boolean } = {}): Checked<AddRequestBody> {
+  const body = (b ?? {}) as Partial<AddRequestBody>;
+  if (typeof body.releaseId !== 'number') return refuse(400, 'releaseId (number) required');
+  if (opts.strictIds && !isId(body.releaseId)) return refuse(400, 'releaseId must be a positive integer');
+  if (typeof body.title !== 'string' || typeof body.artist !== 'string') {
+    return refuse(400, 'title and artist (strings) required');
+  }
+  return { ok: true, value: body as AddRequestBody };
+}
+
+/** The body of DELETE /api/discogs/collection/remove, already parsed as JSON. A non-number instanceId is ignored. */
+export function checkRemoveBody(
+  b: unknown,
+  opts: { strictIds?: boolean } = {},
+): Checked<{ releaseId: number; instanceId?: number }> {
+  const body = (b ?? {}) as { releaseId?: unknown; instanceId?: unknown };
+  if (typeof body.releaseId !== 'number') return refuse(400, 'releaseId (number) required');
+  if (opts.strictIds && !isId(body.releaseId)) return refuse(400, 'releaseId must be a positive integer');
+  if (opts.strictIds && body.instanceId !== undefined && !isId(body.instanceId)) {
+    return refuse(400, 'instanceId must be a positive integer');
+  }
+  return {
+    ok: true,
+    value: { releaseId: body.releaseId, ...(typeof body.instanceId === 'number' ? { instanceId: body.instanceId } : {}) },
+  };
+}
+
+/**
+ * Which collection instance of a Discogs release to remove, and the library
+ * release it is linked to (null when the library has no such link).
+ *
+ * Prefer instanceId from the request (session-undo path). Fall back to the
+ * instanceIds facet, which sync.ts populates for every release and
+ * /collection/add appends to on every add. If both are missing, the row was
+ * adopted from an older add before facet persistence; ask the user to sync.
+ * With a hint, no library link is needed here: callers that need one check
+ * `entityId`.
+ */
+export function findInstanceId(
+  db: Database,
+  releaseId: number,
+  hint?: number,
+): { ok: true; instanceId: number; entityId: string | null } | { ok: false; result: DiscogsResult } {
+  const link = db
+    .prepare(
+      `SELECT entity_id FROM source_link
+        WHERE entity_kind='release' AND source='discogs' AND external_id=?`,
+    )
+    .get(String(releaseId)) as { entity_id: string } | undefined;
+  if (hint != null) return { ok: true, instanceId: hint, entityId: link?.entity_id ?? null };
+  if (!link) return releaseNotInLibrary();
+  const facet = db
+    .prepare(
+      `SELECT value FROM source_facets
+        WHERE entity_kind='release' AND entity_id=? AND source='discogs' AND key='instanceIds'`,
+    )
+    .get(link.entity_id) as { value: string } | undefined;
+  const ids = facet ? (JSON.parse(facet.value) as number[]) : [];
+  if (ids.length > 0 && typeof ids[0] === 'number') {
+    return { ok: true, instanceId: ids[0], entityId: link.entity_id };
+  }
+  return refuse(
+    409,
+    'no Discogs instance_id known for this release; trigger a Discogs sync to refresh and try again',
+  );
+}
+
+/** The answer when the library has no row for a Discogs release. */
+export function releaseNotInLibrary(): { ok: false; result: DiscogsResult } {
+  return refuse(404, 'release not in local DB');
+}
+
 // ----- Search --------------------------------------------------------------
 
 interface DiscogsSearchResult {

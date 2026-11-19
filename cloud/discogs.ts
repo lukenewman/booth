@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import {
-  discogsFailure, discogsRelease, discogsReleaseMedia, discogsRemoveFailure, discogsSearch, type DiscogsResult,
+  checkAddBody, checkRemoveBody, discogsFailure, discogsRelease, discogsReleaseMedia, discogsRemoveFailure, discogsSearch,
+  findInstanceId, type DiscogsResult,
 } from '../src/lib/server/api/discogs';
 import type { DiscogsEdit } from '../src/lib/server/edits/types';
 import { createDiscogsClient } from '../src/lib/server/sources/discogs/client';
@@ -43,11 +44,11 @@ export function cloudDiscogs(opts: { token: string; fetch?: typeof fetch }) {
     return `/users/${encodeURIComponent(username)}/collection/folders/${FOLDER_ID}/releases/${releaseId}`;
   }
 
-  async function add(b: any): Promise<DiscogsAnswer> {
+  async function add(b: unknown): Promise<DiscogsAnswer> {
     if (b === null) return bad('Invalid JSON body');
-    const releaseId = b?.releaseId;
-    if (typeof releaseId !== 'number') return bad('releaseId (number) required');
-    if (typeof b.title !== 'string' || typeof b.artist !== 'string') return bad('title and artist (strings) required');
+    const checked = checkAddBody(b, { strictIds: true });
+    if (!checked.ok) return { result: checked.result };
+    const { releaseId } = checked.value;
     try {
       const data = (await client.post(await collectionPath(releaseId))) as { instance_id: number };
       return {
@@ -60,31 +61,27 @@ export function cloudDiscogs(opts: { token: string; fetch?: typeof fetch }) {
   }
 
   /**
-   * The instance to remove: the one the request names (undoing an add made
-   * this session, which the cloud's copy may not have yet), else the first the
-   * library knows for the release, as the desktop route finds it.
+   * The instance the request names (undoing an add made this session, which
+   * the cloud's copy may not have yet), else the one the library knows, found
+   * the way the desktop route finds it. The cloud writes no rows, so it needs
+   * no library link when the request names the instance.
    */
-  async function remove(db: Database, b: any): Promise<DiscogsAnswer> {
+  async function remove(db: Database, b: unknown): Promise<DiscogsAnswer> {
     if (b === null) return bad('Invalid JSON body');
-    const releaseId = b?.releaseId;
-    if (typeof releaseId !== 'number') return bad('releaseId (number) required');
-    let instanceId: number | undefined = typeof b.instanceId === 'number' ? b.instanceId : undefined;
-    if (instanceId == null) {
-      const link = db
-        .prepare(`SELECT entity_id FROM source_link WHERE entity_kind='release' AND source='discogs' AND external_id=?`)
-        .get(String(releaseId)) as { entity_id: string } | undefined;
-      if (!link) return { result: { status: 404, body: { message: 'release not in local DB' } } };
-      const facet = db
-        .prepare(`SELECT value FROM source_facets WHERE entity_kind='release' AND entity_id=? AND source='discogs' AND key='instanceIds'`)
-        .get(link.entity_id) as { value: string } | undefined;
-      const ids = facet ? (JSON.parse(facet.value) as number[]) : [];
-      if (ids.length > 0) instanceId = ids[0];
-    }
-    if (typeof instanceId !== 'number') {
-      return { result: { status: 409, body: { message: 'no Discogs instance_id known for this release; trigger a Discogs sync to refresh and try again' } } };
+    const checked = checkRemoveBody(b, { strictIds: true });
+    if (!checked.ok) return { result: checked.result };
+    const { releaseId, instanceId: hint } = checked.value;
+    const found = findInstanceId(db, releaseId, hint);
+    if (!found.ok) return { result: found.result };
+    // Asking Discogs who we are can fail too; that's an ordinary Discogs failure, not the broken remove.
+    let path: string;
+    try {
+      path = await collectionPath(releaseId);
+    } catch (e) {
+      return { result: discogsFailure(e) };
     }
     try {
-      await client.del(`${await collectionPath(releaseId)}/instances/${instanceId}`);
+      await client.del(`${path}/instances/${found.instanceId}`);
       return {
         result: { status: 200, body: { ok: true } },
         change: { type: 'discogs.changed', discogsReleaseId: releaseId, change: 'remove' },
