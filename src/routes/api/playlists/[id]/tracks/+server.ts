@@ -1,9 +1,10 @@
 import { json, error } from '@sveltejs/kit';
+import { ulid } from 'ulid';
 import { refuseSmart } from '$lib/server/library/smartGuard';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
-import { addTrack, reorderTracks, listPlaylists, getPlaylist, sectionOf } from '$lib/server/library/playlists';
-import { recordPlaylistEvent, crateEntryIds, recordNewCrateRows } from '$lib/server/backup';
+import { listPlaylists, sectionOf } from '$lib/server/library/playlists';
+import { applyLocal } from '$lib/server/edits/live';
 
 function trackCount(id: string): number {
   return listPlaylists(getDb()).find((p) => p.id === id)?.trackCount ?? 0;
@@ -22,17 +23,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
   if (!refs.p) throw error(404, `playlist not found: ${params.id}`);
   if (!refs.t) throw error(404, `track not found: ${trackId}`);
   if (sectionId && !sectionOf(db, params.id, sectionId)) throw error(404, `section not found: ${sectionId}`);
-  const before = crateEntryIds(db, params.id);
-  const res = addTrack(db, params.id, trackId, sectionId);
-  if (res.added) {
-    const d = getPlaylist(db, params.id)!;
-    const entry = d.sections.flatMap((s) => s.entries).find((e) => e.entryId === res.entryId)!;
-    recordPlaylistEvent(db, params.id, {
-      action: 'track-add', entryId: res.entryId, sectionId: entry.sectionId, sectionName: res.sectionName,
-      trackId, ...entry.snapshot,
-    });
-    recordNewCrateRows(db, params.id, before);
-  }
+  const res = applyLocal(db, { type: 'entry.add', playlistId: params.id, entryId: ulid(), trackId, sectionId: sectionId ?? null }) as { added: boolean; sectionName: string };
   return json({ added: res.added, sectionName: res.sectionName, trackCount: trackCount(params.id) });
 };
 
@@ -43,9 +34,6 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
     ? (body.order as unknown[]).filter((x): x is string => typeof x === 'string')
     : null;
   if (!order) throw error(400, 'order array required');
-  const db = getDb();
-  reorderTracks(db, params.id, order);
-  const unsorted = getPlaylist(db, params.id)?.sections.find((s) => s.isUnsorted);
-  if (unsorted) recordPlaylistEvent(db, params.id, { action: 'track-order', sectionId: unsorted.id, entryIds: unsorted.entries.map((e) => e.entryId) });
+  applyLocal(getDb(), { type: 'entry.order', playlistId: params.id, trackIds: order });
   return new Response(null, { status: 204 });
 };
