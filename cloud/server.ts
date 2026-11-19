@@ -8,7 +8,7 @@ import {
 import { validateEditBody } from '../src/lib/server/edits/validate';
 import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
-import { openStore, type Device } from './store';
+import { MAX_DEVICE_NAME, openStore, type Device } from './store';
 
 /**
  * Booth Cloud. Holds the latest library snapshot from the Mac plus a log of
@@ -38,7 +38,7 @@ const RATE_LIMITED = new Set(['/api/cloud/v1/setup', '/api/cloud/v1/recover', '/
 
 const TOO_LARGE = Symbol('too large');
 type Body = Uint8Array | typeof TOO_LARGE;
-interface Peer { requestIP(req: Request): { address: string } | null }
+interface Peer { requestIP(req: Request): { address: string } | null; timeout?(req: Request, seconds: number): void }
 
 /** The request body, or TOO_LARGE past `max` bytes (by its declared length or as it streams in). */
 async function readCapped(req: Request, max: number): Promise<Body> {
@@ -100,13 +100,19 @@ function attemptLimiter(now: () => Date) {
       }
       return recent(s.all, t).length >= ATTEMPTS.overall || recent(s.byAddress.get(address) ?? [], t).length >= ATTEMPTS.perAddress;
     },
-    failed(r: string, address: string): void {
+    /** Count an attempt before doing the work (so concurrent attempts can't slip past the cap); returns how to take it back on success. */
+    attempt(r: string, address: string): () => void {
       const t = now().getTime();
       const s = route(r);
       s.all.push(t);
       const list = s.byAddress.get(address) ?? [];
       list.push(t);
       s.byAddress.set(address, list);
+      return () => {
+        const drop = (l: number[]) => { const i = l.lastIndexOf(t); if (i >= 0) l.splice(i, 1); };
+        drop(s.all);
+        drop(list);
+      };
     },
   };
 }
@@ -131,12 +137,28 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
   const tooLarge = () => json(413, { error: 'too_large' });
   const needsMac = () => json(409, { error: 'needs_mac', message: 'This needs your Mac.' });
 
-  function tokenOf(req: Request): string | null {
+  function tokenOf(req: Request): { token: string; byCookie: boolean } | null {
     const auth = req.headers.get('authorization');
-    if (auth?.startsWith('Bearer ')) return auth.slice(7);
+    if (auth?.startsWith('Bearer ')) return { token: auth.slice(7), byCookie: false };
     const cookie = req.headers.get('cookie')?.match(/(?:^|;\s*)booth_token=([^;]+)/);
     if (!cookie) return null;
-    try { return decodeURIComponent(cookie[1]); } catch { return null; }
+    try { return { token: decodeURIComponent(cookie[1]), byCookie: true }; } catch { return null; }
+  }
+
+  /** https when the request is, or when the proxy in front (Fly) terminated TLS for it. */
+  const isHttps = (req: Request, url: URL) => url.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
+
+  /**
+   * A write signed in by cookie must come from the app's own pages: a browser
+   * sends the cookie on another site's form posts too. Bearer requests can't be
+   * forged that way and are exempt.
+   */
+  function crossSite(req: Request, url: URL): boolean {
+    const site = req.headers.get('sec-fetch-site');
+    if (site === 'cross-site' || site === 'same-site') return true;
+    const origin = req.headers.get('origin');
+    if (origin === null) return false;
+    return origin !== `${isHttps(req, url) ? 'https:' : 'http:'}//${url.host}`;
   }
 
   function clientAddress(req: Request, peer?: Peer): string {
@@ -148,6 +170,7 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
   }
 
   const str = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v.trim() : fallback);
+  const deviceName = (v: unknown, fallback: string) => str(v, fallback).slice(0, MAX_DEVICE_NAME);
 
   /** The routes that need no sign-in. Each answers 200 on success; anything else counts as a failed attempt. */
   async function signIn(req: Request, url: URL): Promise<Response> {
@@ -155,16 +178,16 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     const b = await readJson(req);
     if (b === TOO_LARGE) return tooLarge();
     if (path === '/api/cloud/v1/setup') {
-      const r = store.setup(str(b?.secret, ''), opts.setupSecret, str(b?.deviceName, 'Mac'), now());
+      const r = store.setup(str(b?.secret, ''), opts.setupSecret, deviceName(b?.deviceName, 'Mac'), now());
       return r.ok ? json(200, { token: r.token, recoveryCodes: r.recoveryCodes }) : json(r.status, { error: r.error });
     }
     if (path === '/api/cloud/v1/recover') {
-      const r = store.recover(str(b?.code, ''), str(b?.deviceName, 'Mac'), now());
+      const r = store.recover(str(b?.code, ''), deviceName(b?.deviceName, 'Mac'), now());
       return r ? json(200, r) : json(403, { error: 'that recovery code is not valid' });
     }
-    const r = store.claimPairingCode(str(b?.code, ''), str(b?.deviceName, 'Phone'), now());
+    const r = store.claimPairingCode(str(b?.code, ''), deviceName(b?.deviceName, 'Phone'), now());
     if (!r) return json(403, { error: 'that code has expired or was already used' });
-    const secure = url.protocol === 'https:' ? '; Secure' : '';
+    const secure = isHttps(req, url) ? '; Secure' : '';
     return json(200, { token: r.token }, { 'set-cookie': `booth_token=${encodeURIComponent(r.token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7776000${secure}` });
   }
 
@@ -176,18 +199,20 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     if (method === 'POST' && RATE_LIMITED.has(path)) {
       const address = clientAddress(req, peer);
       if (attempts.blocked(path, address)) return json(429, { error: 'too_many_attempts' });
+      const succeeded = attempts.attempt(path, address);
       const res = await signIn(req, url);
-      if (res.status !== 200) attempts.failed(path, address);
+      if (res.status === 200) succeeded();
       return res;
     }
 
-    if (!path.startsWith('/api/')) return serveStatic(path);
+    if (path !== '/api' && !path.startsWith('/api/')) return serveStatic(req, path);
 
-    const token = tokenOf(req);
-    const device = token ? store.authenticate(token, now()) : null;
+    const auth = tokenOf(req);
+    const device = auth ? store.authenticate(auth.token, now()) : null;
     if (!device) return json(401, { error: 'signed_out' });
+    if (auth!.byCookie && method !== 'GET' && method !== 'HEAD' && crossSite(req, url)) return json(403, { error: 'cross_site' });
 
-    if (path.startsWith('/api/cloud/v1/')) return syncEndpoint(req, url, device);
+    if (path.startsWith('/api/cloud/v1/')) return syncEndpoint(req, url, device, peer);
 
     if (path.startsWith('/api/artwork/') && method === 'GET') {
       const name = decodeName(path.slice('/api/artwork/'.length));
@@ -222,8 +247,8 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
         return json(r.status, r.body);
       }
     }
-    const at = now().toISOString();
-    const results = library.applyIncoming(plan.bodies.map((body) => ({ at, body })), device);
+    // The person did this here, now: it applies, as the desktop's own edits do there.
+    const results = library.applyAsPerson(plan.bodies, device, now());
     for (const r of results) if (r.id !== null) notify('edit', r.id);
     const out = editFailure(plan, results) ?? plan.respond(db, results);
     return json(out.status, out.body);
@@ -262,7 +287,7 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     }
   }
 
-  async function syncEndpoint(req: Request, url: URL, device: Device): Promise<Response> {
+  async function syncEndpoint(req: Request, url: URL, device: Device, peer?: Peer): Promise<Response> {
     const path = url.pathname.slice('/api/cloud/v1'.length);
     const method = req.method;
     const isDesktop = device.kind === 'desktop';
@@ -278,18 +303,7 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
         latestEditId: store.latestEditId(), waitingForMac: waitingForMac(), desktopAckAt: ack.at,
       });
     }
-    if (path === '/events' && method === 'GET') return eventStream(req);
-    if (path === '/edits' && method === 'POST') {
-      const b = await readJson(req);
-      if (b === TOO_LARGE) return tooLarge();
-      if (!Array.isArray(b?.entries)) return json(400, { error: 'entries array required' });
-      if (b.entries.length > LIMITS.editsPerPost) return json(413, { error: `at most ${LIMITS.editsPerPost} entries per request` });
-      const entries = (b.entries as unknown[]).map((e) => (e && typeof e === 'object' ? (e as { at: string; body: unknown }) : { at: '', body: null }));
-      const results = library.applyIncoming(entries, device);
-      for (const r of results) if (r.id !== null) notify('edit', r.id);
-      return json(200, { results });
-    }
-
+    if (path === '/events' && method === 'GET') return eventStream(req, device, peer);
     // Everything below is the Mac's alone.
     const known =
       (path === '/pair' && method === 'POST') ||
@@ -298,13 +312,16 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
       (path === '/artwork/check' && method === 'POST') ||
       (/^\/artwork\/[^/]+$/.test(path) && method === 'PUT') ||
       (path === '/edits' && method === 'GET') ||
+      (path === '/edits' && method === 'POST') ||
       (path === '/edits/ack' && method === 'POST');
     if (!known) return json(404, { error: 'not found' });
     if (!isDesktop) return desktopOnly();
 
     if (path === '/pair') return json(200, store.createPairingCode(now()));
     if ((g = path.match(/^\/devices\/([^/]+)$/))) {
-      return store.revokeDevice(g[1], now()) ? json(200, { ok: true }) : json(404, { error: 'not found' });
+      if (!store.revokeDevice(g[1], now())) return json(404, { error: 'not found' });
+      for (const stop of [...(streams.get(g[1]) ?? [])]) stop();
+      return json(200, { ok: true });
     }
     if (path === '/snapshot') {
       const migration = req.headers.get('booth-migration') ?? '';
@@ -349,7 +366,17 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
       }
       return json(200, { ok: true });
     }
-    if (path === '/edits') {
+    if (path === '/edits' && method === 'POST') {
+      const b = await readJson(req);
+      if (b === TOO_LARGE) return tooLarge();
+      if (!Array.isArray(b?.entries)) return json(400, { error: 'entries array required' });
+      if (b.entries.length > LIMITS.editsPerPost) return json(413, { error: `at most ${LIMITS.editsPerPost} entries per request` });
+      const entries = (b.entries as unknown[]).map((e) => (e && typeof e === 'object' ? (e as { at: string; body: unknown }) : { at: '', body: null }));
+      const results = library.applyIncoming(entries, device);
+      for (const r of results) if (r.id !== null) notify('edit', r.id);
+      return json(200, { results });
+    }
+    if (path === '/edits' && method === 'GET') {
       const raw = url.searchParams.get('after') ?? '0';
       if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return json(400, { error: 'after must be a non-negative integer' });
       return json(200, { entries: store.editsAfter(Number(raw), 500), latest: store.latestEditId() });
@@ -363,7 +390,12 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     return json(200, { ok: true });
   }
 
-  function eventStream(req: Request): Response {
+  /** Open event streams, by device, so revoking a device (or closing the cloud) ends them. */
+  const streams = new Map<string, Set<() => void>>();
+
+  function eventStream(req: Request, device: Device, peer?: Peer): Response {
+    // This one request may idle as long as it likes; every other connection keeps the normal timeout.
+    peer?.timeout?.(req, 0);
     let stop = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -372,13 +404,18 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
         const send = (text: string) => { if (open) { try { controller.enqueue(enc.encode(text)); } catch { stop(); } } };
         const listener = (e: Event) => send(`event: change\ndata: ${JSON.stringify((e as CustomEvent).detail)}\n\n`);
         const ping = setInterval(() => send(': ping\n\n'), 25_000);
+        const mine = streams.get(device.id) ?? new Set();
+        streams.set(device.id, mine);
         stop = () => {
           if (!open) return;
           open = false;
           clearInterval(ping);
           events.removeEventListener('change', listener);
+          mine.delete(stop);
+          if (!mine.size) streams.delete(device.id);
           try { controller.close(); } catch { /* already closed */ }
         };
+        mine.add(stop);
         events.addEventListener('change', listener);
         req.signal.addEventListener('abort', () => stop());
       },
@@ -387,7 +424,8 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
     return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
   }
 
-  function serveStatic(path: string): Response {
+  function serveStatic(req: Request, path: string): Response {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
     if (!opts.publicDir) return new Response('Not found', { status: 404 });
     const root = resolve(opts.publicDir);
     let rel: string;
@@ -415,7 +453,13 @@ export function createCloud(opts: { dataDir: string; migrationsDir: string; setu
       return res;
     },
     events,
-    close() { library.close(); store.close(); },
+    /** Event streams open now, across devices. */
+    openStreams: () => [...streams.values()].reduce((n, set) => n + set.size, 0),
+    close() {
+      for (const set of [...streams.values()]) for (const stop of [...set]) stop();
+      library.close();
+      store.close();
+    },
   };
 }
 
@@ -429,6 +473,6 @@ if (import.meta.main) {
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.
-  Bun.serve({ port, fetch: (req, server) => cloud.fetch(req, server), idleTimeout: 0, maxRequestBodySize: LIMITS.snapshot + MiB });
+  Bun.serve({ port, fetch: (req, server) => cloud.fetch(req, server), idleTimeout: 60, maxRequestBodySize: LIMITS.snapshot + MiB });
   console.log(`[cloud] listening on :${port}, data in ${dataDir}`);
 }

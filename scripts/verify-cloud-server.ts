@@ -11,13 +11,14 @@
  *
  * Run: bun verify scripts/verify-cloud-server.ts
  */
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCloud } from '../cloud/server';
 import { editFailure } from '../cloud/editRoutes';
 import { expectedMigration } from '../cloud/library';
 import { makeFixture } from './edits-fixture';
+import { applyEdit } from '../src/lib/server/edits/apply';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -119,12 +120,10 @@ const smartAdd = await call('POST', `/api/playlists/${smart.data.id}/tracks`, { 
 assert(smartAdd.status === 409, `a refusal keeps its code: ${smartAdd.status} ${JSON.stringify(smartAdd.data)}`);
 const patch = await call('PATCH', `/api/playlists/${pl.data.id}`, { token: phone, json: { name: 'Renamed', vinylOnly: true } });
 assert(patch.status === 200 && patch.data.name === 'Renamed' && patch.data.vinylOnly === true, `patch answers like the desktop: ${JSON.stringify(patch.data)}`);
-const rawSmart = await call('POST', '/api/cloud/v1/edits', { token: phone, json: { entries: [{ at: new Date().toISOString(), body: { type: 'section.add', playlistId: smart.data.id, sectionId: 'S1', name: 'x' } }] } });
-assert(rawSmart.data.results[0].status === 'refused' && rawSmart.data.results[0].code === 409, `an applier refusal carries its code: ${JSON.stringify(rawSmart.data)}`);
 {
   const plan = { kind: 'edits' as const, bodies: [], respond: () => ({ status: 200, body: null }) };
   const st = (status: string, extra: object = {}) => editFailure(plan, [{ status, reason: 'why', ...extra }])?.status;
-  assert(st('invalid') === 400 && st('missing') === 404 && st('refused') === 400 && st('refused', { code: 409 }) === 409 && st('failed') === 500 && st('applied') === undefined && st('stale') === undefined, 'apply statuses map to the desktop\'s answers');
+  assert(st('invalid') === 400 && st('missing') === 404 && st('refused') === 400 && st('refused', { code: 409 }) === 409 && st('failed') === 500 && st('applied') === undefined && st('stale') === 409, 'apply statuses map to the desktop\'s answers');
   assert(JSON.stringify(editFailure(plan, [{ status: 'failed', reason: 'boom' }])?.body) === '{"message":"boom"}', 'a failure answers { message }');
   assert(editFailure({ ...plan, missingStatus: 400 }, [{ status: 'missing' }])?.status === 400, 'a route may answer missing differently');
 }
@@ -158,6 +157,39 @@ const raw = await call('POST', '/api/cloud/v1/edits', { token: desktop, json: { 
 assert(raw.status === 200 && raw.data.results[0].status === 'applied' && raw.data.results[1].status === 'invalid', `raw edits: ${JSON.stringify(raw.data)}`);
 status = await call('GET', '/api/cloud/v1/status', { token: phone });
 assert(status.data.waitingForMac === 0, 'the desktop\'s own edits do not wait for the Mac');
+const rawSmart = await call('POST', '/api/cloud/v1/edits', { token: desktop, json: { entries: [{ at: new Date().toISOString(), body: { type: 'section.add', playlistId: smart.data.id, sectionId: 'S1', name: 'x' } }] } });
+assert(rawSmart.data.results[0].status === 'refused' && rawSmart.data.results[0].code === 409, `an applier refusal carries its code: ${JSON.stringify(rawSmart.data)}`);
+assert((await call('POST', '/api/cloud/v1/edits', { token: phone, json: { entries: [] } })).status === 403, 'phones send edits through the desktop paths, not the raw log');
+
+// A person's action always lands, even when the Mac's clock is ahead: it is stamped past the newer change.
+const ahead = new Date(Date.now() + 3_600_000).toISOString();
+const macNote = { type: 'track.note' as const, trackId: desk.tracks[1], note: 'from the Mac' };
+const macPost = await call('POST', '/api/cloud/v1/edits', { token: desktop, json: { entries: [{ at: ahead, body: macNote }] } });
+assert(macPost.data.results[0].status === 'applied', `the Mac's future-stamped note applies: ${JSON.stringify(macPost.data)}`);
+const cursor = (await call('GET', '/api/cloud/v1/status', { token: desktop })).data.latestEditId as number;
+const phoneNote = await call('PUT', `/api/library/tracks/${desk.tracks[1]}/note`, { token: phone, json: { note: 'from the phone' } });
+assert(phoneNote.status === 200 && phoneNote.data.note === 'from the phone', `the phone's later note lands: ${phoneNote.status} ${JSON.stringify(phoneNote.data)}`);
+const logged = (await call('GET', `/api/cloud/v1/edits?after=${cursor}`, { token: desktop })).data.entries as { id: number; at: string; origin: string; body: any }[];
+const phoneEntry = logged.find((e) => e.origin === 'phone' && e.body.type === 'track.note');
+assert(phoneEntry && phoneEntry.at > ahead, `the phone's note is logged stamped past the Mac's: ${JSON.stringify(logged)}`);
+// The Mac had made its note locally; the replayed phone entry still wins there.
+assert(applyEdit(desk.db, { at: ahead, origin: 'desktop', body: macNote }, desk.deps).status === 'applied', 'Mac note applied on the desktop fixture');
+const replay = applyEdit(desk.db, { at: phoneEntry.at, origin: 'phone', body: phoneEntry.body, id: String(phoneEntry.id) }, desk.deps);
+const deskNote = (desk.db.prepare(`SELECT note FROM track WHERE id = ?`).get(desk.tracks[1]) as { note: string | null } | null)?.note;
+assert(replay.status === 'applied' && deskNote === 'from the phone', `the replayed phone note wins on the Mac: ${replay.status} ${deskNote}`);
+await call('POST', '/api/cloud/v1/edits/ack', { token: desktop, json: { through: (await call('GET', '/api/cloud/v1/status', { token: desktop })).data.latestEditId } });
+
+// Cookie-signed writes must come from the app's own origin; bearer requests are exempt.
+const cookieWrite = (headers: Record<string, string>) => cloud.fetch(new Request(`${base}/api/library/tracks/${desk.tracks[2]}/star`, { method: 'PUT', headers: { cookie: `booth_token=${encodeURIComponent(phone)}`, ...headers } }));
+assert((await cookieWrite({ origin: 'http://evil.test' })).status === 403, 'a cookie write from another origin is refused');
+assert((await cookieWrite({ 'sec-fetch-site': 'cross-site' })).status === 403, 'a cross-site cookie write is refused');
+assert((await cookieWrite({ 'sec-fetch-site': 'same-site' })).status === 403, 'a same-site (other subdomain) cookie write is refused');
+assert((await cookieWrite({ origin: base, 'sec-fetch-site': 'same-origin' })).status === 200, 'a same-origin cookie write is allowed');
+assert((await cookieWrite({})).status === 200, 'a cookie write with no origin headers is allowed');
+assert((await call('PUT', `/api/library/tracks/${desk.tracks[2]}/star`, { token: phone, headers: { origin: 'http://evil.test' } })).status === 200, 'bearer writes are exempt');
+const cookieRead = await cloud.fetch(new Request(`${base}/api/library/releases`, { headers: { cookie: `booth_token=${encodeURIComponent(phone)}`, 'sec-fetch-site': 'cross-site' } }));
+assert(cookieRead.status === 200, 'reads are not refused');
+
 const many = Array.from({ length: 501 }, () => ({ at: new Date().toISOString(), body: { type: 'track.star', trackId: desk.tracks[2], starred: true } }));
 assert((await call('POST', '/api/cloud/v1/edits', { token: desktop, json: { entries: many } })).status === 413, 'more than 500 entries 413');
 assert((await call('POST', '/api/cloud/v1/edits', { token: desktop, json: { nope: 1 } })).status === 400, 'entries required');
@@ -184,6 +216,9 @@ assert((await call('POST', '/api/cloud/v1/artwork/check', { token: desktop, json
 
 // Static files: none configured → 404.
 assert((await call('GET', '/')).status === 404, 'no public dir → 404');
+assert((await call('GET', '/api')).status === 401, 'exactly /api is the API, not a static file');
+assert((await call('GET', '/api', { token: phone })).status === 404, 'exactly /api is 404 when signed in');
+assert((await call('POST', '/')).status === 405, 'static serving is GET/HEAD only');
 
 // Events stream: a change arrives as an SSE event.
 const ctl = new AbortController();
@@ -193,10 +228,52 @@ const reader = ev.body!.getReader();
 await call('DELETE', `/api/library/tracks/${desk.tracks[0]}/star`, { token: phone });
 const chunk = new TextDecoder().decode((await reader.read()).value);
 assert(chunk.startsWith('event: change\ndata: ') && chunk.includes('"kind":"edit"'), `event: ${chunk}`);
+assert(cloud.openStreams() === 1, 'one stream open');
 ctl.abort();
 await reader.cancel().catch(() => {});
+assert(cloud.openStreams() === 0, 'no stream (or listener) left after the client goes');
+await call('PUT', `/api/library/tracks/${desk.tracks[0]}/star`, { token: phone });
+
+// Revoking a device ends its streams.
+const pair2 = await call('POST', '/api/cloud/v1/pair', { token: desktop });
+const claim2 = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: pair2.data.code, deviceName: 'Old phone' } });
+const ev2 = await cloud.fetch(new Request(`${base}/api/cloud/v1/events`, { headers: { authorization: `Bearer ${claim2.data.token}` } }));
+const reader2 = ev2.body!.getReader();
+const old = (await call('GET', '/api/cloud/v1/devices', { token: desktop })).data.devices.find((d: { name: string }) => d.name === 'Old phone');
+await call('DELETE', `/api/cloud/v1/devices/${old.id}`, { token: desktop });
+assert((await reader2.read()).done && cloud.openStreams() === 0, 'a revoked device\'s stream is closed');
+assert((await call('GET', '/api/cloud/v1/status', { token: claim2.data.token })).status === 401, 'a revoked device is signed out');
+const pair3 = await call('POST', '/api/cloud/v1/pair/claim', { json: { code: (await call('POST', '/api/cloud/v1/pair', { token: desktop })).data.code, deviceName: 'n'.repeat(500) } });
+assert(pair3.status === 200, 'a long device name is accepted');
+const named = (await call('GET', '/api/cloud/v1/devices', { token: desktop })).data.devices.find((d: { name: string }) => d.name.startsWith('nnn'));
+assert(named.name.length === 80, `device names are cut to 80: ${named.name.length}`);
+const ev3 = await cloud.fetch(new Request(`${base}/api/cloud/v1/events`, { headers: { authorization: `Bearer ${phone}` } }));
+const reader3 = ev3.body!.getReader();
 
 cloud.close();
+assert((await reader3.read()).done && cloud.openStreams() === 0, 'closing the cloud ends every stream');
+
+// Static files from a real public dir: contained, with the index fallback.
+const pubRoot = mkdtempSync(join(tmpdir(), 'booth-cloud-pub-'));
+const pubDir = join(pubRoot, 'public');
+mkdirSync(join(pubDir, 'assets'), { recursive: true });
+writeFileSync(join(pubDir, 'index.html'), '<!doctype html>app');
+writeFileSync(join(pubDir, 'assets', 'app.js'), 'js');
+writeFileSync(join(pubRoot, 'secret.txt'), 'secret');
+const pub = createCloud({ dataDir: join(pubRoot, 'data'), migrationsDir, publicDir: pubDir });
+const get = async (path: string, method = 'GET') => { const r = await pub.fetch(new Request(base + path, { method })); return { status: r.status, text: await r.text() }; };
+assert((await get('/assets/app.js')).text === 'js', 'a static file is served');
+assert((await get('/')).text.includes('app'), '/ is the index');
+assert((await get('/playlists/123')).text.includes('app'), 'an app route falls back to the index');
+assert((await get('/assets/')).text.includes('app'), 'a directory falls back to the index');
+for (const evil of ['/..%2Fsecret.txt', '/assets/..%2F..%2Fsecret.txt', '/%2E%2E%2Fsecret.txt', '/assets%2F..%2F..%2Fsecret.txt', '/x%00']) {
+  const r = await get(evil);
+  assert(!r.text.includes('secret') && (r.status === 400 || r.text.includes('app')), `traversal ${evil} refused: ${r.status} ${r.text}`);
+}
+assert((await get('/../secret.txt')).text.includes('app'), 'a literal ../ is normalised inside the root');
+assert((await get('/', 'HEAD')).status === 200, 'HEAD is served');
+assert((await get('/', 'DELETE')).status === 405, 'other methods are 405');
+pub.close();
 
 // Rate limiting failed sign-in attempts, on a cloud with its own clock.
 let clock = Date.parse('2026-11-19T12:00:00.000Z');
@@ -224,6 +301,8 @@ const afterWait = await callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: {
 assert(afterWait.status === 200, `a minute later the address may try again: ${afterWait.status}`);
 for (let i = 0; i < 10; i++) await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.3.0.1') });
 assert((await callOn(rl, 'POST', '/api/cloud/v1/recover', { json: { code: rlSetup.data.recoveryCodes[0], deviceName: 'x' }, headers: from('10.3.0.1') })).status === 429, 'recover is rate limited');
+const burst = await Promise.all(Array.from({ length: 15 }, () => callOn(rl, 'POST', '/api/cloud/v1/pair/claim', { json: { code: 'nope', deviceName: 'x' }, headers: from('10.5.0.1') })));
+assert(burst.filter((r) => r.status === 429).length === 5, `concurrent attempts can't slip past the cap: ${burst.map((r) => r.status)}`);
 for (let i = 0; i < 10; i++) await callOn(rl, 'POST', '/api/cloud/v1/setup', { json: { secret: 'wrong', deviceName: 'x' }, headers: from('10.4.0.1') });
 assert((await callOn(rl, 'POST', '/api/cloud/v1/setup', { json: { secret: 'wrong', deviceName: 'x' }, headers: from('10.4.0.1') })).status === 429, 'setup is rate limited');
 rl.close();

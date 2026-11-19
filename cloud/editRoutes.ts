@@ -45,20 +45,22 @@ const playlistExists = (db: Database, id: string) => !!db.prepare(`SELECT 1 FROM
 const strings = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null);
 
 /**
- * The reply for a request whose edits didn't all go through: the first
- * failure decides it, mapped the way the desktop's applyLocal maps it. Null
- * when every edit applied (or was stale, which the desktop never sees).
+ * The reply for a request whose edits didn't all apply: the first that didn't
+ * decides it, mapped the way the desktop's applyLocal maps it. Anything else
+ * (a stale edit, which a person's own action never should be) is 409, never a
+ * 200 with an empty body. Null when every edit applied.
  */
 export function editFailure(plan: Extract<EditPlan, { kind: 'edits' }>, results: EditOutcome[]): Reply | null {
-  const bad = results.find((r) => r.status === 'invalid' || r.status === 'missing' || r.status === 'refused' || r.status === 'failed' || r.status === 'logged');
+  const bad = results.find((r) => r.status !== 'applied');
   if (!bad) return null;
   const status =
     bad.status === 'invalid' ? 400
     : bad.status === 'missing' ? (plan.missingStatus ?? 404)
     : bad.status === 'refused' ? (bad.code ?? 400)
     : bad.status === 'failed' ? 500
-    : 503; // 'logged': no library yet; the server answers 503 before this can happen.
-  const reason = bad.reason ?? (bad.status === 'logged' ? 'Waiting for your Mac to send the library.' : bad.status);
+    : bad.status === 'logged' ? 503 // no library yet; the server answers 503 before this can happen
+    : 409;
+  const reason = bad.reason ?? (status === 409 ? 'that change was overtaken by a newer one' : bad.status);
   if (plan.errorKey === 'error') return { status, body: { error: status === 404 ? 'not_found' : reason } };
   return { status, body: { message: reason } };
 }

@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { applyEdit } from '../src/lib/server/edits/apply';
-import type { ApplyDeps, ApplyStatus } from '../src/lib/server/edits/result';
+import type { ApplyDeps, ApplyResult, ApplyStatus } from '../src/lib/server/edits/result';
+import type { EditBody } from '../src/lib/server/edits/types';
 import { validateEditBody } from '../src/lib/server/edits/validate';
 import type { Device, Store } from './store';
 
@@ -120,6 +121,31 @@ export function openLibrary(opts: { dir: string; migrationsDir: string; store: S
       info = { at: now.toISOString(), migration, editsThrough };
       writeFileSync(infoPath, JSON.stringify(info));
       return { ok: true, reapplied };
+    },
+
+    /**
+     * Edits the person just made through the cloud, at the desktop's own
+     * paths: like the desktop's own edits they always apply, stamped just past
+     * any newer change they override, and are logged with that stamp so the
+     * Mac's replay judges them the same way. Only applied edits are logged.
+     * Bodies must already be valid; there must be a library.
+     */
+    applyAsPerson(bodies: EditBody[], device: Device, now = new Date()):
+      { id: number | null; status: ApplyStatus | 'failed' | 'logged'; reason?: string; code?: 400 | 409; data?: unknown; at?: string }[] {
+      const deps: ApplyDeps = { ...cloudDeps, localOrigin: device.kind };
+      return bodies.map((body) => {
+        if (!db) return { id: null, status: 'logged' as const, reason: 'Waiting for your Mac to send the library.' };
+        let r: ApplyResult;
+        try {
+          r = applyEdit(db, { at: now.toISOString(), origin: device.kind, body }, deps);
+        } catch (err) {
+          return { id: null, status: 'failed' as const, reason: err instanceof Error ? err.message : String(err) };
+        }
+        if (r.status !== 'applied') return { id: null, status: r.status, reason: r.reason, code: r.code, data: r.data };
+        const at = r.at ?? now.toISOString();
+        const id = opts.store.appendEdit({ at, origin: device.kind, body, deviceId: device.id }, now);
+        return { id, status: r.status, data: r.data, at };
+      });
     },
 
     applyIncoming(entries: { at: string; body: unknown }[], device: Device):

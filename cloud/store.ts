@@ -17,6 +17,8 @@ export type DeviceKind = 'desktop' | 'phone';
 export interface Device { id: string; kind: DeviceKind; name: string; createdAt: string; lastSeenAt: string | null }
 export interface LoggedEdit { id: number; at: string; origin: string; body: EditBody }
 
+/** Device names are cut to this many characters, here and by the server. */
+export const MAX_DEVICE_NAME = 80;
 const PHONE_IDLE_MS = 90 * 86_400_000;
 const PAIRING_MS = 5 * 60_000;
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -71,9 +73,9 @@ export function openStore(path: string) {
   function addDevice(kind: DeviceKind, name: string, now: Date): { token: string; device: Device } {
     const id = ulid();
     const token = randomToken();
-    db.prepare(`INSERT INTO device (id, kind, name, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)`).run(id, kind, name.slice(0, 80), iso(now), iso(now));
+    db.prepare(`INSERT INTO device (id, kind, name, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)`).run(id, kind, name.slice(0, MAX_DEVICE_NAME), iso(now), iso(now));
     db.prepare(`INSERT INTO device_token (token_hash, device_id) VALUES (?, ?)`).run(hash(token), id);
-    return { token, device: { id, kind, name: name.slice(0, 80), createdAt: iso(now), lastSeenAt: iso(now) } };
+    return { token, device: { id, kind, name: name.slice(0, MAX_DEVICE_NAME), createdAt: iso(now), lastSeenAt: iso(now) } };
   }
 
   return {
