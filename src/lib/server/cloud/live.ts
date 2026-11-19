@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getDb } from '$lib/server/db';
 import { latestMigration } from '$lib/server/db/migrate';
@@ -11,14 +11,13 @@ import { liveDeps } from '$lib/server/edits/live';
 import { cloudConfig } from './config';
 import { forgetCloudPosition, outboxCount } from './outbox';
 import { createCloudSync, type CloudSyncDeps } from './sync';
+import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
 /**
  * The desktop's sync loop, wired to the real database, network and art folder.
  * Desktop only; started when a cloud is configured (at boot, or on connect).
  */
 
-/** The folder the artwork route serves. */
-const artworkDir = join(homedir(), '.booth', 'artwork');
 /** Names the cloud accepts for art (no dotfiles, no paths). */
 const gzipAsync = promisify(gzip);
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
@@ -50,14 +49,15 @@ function liveCloudDeps(config: { url: string; token: string }): CloudSyncDeps {
     },
     migration: latestMigration,
     artwork: () => {
+      const dir = resolvedArtworkRoot();
       let names: string[];
       try {
-        names = readdirSync(artworkDir);
+        names = readdirSync(dir);
       } catch {
         return [];
       }
       return names.filter((n) => SAFE_NAME.test(n)).flatMap((name) => {
-        const p = join(artworkDir, name);
+        const p = join(dir, name);
         try {
           const st = statSync(p);
           return st.isFile() ? [{ name, size: st.size, mtimeMs: st.mtimeMs, read: () => readFileSync(p) }] : [];

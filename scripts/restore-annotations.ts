@@ -178,7 +178,7 @@ const toCovers = [...target.covers].filter(([id, url]) => {
   const row = db.prepare(`SELECT cover_override FROM release WHERE id = ?`).get(id) as { cover_override: string | null } | undefined;
   if (!row || row.cover_override === url) return false;
   if (!url) return true;
-  return existsSync(join(homedir(), '.booth', 'artwork', url.replace('/api/artwork/', '').replace(/\?.*$/, '')));
+  return existsSync(join(process.env.BOOTH_ARTWORK_PATH || join(homedir(), '.booth', 'artwork'), url.replace('/api/artwork/', '').replace(/\?.*$/, '')));
 });
 
 // Colour pins: style names, so they need no id matching. Re-pin any that differ.

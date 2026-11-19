@@ -2,11 +2,10 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
 import { getDb } from '$lib/server/db';
 import { getPlaylist, setPlaylistCover, clearPlaylistCover } from '$lib/server/library/playlists';
+import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
-const artworkDir = join(homedir(), '.booth', 'artwork');
 const EXT_BY_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -22,7 +21,7 @@ function safeId(id: string): boolean {
 /** Remove any existing cover file for this playlist (any known extension). */
 function removeCoverFiles(id: string): void {
   for (const ext of new Set(Object.values(EXT_BY_TYPE))) {
-    const p = join(artworkDir, `playlist-${id}.${ext}`);
+    const p = join(resolvedArtworkRoot(), `playlist-${id}.${ext}`);
     if (existsSync(p)) unlinkSync(p);
   }
 }
@@ -39,9 +38,10 @@ export const POST: RequestHandler = async ({ params, request }) => {
   if (!ext) throw error(400, `unsupported image type: ${file.type}`);
   if (file.size > MAX_BYTES) throw error(413, 'image too large (max 10MB)');
 
-  mkdirSync(artworkDir, { recursive: true });
+  const dir = resolvedArtworkRoot();
+  mkdirSync(dir, { recursive: true });
   removeCoverFiles(params.id); // drop a prior cover of a different extension
-  writeFileSync(join(artworkDir, `playlist-${params.id}.${ext}`), Buffer.from(await file.arrayBuffer()));
+  writeFileSync(join(dir, `playlist-${params.id}.${ext}`), Buffer.from(await file.arrayBuffer()));
 
   // ?v= busts the immutable cache on /api/artwork when the cover is replaced.
   const coverUrl = `/api/artwork/playlist-${params.id}.${ext}?v=${Date.now()}`;

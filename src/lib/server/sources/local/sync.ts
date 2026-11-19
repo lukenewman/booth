@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseFile as parseAudioFile } from 'music-metadata';
 import { listAudioFiles, runInboxIngest } from './ingest';
@@ -25,8 +24,7 @@ import {
 } from './date_overlay';
 import { parseITunesLibrary, type ITunesTrack } from './parse';
 import type { SourceRelease, SyncInput, SyncResult } from '../types';
-
-const artworkDir = join(homedir(), '.booth', 'artwork');
+import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
 function squashAlphanumLower(s: string): string {
   return s.normalize('NFD').replace(/\p{Diacritic}+/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -224,7 +222,7 @@ function pickDefined<T extends Record<string, unknown>>(o: T): Partial<T> {
 }
 
 /**
- * Read embedded cover art from an audio file and cache it to ~/.booth/artwork/.
+ * Read embedded cover art from an audio file and cache it in the artwork folder (~/.booth/artwork unless BOOTH_ARTWORK_PATH).
  * Returns the local API URLs for the cached image, or null if no artwork found.
  * Skips file I/O on subsequent calls when the cache file already exists.
  */
@@ -245,8 +243,9 @@ async function extractArtwork(
     if (!picture) return null;
 
     const imgExt = picture.format === 'image/png' ? 'png' : 'jpg';
-    mkdirSync(artworkDir, { recursive: true });
-    writeFileSync(join(artworkDir, `itunes-${hash}.${imgExt}`), picture.data);
+    const dir = resolvedArtworkRoot();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `itunes-${hash}.${imgExt}`), picture.data);
 
     const url = `/api/artwork/itunes-${hash}.${imgExt}`;
     return { thumbUrl: url, coverUrl: url };
@@ -258,7 +257,7 @@ async function extractArtwork(
 /** Returns the extension of an already-cached artwork file, or null if not cached. */
 function cachedArtworkExt(hash: string): string | null {
   for (const ext of ['jpg', 'png']) {
-    if (existsSync(join(artworkDir, `itunes-${hash}.${ext}`))) return ext;
+    if (existsSync(join(resolvedArtworkRoot(), `itunes-${hash}.${ext}`))) return ext;
   }
   return null;
 }

@@ -2,9 +2,8 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, extname } from 'node:path';
-import { homedir } from 'node:os';
+import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
-const artworkDir = join(homedir(), '.booth', 'artwork');
 
 const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -20,7 +19,7 @@ export const GET: RequestHandler = ({ params }) => {
     throw error(400, 'Invalid filename');
   }
 
-  const filePath = join(artworkDir, filename);
+  const filePath = join(resolvedArtworkRoot(), filename);
   if (!existsSync(filePath)) throw error(404, 'Not found');
 
   const ext = extname(filename).toLowerCase();

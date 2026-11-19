@@ -1,7 +1,6 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { parseFile } from 'music-metadata';
 import type { ArtworkDeps } from './artworkBackfill';
+import { resolvedArtworkRoot } from './artworkPath';
 
 const UA = 'Mozilla/5.0 (booth; personal library)';
 
@@ -18,7 +17,7 @@ async function get(url: string): Promise<Response | null> {
 export function artworkDeps(): ArtworkDeps {
   return {
     // Same directory the local sync caches embedded art in.
-    artworkDir: join(homedir(), '.booth', 'artwork'),
+    artworkDir: resolvedArtworkRoot(),
     appleAlbumId: async (filePath) => {
       try {
         const m = await parseFile(filePath, { duration: false, skipCovers: true });

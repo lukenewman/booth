@@ -2,13 +2,12 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
 import { getDb } from '$lib/server/db';
 import { setReleaseCover } from '$lib/server/library/releaseCover';
 import { recordAnnotation } from '$lib/server/backup';
+import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
 // Same rules as playlist covers (see api/playlists/[id]/cover).
-const artworkDir = join(homedir(), '.booth', 'artwork');
 const EXT_BY_TYPE: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -19,7 +18,7 @@ function safeId(id: string): boolean {
 
 function removeCoverFiles(id: string): void {
   for (const ext of new Set(Object.values(EXT_BY_TYPE))) {
-    const p = join(artworkDir, `release-${id}.${ext}`);
+    const p = join(resolvedArtworkRoot(), `release-${id}.${ext}`);
     if (existsSync(p)) unlinkSync(p);
   }
 }
@@ -39,9 +38,10 @@ export const POST: RequestHandler = async ({ params, request }) => {
   if (!ext) throw error(400, `unsupported image type: ${file.type}`);
   if (file.size > MAX_BYTES) throw error(413, 'image too large (max 10MB)');
 
-  mkdirSync(artworkDir, { recursive: true });
+  const dir = resolvedArtworkRoot();
+  mkdirSync(dir, { recursive: true });
   removeCoverFiles(params.id);
-  writeFileSync(join(artworkDir, `release-${params.id}.${ext}`), Buffer.from(await file.arrayBuffer()));
+  writeFileSync(join(dir, `release-${params.id}.${ext}`), Buffer.from(await file.arrayBuffer()));
   // ?v= busts the immutable cache on /api/artwork when the cover is replaced.
   const coverUrl = `/api/artwork/release-${params.id}.${ext}?v=${Date.now()}`;
   const db = getDb();
