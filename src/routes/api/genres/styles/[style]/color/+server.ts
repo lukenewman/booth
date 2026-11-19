@@ -8,7 +8,7 @@ export const PUT: RequestHandler = async ({ params, request }) => {
   const body = (await request.json().catch(() => ({}))) as { slot?: unknown };
   const slot = typeof body.slot === 'number' ? body.slot : NaN;
   try {
-    return json(applyLocal(getDb(), { type: 'style.color', style: params.style, slot }));
+    return json(applyLocal(getDb(), { type: 'style.color', style: params.style.trim(), slot }));
   } catch (e) {
     if (isHttpError(e)) return json({ error: e.body.message }, { status: e.status });
     throw e;

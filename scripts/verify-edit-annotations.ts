@@ -15,7 +15,7 @@ import { makeFixture } from './edits-fixture';
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
 
-const { db, release, tracks: [t1, t2], deps, at, entry } = makeFixture();
+const { db, release, tracks: [t1, t2], deps, at, entry, rowCounts } = makeFixture();
 const starredAt = (id: string) => (db.prepare(`SELECT starred_at FROM track WHERE id = ?`).get(id) as { starred_at: string | null }).starred_at;
 const note = (id: string) => (db.prepare(`SELECT note FROM track WHERE id = ?`).get(id) as { note: string | null }).note;
 
@@ -44,11 +44,17 @@ assert(r.status === 'applied' && note(t2) === 'from phone', 'phone note applies'
 r = applyEdit(db, entry({ type: 'track.note', trackId: t2, note: 'from laptop' }, at(20), 'desktop'), deps);
 assert(r.status === 'applied' && note(t2) === 'from laptop', `a desktop edit always applies locally: ${r.status} ${note(t2)}`);
 
-// Missing target.
+// Missing target: reported, and nothing changes.
+const missBefore = { journal: deps.log.journal.length, tracks: deps.log.ownedTracks.length, releases: deps.log.ownedReleases.length, rows: JSON.stringify(rowCounts()) };
 r = applyEdit(db, entry({ type: 'track.star', trackId: 'GONE', starred: true }, at(30)), deps);
 assert(r.status === 'missing', `star on a missing track: ${r.status}`);
 r = applyEdit(db, entry({ type: 'release.vet', releaseId: 'GONE', vetted: true }, at(30)), deps);
 assert(r.status === 'missing', `vet on a missing release: ${r.status}`);
+assert(
+  deps.log.journal.length === missBefore.journal && deps.log.ownedTracks.length === missBefore.tracks &&
+    deps.log.ownedReleases.length === missBefore.releases && JSON.stringify(rowCounts()) === missBefore.rows,
+  'missing targets write no log entry, queue no file write, and add or remove no rows',
+);
 
 // Refusals.
 r = applyEdit(db, entry({ type: 'track.bpm', trackId: t1, bpm: 900 }, at(40)), deps);
