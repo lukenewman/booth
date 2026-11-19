@@ -203,14 +203,13 @@ const bodyText = () => js<string>('document.body.innerText');
 const hasText = (s: string) => `document.body.innerText.includes(${JSON.stringify(s)})`;
 /** A real pointer tap at the element's centre, not a synthetic click. */
 async function tap(selector: string) { return tapEl(`document.querySelector(${JSON.stringify(selector)})`, selector); }
-/** `at: 'left'` taps 6px in from the left edge instead of the centre. */
-async function tapEl(element: string, label: string, at: 'centre' | 'left' = 'centre') {
+async function tapEl(element: string, label: string) {
   const box = await js<{ x: number; y: number } | null>(`(() => {
     const el = ${element};
     if (!el) return null;
     el.scrollIntoView({ block: 'center' });
     const r = el.getBoundingClientRect();
-    return { x: ${at === 'left'} ? r.left + 6 : r.left + r.width / 2, y: r.top + r.height / 2 };
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
   assert(box, `nothing to tap at ${label}`);
   if (process.env.BOOTH_UI_DEBUG) console.log('tap', label, box, await js(`(() => { const e = document.elementFromPoint(${box.x}, ${box.y}); return e ? e.outerHTML.slice(0, 160) : null; })()`));
@@ -372,9 +371,11 @@ await waitFor(hasText('This needs your Mac.'), 'the needs-Mac toast');
 
 // ---- (d) Star a track in the UI → a phone edit on the cloud ---------------------------------
 const starOf = (i: number) => `document.querySelectorAll('.track-row')[${i}]?.querySelector('button.star')`;
-// On a phone the star's 44px touch box overflows its 14px column and the index cell paints over
-// its centre (pre-existing in the mobile release tracklist), so tap the part of the box that shows.
-await tapEl(starOf(0), 'the first track\'s star', 'left');
+// A tap at the star's centre must land on the star: on a phone its 44px touch box has a column of
+// its own, and nothing (the track number) paints over it (BOO-136).
+const starHit = await js<string>(`(() => { const s = ${starOf(0)}; s.scrollIntoView({ block: 'center' }); const r = s.getBoundingClientRect(); const y = r.top + r.height / 2; const miss = [r.left + 2, r.left + r.width / 2, r.right - 2].map((x) => document.elementFromPoint(x, y)).find((h) => !h || !s.contains(h)); return r.width >= 44 && r.height >= 44 && !miss ? 'ok' : \`\${r.width}x\${r.height}, a point inside it hits \${miss?.outerHTML.slice(0, 80)}\`; })()`);
+assert(starHit === 'ok', `the star's 44×44 target is clear of the track number: ${starHit}`);
+await tapEl(starOf(0), 'the first track\'s star');
 let logged: { origin: string; body: { type: string; trackId: string } }[] = [];
 for (let i = 0; i < 50; i++) {
   logged = (await api('GET', '/api/cloud/v1/edits?after=0', { token: desk })).data.entries;

@@ -208,7 +208,7 @@
    */
   const anyRekordbox = $derived(tracks.some((t) => t.rekordbox));
   const trackGrid = $derived(
-    ['14px', '22px', 'minmax(0, 1fr)', anyRekordbox ? '34px' : null, anyBpm ? '40px' : null, '44px', onAddTrack ? '24px' : null].filter(Boolean).join(' '),
+    ['var(--star-col)', '22px', 'minmax(0, 1fr)', anyRekordbox ? '34px' : null, anyBpm ? '40px' : null, '44px', onAddTrack ? '24px' : null].filter(Boolean).join(' '),
   );
 
   const releaseCtx = $derived({
@@ -886,6 +886,13 @@
      Zero side padding here makes the button box equal its glyph, which leaves
      the index's own centring symmetric. */
   .track-row :global(button.star) { padding: 2px 0; }
+  /* The star's column. On touch the star grows to a 44px target (StarButton),
+     so the column grows with it; in a 14px column the box overflowed under the
+     track number, and a tap on the star landed on the number (BOO-136). */
+  .track-row { --star-col: 14px; }
+  @media (max-width: 768px) {
+    .track-row { --star-col: 44px; }
+  }
 
   .index {
     display: grid;
