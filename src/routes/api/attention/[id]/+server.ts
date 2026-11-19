@@ -4,10 +4,24 @@ import { getDb } from '$lib/server/db';
 import { FindingError, settleFinding, type SettleAction } from '$lib/server/library/findings';
 import { runFreshSync } from '$lib/server/library/sync_run';
 import { moveToTrash } from '$lib/server/trash';
+import { applyEdit } from '$lib/server/edits/apply';
+import { liveDeps } from '$lib/server/edits/live';
+import { DECISION_SETTLES } from '$lib/server/edits/types';
 
 export const POST: RequestHandler = async ({ params, request }) => {
   const db = getDb();
   const action = (await request.json()) as SettleAction;
+  if ((DECISION_SETTLES as readonly string[]).includes(action.type)) {
+    const r = applyEdit(
+      db,
+      { at: new Date().toISOString(), origin: 'desktop', body: { type: 'finding.settle', findingId: params.id, action: action.type as (typeof DECISION_SETTLES)[number] } },
+      liveDeps
+    );
+    // A finding that's gone or already settled answered 400 before edits existed; keep that.
+    if (r.status === 'missing') throw error(400, r.reason ?? 'this finding is no longer open');
+    if (r.status === 'refused') throw error(r.code ?? 400, r.reason ?? 'refused');
+    return json({ ok: true, synced: false, notTrashed: [] });
+  }
   let result: ReturnType<typeof settleFinding>;
   try {
     result = settleFinding(db, params.id, action);
