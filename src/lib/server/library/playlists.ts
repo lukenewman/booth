@@ -175,16 +175,17 @@ export function createPlaylist(
   name: string,
   targetMinutes: number | null = null,
   rule: SmartRule | null = null,
+  ids?: { id: string; unsortedId: string },
 ): PlaylistSummary {
   const clean = name.trim();
   if (!clean) throw new Error('playlist name required');
-  const id = ulid();
+  const id = ids?.id ?? ulid();
   db.transaction(() => {
     db.prepare(`INSERT INTO playlist (id, name, target_minutes, rule) VALUES (?, ?, ?, ?)`)
       .run(id, clean, rule ? null : targetMinutes, rule ? JSON.stringify(rule) : null);
     db.prepare(
       `INSERT INTO playlist_section (id, playlist_id, name, position, is_unsorted) VALUES (?, ?, 'Unsorted', 0, 1)`,
-    ).run(ulid(), id);
+    ).run(ids?.unsortedId ?? ulid(), id);
   })();
   if (rule) {
     const ids = smartTrackIds(db, rule);
@@ -409,7 +410,7 @@ function addReleaseInner(db: Database, playlistId: string, releaseId: string): {
   return { added: true, entryId };
 }
 
-function isGigNow(db: Database, playlistId: string): boolean {
+export function isGigNow(db: Database, playlistId: string): boolean {
   const row = db.prepare(`SELECT ${IS_GIG} AS g FROM playlist WHERE id = ?`).get(playlistId) as { g: number } | undefined;
   return !!row?.g;
 }
@@ -444,6 +445,7 @@ export function addTrack(
   playlistId: string,
   trackId: string,
   sectionId?: string,
+  entryId?: string,
 ): { added: boolean; entryId: string; sectionName: string } {
   assertNotSmart(db, playlistId);
   return db.transaction(() => {
@@ -460,14 +462,14 @@ export function addTrack(
     const snap = snapshotTrack(db, trackId);
     if (!snap) throw new Error(`track not found: ${trackId}`);
 
-    const entryId = ulid();
+    const newEntryId = entryId ?? ulid();
     db.prepare(
       `INSERT INTO playlist_track (id, playlist_id, section_id, track_id, position, snap_artist, snap_title, snap_album, snap_position)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(entryId, playlistId, target.id, trackId, nextPosition(db, 'playlist_track', 'section_id', target.id), snap.artist, snap.title, snap.album, snap.position);
+    ).run(newEntryId, playlistId, target.id, trackId, nextPosition(db, 'playlist_track', 'section_id', target.id), snap.artist, snap.title, snap.album, snap.position);
     if (snap.releaseId && isGigNow(db, playlistId)) addReleaseInner(db, playlistId, snap.releaseId);
     touch(db, playlistId);
-    return { added: true, entryId, sectionName: target.name };
+    return { added: true, entryId: newEntryId, sectionName: target.name };
   })();
 }
 
@@ -539,19 +541,19 @@ export function moveEntry(db: Database, playlistId: string, entryId: string, sec
   })();
 }
 
-export function createSection(db: Database, playlistId: string, name: string): { id: string; name: string } {
+export function createSection(db: Database, playlistId: string, name: string, id?: string): { id: string; name: string } {
   assertNotSmart(db, playlistId);
   const clean = name.trim();
   if (!clean) throw new Error('section name required');
-  const id = ulid();
+  const sectionId = id ?? ulid();
   db.transaction(() => {
     db.prepare(
       `INSERT INTO playlist_section (id, playlist_id, name, position, is_unsorted) VALUES (?, ?, ?, ?, 0)`,
-    ).run(id, playlistId, clean, nextPosition(db, 'playlist_section', 'playlist_id', playlistId));
+    ).run(sectionId, playlistId, clean, nextPosition(db, 'playlist_section', 'playlist_id', playlistId));
     backfillCrate(db, playlistId);
     touch(db, playlistId);
   })();
-  return { id, name: clean };
+  return { id: sectionId, name: clean };
 }
 
 export function renameSection(db: Database, playlistId: string, sectionId: string, name: string): void {
