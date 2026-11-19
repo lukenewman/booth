@@ -4,7 +4,14 @@
  *  - the cloud serves that index for / and for a deep link, with its CSP;
  *  - every inline script in the built index is hashed into the CSP's script-src;
  *  - the CLOUD flag is compiled in for the cloud build;
- *  - with BOOTH_BUILD unset the desktop config still uses adapter-node.
+ *  - with BOOTH_BUILD unset the desktop config still uses adapter-node;
+ *  - each build carries only its own side's code: no passkey wrappers or passkey
+ *    endpoints in the desktop's client chunks, no QR-code library in the cloud's.
+ *
+ * Builds the desktop app first (into build/), then the cloud app (into
+ * cloud/public): the desktop output is the positive control for the checks on
+ * the cloud's, and must be this tree's, not a stale one. Builds don't touch the
+ * library (see verify-build-inert).
  *
  * Run: bun verify scripts/verify-cloud-build.ts
  */
@@ -37,6 +44,9 @@ const publicDir = join(root, 'cloud/public');
   assert(flag('cloud') === '"\\"1\\""', `cloud CLOUD define is ${flag('cloud')}, expected "1"`);
 }
 
+const desktopBuild = Bun.spawnSync(['bun', 'run', 'build'], { cwd: root, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, BOOTH_BUILD: '' } });
+assert(desktopBuild.exitCode === 0, `desktop build failed: ${desktopBuild.stdout.toString().slice(-800)}${desktopBuild.stderr.toString().slice(-800)}`);
+
 const build = Bun.spawnSync(['bun', 'run', 'build:cloud'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
 assert(build.exitCode === 0, `build:cloud failed: ${build.stdout.toString().slice(-800)}${build.stderr.toString().slice(-800)}`);
 
@@ -61,13 +71,23 @@ assert(!js.some((f) => readFileSync(f, 'utf8').includes('VITE_BOOTH_CLOUD')), 't
 // is dead code once CLOUD is true and is dropped from the build. The setup form's POST stays.
 const probe = /fetch\(`\/api\/setup\/discogs`\)|fetch\("\/api\/setup\/discogs"\)|fetch\('\/api\/setup\/discogs'\)/;
 assert(!js.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the Discogs setup probe is still in the cloud build: CLOUD is not live');
-// Positive control, when a desktop build is on disk: it does carry the probe.
+// Positive control: the desktop build, just made, does carry the probe.
 const desktopApp = join(root, 'build/client/_app');
-if (existsSync(desktopApp)) {
-  const djs: string[] = [];
-  (function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && djs.push(join(d, e.name)); })(desktopApp);
-  assert(djs.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the desktop build lost its Discogs setup probe');
-}
+assert(existsSync(desktopApp), 'the desktop build wrote no build/client/_app');
+const djs: string[] = [];
+(function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && djs.push(join(d, e.name)); })(desktopApp);
+assert(djs.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the desktop build lost its Discogs setup probe');
+
+// Each build carries only its own side's code. The passkey wrappers (their endpoints, and the
+// WebAuthn library's messages) belong to the phone app; the QR-code library (its "No input text"
+// error and its Shift-JIS hook) to the Mac's add-a-phone panel. Each side is the other's control.
+const carrying = (files: string[], re: RegExp) => files.filter((f) => re.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length + 1));
+const passkeyCode = /passkey\/(register|login)|WebAuthn/;
+const qrCode = /No input text|toSJISFunc/;
+assert(carrying(js, passkeyCode).length > 0, 'the cloud build has no passkey code: the passkey check is looking for the wrong thing');
+assert(carrying(djs, qrCode).length > 0, 'the desktop build has no QR-code library: the QR check is looking for the wrong thing');
+assert(carrying(djs, passkeyCode).length === 0, `passkey code in the desktop build: ${carrying(djs, passkeyCode).join(', ')}`);
+assert(carrying(js, qrCode).length === 0, `the QR-code library in the cloud build: ${carrying(js, qrCode).join(', ')}`);
 
 const cloud = createCloud({
   dataDir: mkdtempSync(join(tmpdir(), 'booth-cloud-build-')),

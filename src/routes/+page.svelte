@@ -13,9 +13,6 @@
   import PlaylistPicker from '$lib/components/PlaylistPicker.svelte';
   import DiscogsOnboarding from '$lib/components/DiscogsOnboarding.svelte';
   import { CLOUD } from '$lib/cloudMode';
-  import SignIn from '$lib/components/cloud/SignIn.svelte';
-  import Waiting from '$lib/components/cloud/Waiting.svelte';
-  import Unreachable from '$lib/components/cloud/Unreachable.svelte';
   import { cloudSession } from '$lib/cloud/session.svelte';
   import { installCloudFetch } from '$lib/cloud/fetch';
   import { followCloudEvents } from '$lib/cloud/events';
@@ -33,6 +30,8 @@
   let cloudChecked = $state(false);
   // The first status check got no answer (offline, or the cloud erred): nothing to gate on yet.
   let cloudUnreachable = $state(false);
+  // Cloud mode: the phone app's own screens, loaded before the first status check.
+  let screens = $state.raw<typeof import('$lib/cloud/screens') | null>(null);
   async function checkCloud() {
     cloudUnreachable = (await cloudSession.refresh()) === 'unreachable';
     cloudChecked = !cloudUnreachable;
@@ -58,6 +57,9 @@
     void (async () => {
       if (CLOUD) {
         installCloudFetch();
+        // The flag is spelled out (not CLOUD): only a literal the build folds keeps this import,
+        // and the passkey code behind it, out of the desktop bundle. See $lib/cloudMode.
+        if (import.meta.env.VITE_BOOTH_CLOUD === '1') screens = await import('$lib/cloud/screens');
         await checkCloud();
         probed = true;
         return;
@@ -287,12 +289,12 @@
 
 {#if !probed}
   <!-- Initial blank to avoid setup-flash. -->
-{:else if CLOUD && cloudUnreachable}
-  <Unreachable onRetry={checkCloud} />
-{:else if CLOUD && cloudSession.signedOut}
-  <SignIn />
-{:else if CLOUD && cloudSession.waiting}
-  <Waiting />
+{:else if CLOUD && screens && cloudUnreachable}
+  <screens.Unreachable onRetry={checkCloud} />
+{:else if CLOUD && screens && cloudSession.signedOut}
+  <screens.SignIn />
+{:else if CLOUD && screens && cloudSession.waiting}
+  <screens.Waiting />
 {:else if setupNeeded}
   <DiscogsOnboarding reason={setupNeeded} onDone={() => (setupNeeded = null)} />
 {:else}

@@ -6,7 +6,6 @@
    * state until "I've saved them" and are never logged or stored.
    */
   import { onMount } from 'svelte';
-  import QRCode from 'qrcode';
   import { agoText, countdownText, groupRecoveryCode, syncProblem } from '$lib/cloudPanel';
 
   interface Status {
@@ -117,6 +116,8 @@
         pairProblem = res.status === 502 ? 'Can’t reach Booth Cloud.' : 'Couldn’t make a pairing code.';
         return;
       }
+      // Loaded on demand: only adding a phone needs the QR-code library.
+      const { default: QRCode } = await import('qrcode');
       const svg = await QRCode.toString(data.pairUrl, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
       pairing = { code: data.code, expiresAt: data.expiresAt, pairUrl: data.pairUrl, svg, phones: phones.map((d) => d.id) };
       now = Date.now();

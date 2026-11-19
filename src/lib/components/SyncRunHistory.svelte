@@ -4,8 +4,10 @@
   import FolderSourcesPanel from './FolderSourcesPanel.svelte';
   import BackupPanel from './BackupPanel.svelte';
   import TakeoverPanel from './TakeoverPanel.svelte';
-  import CloudPanel from './CloudPanel.svelte';
-  import { CLOUD } from '$lib/cloudMode';
+  // The Mac's Booth Cloud panel; the phone app has none. The flag is spelled out (not CLOUD from
+  // $lib/cloudMode): only a literal the build folds keeps the panel, and the QR-code library it
+  // loads, out of the cloud bundle.
+  const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' ? null : import('./CloudPanel.svelte');
   /**
    * Right-pane surface shown when a Sources rail item is selected with no
    * entity highlighted. Lists recent sync_run rows for that source.
@@ -243,7 +245,7 @@
     <span class="caption">Sync history</span>
   </div>
 
-  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><BackupPanel />{#if !CLOUD}<CloudPanel />{/if}<TakeoverPanel />{/if}
+  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{/await}<TakeoverPanel />{/if}
 
   {#snippet runRow(run: SyncRun)}
     {@const stale = staleLabel(run)}
