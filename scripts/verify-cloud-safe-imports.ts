@@ -32,6 +32,7 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/server/edits/facts.ts',
   'src/lib/server/edits/apply.ts',
   'src/lib/server/api/reads.ts',
+  'src/lib/server/edits/validate.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([
