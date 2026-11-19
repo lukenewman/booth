@@ -5,6 +5,7 @@
   import TrackNote from './TrackNote.svelte';
   import type { PlaybackContext } from '$lib/queue';
   import { player } from '$lib/stores/player.svelte';
+  import { CLOUD } from '$lib/cloudMode';
   import { translucentDragImage, startPointerDrag } from '$lib/dnd';
   import { reorderTo, moveByDelta } from '$lib/playlistOrder';
   import EmptyState from './EmptyState.svelte';
@@ -221,23 +222,28 @@
   <EmptyState title="Loading…" />
 {:else}
   <div class="pl-header">
-    <button
-      class="cover-btn"
-      title="Upload a cover image"
-      onclick={pickCover}
-      ondragover={(e) => e.preventDefault()}
-      ondrop={onCoverDrop}
-    >
+    {#if CLOUD}
+      <!-- Covers are files on the Mac; the cloud can't take an upload. -->
       <PlaylistCover coverUrl={open.coverUrl} mosaic={open.mosaic} size={112} />
-      <span class="cover-edit">Change</span>
-    </button>
-    <input
-      class="file-input"
-      type="file"
-      accept="image/png,image/jpeg,image/webp"
-      bind:this={fileInput}
-      onchange={onCoverFile}
-    />
+    {:else}
+      <button
+        class="cover-btn"
+        title="Upload a cover image"
+        onclick={pickCover}
+        ondragover={(e) => e.preventDefault()}
+        ondrop={onCoverDrop}
+      >
+        <PlaylistCover coverUrl={open.coverUrl} mosaic={open.mosaic} size={112} />
+        <span class="cover-edit">Change</span>
+      </button>
+      <input
+        class="file-input"
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        bind:this={fileInput}
+        onchange={onCoverFile}
+      />
+    {/if}
 
     <div class="header-meta">
       {#if renaming}
@@ -267,9 +273,9 @@
       <div class="header-actions">
         {#if smart}
           <button class="link" onclick={() => (editingRule = !editingRule)}>{editingRule ? 'Close rule' : 'Edit rule'}</button>
-          <button class="link" onclick={copyToPlaylist} title="Make an editable playlist from what this rule finds now">Copy to playlist</button>
+          {#if !CLOUD}<button class="link" onclick={copyToPlaylist} title="Make an editable playlist from what this rule finds now">Copy to playlist</button>{/if}
         {/if}
-        {#if open.coverUrl}
+        {#if open.coverUrl && !CLOUD}
           <button class="link" onclick={() => open && playlists.removeCover(open.id)}>Remove custom cover</button>
         {/if}
         {#if confirmingDelete}
@@ -354,7 +360,7 @@
             ondrop={(e) => { if (smart) return; e.preventDefault(); overId = null; applyReorder(t.id); }}
             ondragend={() => { dragId = null; overId = null; }}
             onclick={(e) => { if (e.detail > 0) e.stopPropagation(); else onTrackSelect?.(t.id); }}
-            ondblclick={() => { if (t.canPlay) player.playFrom(playlistCtx, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }, playlistSeed); }}
+            ondblclick={() => { if (t.canPlay && !CLOUD) player.playFrom(playlistCtx, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }, playlistSeed); }}
           >
             <span class="row" style="grid-template-columns: {gridTemplate}">
               <span class="thumb" class:playing={isPlaying}>

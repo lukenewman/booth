@@ -115,6 +115,9 @@ assert(changes.some((c) => (c as { kind: string }).kind === 'snapshot'), 'a snap
 const list = await call('GET', '/api/library/releases?limit=5', { token: phone });
 assert(list.status === 200 && list.data.items.length === 1, 'reads answer after the snapshot');
 assert((await call('GET', '/api/library/releases/NOPE', { token: phone })).status === 404, 'detail 404');
+// The source list the app waits on before loading any list, as the desktop's /api/sources answers it.
+const srcs = await call('GET', '/api/sources', { token: phone });
+assert(srcs.status === 200 && Array.isArray(srcs.data) && srcs.data.some((x: { id: string; name: string; count: number }) => x.id === 'local' && x.name === 'Local' && typeof x.count === 'number'), `sources answer like the desktop: ${JSON.stringify(srcs.data)}`);
 const viaCookie = await cloud.fetch(new Request(`${base}/api/library/releases`, { headers: { cookie: `other=1; booth_token=${encodeURIComponent(phone)}` } }));
 assert(viaCookie.status === 200, 'the cookie signs in');
 

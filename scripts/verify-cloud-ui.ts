@@ -1,0 +1,305 @@
+/**
+ * The phone app in cloud mode, driven in headless Chrome against a local Booth
+ * Cloud on a scratch data directory. Load-bearing, in order:
+ *  (a) with no token the sign-in screen shows the pairing instructions;
+ *  (b) /pair#<code> claims the code: the cookie is set, the URL loses the code,
+ *      and before any snapshot the waiting screen shows;
+ *  (c) a snapshot arriving swaps the waiting screen for the library, live, and
+ *      the status line says "Updated from your Mac";
+ *  (d) starring a track in the UI logs a phone edit, and the status line counts it;
+ *  (e) an edit from the Mac reaches the open screen over the event stream, no reload;
+ *  (f) revoking the phone sends it back to the sign-in screen;
+ *  (g) no player bar, play buttons, cover upload, rename or takeover controls,
+ *      and nothing on screen asks for what needs the Mac (a request that does
+ *      gets the toast "This needs your Mac.");
+ *  (h) no Content-Security-Policy violations and no uncaught errors throughout.
+ *
+ * Builds the cloud app first (BOOTH_UI_SKIP_BUILD=1 to reuse cloud/public).
+ * Screenshots and the console capture go to BOOTH_UI_OUT (default: a temp dir,
+ * printed at the end). Skips cleanly when Chrome isn't installed (CHROME_PATH
+ * to point elsewhere). Dependency-free: raw CDP over Bun's WebSocket.
+ *
+ * Run: bun verify scripts/verify-cloud-ui.ts
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCloud, LIMITS } from '../cloud/server';
+import { expectedMigration } from '../cloud/library';
+import { makeFixture } from './edits-fixture';
+
+const CHROME = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+if (!existsSync(CHROME)) {
+  console.log(`SKIP: Chrome not found at ${CHROME} (set CHROME_PATH); the cloud UI check needs it`);
+  process.exit(0);
+}
+
+const root = process.cwd();
+const scratch = mkdtempSync(join(tmpdir(), 'booth-cloud-ui-'));
+const outDir = process.env.BOOTH_UI_OUT ?? join(tmpdir(), 'booth-cloud-ui-out');
+mkdirSync(outDir, { recursive: true });
+const userDataDir = join(scratch, 'chrome');
+let chrome: ReturnType<typeof Bun.spawn> | null = null;
+let server: ReturnType<typeof Bun.serve> | null = null;
+let cloud: ReturnType<typeof createCloud> | null = null;
+const consoleLines: string[] = [];
+const problems: string[] = [];
+
+function cleanup() {
+  try { chrome?.kill(); } catch { /* gone */ }
+  Bun.spawnSync(['pkill', '-f', `user-data-dir=${userDataDir}`]);
+  try { server?.stop(true); } catch { /* stopped */ }
+  try { cloud?.close(); } catch { /* closed */ }
+  writeFileSync(join(outDir, 'console.txt'), consoleLines.join('\n') + '\n');
+  rmSync(scratch, { recursive: true, force: true });
+}
+function fail(msg: string): never {
+  console.error(`FAIL: ${msg}`);
+  cleanup();
+  process.exit(1);
+}
+function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
+// The hard-kill backstop: a stuck socket or Chrome must not hang the run.
+setTimeout(() => fail('timed out after 180 s'), 180_000).unref();
+
+// ---- Build ------------------------------------------------------------------------------------
+if (process.env.BOOTH_UI_SKIP_BUILD !== '1') {
+  const b = Bun.spawnSync(['bun', 'run', 'build:cloud'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  assert(b.exitCode === 0, `build:cloud failed: ${b.stdout.toString().slice(-600)}${b.stderr.toString().slice(-600)}`);
+}
+assert(existsSync(join(root, 'cloud/public/index.html')), 'cloud/public/index.html missing: build the cloud app');
+
+// ---- A local cloud ----------------------------------------------------------------------------
+const SECRET = crypto.getRandomValues(new Uint8Array(24)).reduce((s, b) => s + b.toString(16).padStart(2, '0'), '');
+const migrationsDir = join(root, 'src/lib/server/db/migrations');
+cloud = createCloud({ dataDir: join(scratch, 'cloud'), migrationsDir, setupSecret: SECRET, publicDir: join(root, 'cloud/public') });
+const c = cloud;
+server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req, srv) => c.fetch(req, srv), idleTimeout: 60, maxRequestBodySize: LIMITS.snapshot + 1024 * 1024 });
+const base = `http://127.0.0.1:${server.port}`;
+
+async function api(method: string, path: string, opts: { token?: string; json?: unknown; body?: BodyInit; headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { ...opts.headers };
+  if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+  if (opts.json !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(base + path, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body });
+  const text = await res.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: res.status, data };
+}
+
+const setup = await api('POST', '/api/cloud/v1/setup', { json: { secret: SECRET, deviceName: 'Mac' } });
+assert(setup.status === 200, `setup: ${setup.status}`);
+const desk = setup.data.token as string;
+
+// The Mac's library: one release of three tracks, each with a local file, so the desktop would offer play.
+const fx = makeFixture();
+for (const t of fx.tracks) fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'test')`).run(t, `file-${t}`);
+fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('release', ?, 'local', 'rel', 'test')`).run(fx.release);
+
+// ---- Chrome over CDP --------------------------------------------------------------------------
+chrome = Bun.spawn([CHROME, '--headless=new', '--no-sandbox', '--no-first-run', '--no-default-browser-check',
+  '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`, 'about:blank'], { stdout: 'ignore', stderr: 'ignore' });
+const portFile = join(userDataDir, 'DevToolsActivePort');
+for (let i = 0; i < 100 && !existsSync(portFile); i++) await Bun.sleep(100);
+assert(existsSync(portFile), 'Chrome did not start (no DevToolsActivePort)');
+const cdpPort = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+let targets: { type: string; webSocketDebuggerUrl: string }[] = [];
+for (let i = 0; i < 50; i++) {
+  try { targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json() as typeof targets; } catch { /* not yet */ }
+  if (targets.some((t) => t.type === 'page')) break;
+  await Bun.sleep(100);
+}
+const page = targets.find((t) => t.type === 'page');
+assert(page, 'no page target');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise<void>((ok, bad) => { ws.onopen = () => ok(); ws.onerror = () => bad(new Error('CDP socket failed')); });
+let nextId = 1;
+const pending = new Map<number, { ok: (v: any) => void; bad: (e: Error) => void }>();
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(String(ev.data));
+  if (msg.id && pending.has(msg.id)) {
+    const p = pending.get(msg.id)!;
+    pending.delete(msg.id);
+    if (msg.error) p.bad(new Error(msg.error.message)); else p.ok(msg.result);
+    return;
+  }
+  const p = msg.params;
+  if (msg.method === 'Runtime.consoleAPICalled') {
+    const text = (p.args as any[]).map((a) => a.value ?? a.description ?? '').join(' ');
+    consoleLines.push(`[console.${p.type}] ${text}`);
+    if (text.startsWith('CSP-VIOLATION')) problems.push(text);
+  } else if (msg.method === 'Runtime.exceptionThrown') {
+    const d = p.exceptionDetails;
+    const text = `${d.text} ${d.exception?.description ?? ''}`.trim();
+    consoleLines.push(`[exception] ${text}`);
+    problems.push(`uncaught: ${text}`);
+  } else if (msg.method === 'Log.entryAdded') {
+    const e = p.entry;
+    consoleLines.push(`[log.${e.source}.${e.level}] ${e.text}${e.url ? ` (${e.url})` : ''}`);
+    if (e.source === 'security' || /Content Security Policy/i.test(e.text)) problems.push(`CSP: ${e.text}`);
+  }
+};
+function send(method: string, params: Record<string, unknown> = {}): Promise<any> {
+  const id = nextId++;
+  ws.send(JSON.stringify({ id, method, params }));
+  return new Promise((ok, bad) => pending.set(id, { ok, bad }));
+}
+async function js<T = unknown>(expression: string): Promise<T> {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`evaluate failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+  return r.result.value as T;
+}
+async function waitFor(expression: string, label: string, timeout = 10_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await js<boolean>(`!!(${expression})`).catch(() => false)) return;
+    await Bun.sleep(100);
+  }
+  fail(`timed out waiting for ${label}`);
+}
+const bodyText = () => js<string>('document.body.innerText');
+const hasText = (s: string) => `document.body.innerText.includes(${JSON.stringify(s)})`;
+/** A real pointer tap at the element's centre, not a synthetic click. */
+async function tap(selector: string) { return tapEl(`document.querySelector(${JSON.stringify(selector)})`, selector); }
+/** `at: 'left'` taps 6px in from the left edge instead of the centre. */
+async function tapEl(element: string, label: string, at: 'centre' | 'left' = 'centre') {
+  const box = await js<{ x: number; y: number } | null>(`(() => {
+    const el = ${element};
+    if (!el) return null;
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: ${at === 'left'} ? r.left + 6 : r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  assert(box, `nothing to tap at ${label}`);
+  if (process.env.BOOTH_UI_DEBUG) console.log('tap', label, box, await js(`(() => { const e = document.elementFromPoint(${box.x}, ${box.y}); return e ? e.outerHTML.slice(0, 160) : null; })()`));
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+}
+async function screenshot(name: string, selector?: string) {
+  let clip: Record<string, number> | undefined;
+  if (selector) {
+    const r = await js<{ x: number; y: number; width: number; height: number } | null>(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+    assert(r && r.width > 0, `nothing to screenshot at ${selector}`);
+    clip = { ...r, scale: 1 };
+  }
+  const shot = await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) });
+  const file = join(outDir, `${name}.png`);
+  writeFileSync(file, Buffer.from(shot.data, 'base64'));
+  return file;
+}
+async function navigate(url: string) {
+  await send('Page.navigate', { url });
+  await waitFor(`document.readyState === 'complete'`, `load of ${url}`);
+}
+
+await send('Page.enable');
+await send('Runtime.enable');
+await send('Log.enable');
+await send('Network.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
+// Violations reported to the page land in the console capture (injected scripts run regardless of the CSP).
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('securitypolicyviolation', (e) => console.error('CSP-VIOLATION', e.violatedDirective, e.blockedURI));` });
+
+const shots: string[] = [];
+
+// ---- (a) No token: the sign-in screen ---------------------------------------------------------
+await navigate(`${base}/`);
+await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen');
+assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'the app shell is not mounted when signed out');
+shots.push(await screenshot('a-sign-in'));
+
+// ---- (b) Pair through /pair#<code>; before a snapshot, the waiting screen ---------------------
+const pair = await api('POST', '/api/cloud/v1/pair', { token: desk });
+assert(pair.status === 200 && typeof pair.data.code === 'string', `pairing code: ${pair.status}`);
+await navigate(`${base}/pair#${pair.data.code}`);
+await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Continue')`, 'the paired screen');
+const cookies = (await send('Network.getCookies', { urls: [base] })).cookies as { name: string; httpOnly: boolean }[];
+const tokenCookie = cookies.find((k) => k.name === 'booth_token');
+assert(tokenCookie?.httpOnly, `the HttpOnly booth_token cookie is set: ${JSON.stringify(cookies.map((k) => k.name))}`);
+assert(!(await js<boolean>(`document.cookie.includes('booth_token')`)), 'the token is out of reach of page scripts');
+await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continue').click()`);
+await waitFor(hasText('Waiting for your Mac to send your library. Open Booth on your Mac and connect it to Booth Cloud.'), 'the waiting screen');
+const loc = await js<{ path: string; hash: string }>(`({ path: location.pathname, hash: location.hash })`);
+assert(loc.path === '/' && loc.hash === '', `the URL drops the code: ${JSON.stringify(loc)}`);
+const devices = await api('GET', '/api/cloud/v1/devices', { token: desk });
+const phone = (devices.data.devices as { id: string; name: string; kind: string }[]).find((d) => d.kind !== 'desktop');
+assert(phone?.name === 'iPhone', `the phone is named from its user agent: ${JSON.stringify(devices.data.devices)}`);
+
+// An expired or used code: the one message, nothing else.
+await navigate(`${base}/pair#${pair.data.code}`);
+await waitFor(hasText('That code has expired. Make a new one on your Mac.'), 'the expired-code message');
+assert((await bodyText()).trim() === 'That code has expired. Make a new one on your Mac.', `nothing but the message: ${JSON.stringify(await bodyText())}`);
+await navigate(`${base}/`);
+await waitFor(hasText('Waiting for your Mac'), 'the waiting screen again (still paired)');
+await js(`window.__noReload = 1`);
+
+// ---- (c) The snapshot arrives: the library, live --------------------------------------------
+const snapFile = join(scratch, 'snap.db');
+fx.db.exec(`VACUUM INTO '${snapFile}'`);
+const put = await api('PUT', '/api/cloud/v1/snapshot', {
+  token: desk, body: Bun.gzipSync(readFileSync(snapFile)),
+  headers: { 'booth-migration': expectedMigration(migrationsDir), 'booth-edits-through': '0' },
+});
+assert(put.status === 200, `snapshot: ${put.status} ${JSON.stringify(put.data)}`);
+await waitFor(`document.querySelector('.card-btn[data-id="${fx.release}"]')`, 'the library list after the snapshot');
+await waitFor(hasText('Updated from your Mac'), 'the status line');
+assert(await js<boolean>(`window.__noReload === 1`), 'the library appeared without a page reload');
+shots.push(await screenshot('c-library'));
+shots.push(await screenshot('c-status-line', '.status-line'));
+
+// ---- (g) Nothing that needs the Mac ------------------------------------------------------------
+const desktopOnly = `[...document.querySelectorAll('.bar .transport, .player-bar, audio, .idx-transport, .index.playable, .cover-btn, .cover-file, .title-edit, .record-cta, .takeover, [aria-label^="Play"], [title^="Play"]')].map((e) => e.className || e.tagName)`;
+assert((await js<string[]>(desktopOnly)).length === 0, `no desktop-only controls in the library: ${await js(desktopOnly)}`);
+await tap(`.card-btn[data-id="${fx.release}"]`);
+await waitFor(`document.querySelectorAll('.track-row').length === 3`, 'the release tracklist');
+assert((await js<string[]>(desktopOnly)).length === 0, `no play buttons, cover upload, rename or takeover on the release: ${await js(desktopOnly)}`);
+assert(!/let Booth manage|Record from vinyl|Change cover/.test(await bodyText()), 'no takeover, record or cover text on the release');
+shots.push(await screenshot('g-release'));
+
+// Nothing on these screens asked for something only the Mac can do; a request that does gets the toast.
+assert(!(await js<boolean>(hasText('This needs your Mac.'))), 'no needs-Mac toast from the library or the release');
+await js(`fetch('/api/backup/run', { method: 'POST' }).then((r) => r.status)`);
+await waitFor(hasText('This needs your Mac.'), 'the needs-Mac toast');
+
+// ---- (d) Star a track in the UI → a phone edit on the cloud ---------------------------------
+const starOf = (i: number) => `document.querySelectorAll('.track-row')[${i}]?.querySelector('button.star')`;
+// On a phone the star's 44px touch box overflows its 14px column and the index cell paints over
+// its centre (pre-existing in the mobile release tracklist), so tap the part of the box that shows.
+await tapEl(starOf(0), 'the first track\'s star', 'left');
+let logged: { origin: string; body: { type: string; trackId: string } }[] = [];
+for (let i = 0; i < 50; i++) {
+  logged = (await api('GET', '/api/cloud/v1/edits?after=0', { token: desk })).data.entries;
+  if (logged.some((e) => e.body.type === 'track.star')) break;
+  await Bun.sleep(100);
+}
+const star = logged.find((e) => e.body.type === 'track.star');
+assert(star && star.origin === 'phone' && star.body.trackId === fx.tracks[0], `the star is logged as a phone edit: ${JSON.stringify(logged)}`);
+await waitFor(hasText('1 edit waiting for your Mac'), 'the status line counting the waiting edit');
+
+// ---- (e) An edit from the Mac shows up live ---------------------------------------------------
+const macEdit = await api('POST', '/api/cloud/v1/edits', { token: desk, json: { entries: [{ at: new Date().toISOString(), body: { type: 'track.note', trackId: fx.tracks[1], note: 'note from the mac' } }] } });
+assert(macEdit.status === 200, `the Mac's edit: ${macEdit.status}`);
+await waitFor(hasText('note from the mac'), "the Mac's note on the open release, over the event stream");
+assert(await js<boolean>(`window.__noReload === 1`), 'no page reload for the live update');
+
+// ---- (f) Revoked: back to the sign-in screen ---------------------------------------------------
+const revoke = await api('DELETE', `/api/cloud/v1/devices/${phone.id}`, { token: desk });
+assert(revoke.status === 200 || revoke.status === 204, `revoke: ${revoke.status}`);
+// The event stream closing usually gets there first; otherwise the next action does.
+for (let i = 0; i < 20 && !(await js<boolean>(hasText('Add a phone.'))); i++) await Bun.sleep(100);
+if (!(await js<boolean>(hasText('Add a phone.')))) await tapEl(starOf(1), 'the second track\'s star', 'left');
+await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen after the revoke');
+assert(!(await js<boolean>(`!!document.querySelector('.mshell')`)), 'the app shell is gone once signed out');
+
+// ---- (h) No CSP violations, no uncaught errors ------------------------------------------------
+await Bun.sleep(300);
+assert(problems.length === 0, `console problems:\n  ${problems.join('\n  ')}`);
+
+ws.close();
+cleanup();
+console.log(`OK: the phone app signs in, pairs, waits for the Mac and stays live (a–h)
+screenshots: ${shots.join(', ')}
+console:     ${join(outDir, 'console.txt')}`);
+process.exit(0);

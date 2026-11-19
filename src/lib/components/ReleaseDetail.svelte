@@ -16,6 +16,7 @@
   import { translucentDragImage } from '$lib/dnd';
   import { trackPlayState, transportGlyph, transportLabel } from '$lib/playback';
   import type { PlaybackContext } from '$lib/queue';
+  import { CLOUD } from '$lib/cloudMode';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Track {
@@ -348,7 +349,8 @@
     {:else}
       <div class="artist">{release.artist}{release.year ? ` · ${release.year}` : ''}</div>
     {/if}
-    <TakeoverControl releaseId={release.id} onState={(st) => (managed = st.owned > 0 && st.inPlace === 0)} />
+    <!-- Taking over files, renaming and covers need the Mac's files; the cloud has none. -->
+    {#if !CLOUD}<TakeoverControl releaseId={release.id} onState={(st) => (managed = st.owned > 0 && st.inPlace === 0)} />{/if}
     {#if release.label || release.catno || release.country || release.format}
       <div class="release-meta">
         {[
@@ -401,6 +403,7 @@
       {#each tracks as t}
         {@const playState = trackPlayState(t.id, player.nowPlaying?.trackId, player.isPlaying)}
         {@const isLoaded = playState !== 'idle'}
+        {@const canPlay = !CLOUD && t.canPlay /* the cloud has no music files */}
         <div class="track">
         <button
           class="track-row"
@@ -446,11 +449,11 @@
           <span
             class="index"
             class:loaded={isLoaded}
-            class:playable={t.canPlay}
-            role={t.canPlay ? 'button' : undefined}
+            class:playable={canPlay}
+            role={canPlay ? 'button' : undefined}
             tabindex="-1"
-            aria-label={t.canPlay ? transportLabel(playState, t.title) : undefined}
-            onclick={t.canPlay
+            aria-label={canPlay ? transportLabel(playState, t.title) : undefined}
+            onclick={canPlay
               ? (e) => {
                   e.stopPropagation();
                   if (playState === 'playing') player.pause();
@@ -458,13 +461,13 @@
                   else player.playFrom(releaseCtx, t.id, { trackId: t.id, title: t.title, artist: release.artist, thumbUrl: release.thumb_url, releaseId: release.id, bpm: t.bpm ?? null }, releaseSeed);
                 }
               : undefined}
-            onkeydown={t.canPlay
+            onkeydown={canPlay
               ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.currentTarget.click(); } }
               : undefined}
             ondblclick={(e) => e.stopPropagation()}
           >
             <span class="idx-num">{t.position ?? ''}</span>
-            {#if t.canPlay}
+            {#if canPlay}
               <span class="idx-transport">{transportGlyph(playState)}</span>
             {/if}
           </span>

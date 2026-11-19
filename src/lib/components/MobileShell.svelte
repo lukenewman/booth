@@ -20,6 +20,10 @@
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { createExplorerController } from '$lib/stores/explorerController.svelte';
+  import { onMount } from 'svelte';
+  import { CLOUD } from '$lib/cloudMode';
+  import StatusLine from './cloud/StatusLine.svelte';
+  import { onCloudChange } from '$lib/cloud/events';
 
   const c = createExplorerController();
 
@@ -93,11 +97,23 @@
     if (playlistOpen) { explorerState.setNav({ section: 'library', item: 'all' }); return; }
   }
 
+  // Cloud mode: a change from the Mac or another device reloads what's on screen.
+  onMount(() => {
+    if (!CLOUD) return;
+    return onCloudChange(() => {
+      void c.reloadAfterSync();
+      if (explorerState.id) void c.reloadDetail();
+      void playlists.loadList();
+      if (playlists.openPlaylist) void playlists.loadPlaylist(playlists.openPlaylist.id);
+    });
+  });
+
   const showBack = $derived(detailOpen || playlistOpen);
   const entities: Array<'releases' | 'tracks' | 'artists'> = ['releases', 'tracks', 'artists'];
 </script>
 
-<Player />
+<!-- The cloud has no music files: no player there. -->
+{#if !CLOUD}<Player />{/if}
 
 <div class="mshell">
   <header class="mhead">
@@ -112,6 +128,7 @@
       <button class="hbtn" onclick={() => (scannerOpen = true)} title="Scan barcode">Scan</button>
     {/if}
   </header>
+  {#if CLOUD}<StatusLine />{/if}
 
   {#if (tab === 'library' || tab === 'search') && !detailOpen}
     <div class="mtoolbar">
@@ -197,8 +214,8 @@
           onArtistSelect={(id) => explorerState.setEntity(id)}
           recordDisabled={true}
           onSaveTags={c.tagAndAdvance}
-          onSetCover={c.setReleaseCover}
-            onRename={c.renameRelease}
+          onSetCover={CLOUD ? undefined : c.setReleaseCover}
+          onRename={CLOUD ? undefined : c.renameRelease}
         />
       {:else if detailKind === 'track' && detailData}
         <TrackDetail
@@ -209,7 +226,7 @@
           bpm={detailData.bpm}
           sourceMeta={sourceMetaForDetail}
           onReleaseSelect={(id) => explorerState.setEntity(id)}
-          onRename={c.renameTrack}
+          onRename={CLOUD ? undefined : c.renameTrack}
         />
       {:else if detailKind === 'artist' && detailData}
         <ArtistDetail
@@ -307,7 +324,7 @@
     {/if}
   </main>
 
-  <PlayerBar onOpenRelease={(id) => { tab = 'library'; explorerState.setEntity(id); }} />
+  {#if !CLOUD}<PlayerBar onOpenRelease={(id) => { tab = 'library'; explorerState.setEntity(id); }} />{/if}
   <TabBar {tab} onSelect={selectTab} />
 </div>
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import TakeoverControl from './TakeoverControl.svelte';
+  import { CLOUD } from '$lib/cloudMode';
   import SourcePanel from './SourcePanel.svelte';
   import TapTempo from './TapTempo.svelte';
   import { PITCH_RANGES } from '$lib/pitch';
@@ -51,6 +52,8 @@
   $effect(() => {
     const unit = release ? release.id : `track:${track.id}`;
     managed = false; renaming = false; renameProblem = null;
+    // The cloud has no files to manage or rename (and would answer needs-Mac).
+    if (CLOUD) return;
     fetch(`/api/takeover/release/${encodeURIComponent(unit)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((st) => { if (st && unit === (release ? release.id : `track:${track.id}`)) managed = st.owned > 0 && st.inPlace === 0; })
@@ -144,7 +147,7 @@
     <div class="title" title={onRename ? 'Let Booth manage this release to rename it' : undefined}>{track.title}</div>
     <div class="artist">{track.artist} · {durationLabel(track.duration_ms)}</div>
   {/if}
-  {#if !release}
+  {#if !release && !CLOUD}
     <!-- A track with no release is managed on its own. -->
     <TakeoverControl releaseId={`track:${track.id}`} onState={(st) => (managed = st.owned > 0 && st.inPlace === 0)} />
   {/if}

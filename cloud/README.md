@@ -62,6 +62,8 @@ bun cloud/server.ts
 Type-check it with `bun run check:cloud` (`bun check` doesn't cover `cloud/`).
 Its tests run it in-process, with no ports: `bun verify scripts/verify-cloud-server.ts`,
 `verify-cloud-store`, `verify-cloud-library`, `verify-cloud-sync`, `verify-cloud-e2e`.
+The phone app against it, in headless Chrome (builds the cloud app first; skips
+without Chrome): `bun verify scripts/verify-cloud-ui.ts`.
 
 ## Signing in
 
@@ -117,7 +119,7 @@ Sync and account, under `/api/cloud/v1/`:
 
 The phone app's own paths, the same as on the Mac:
 
-- **Library reads** (releases, tracks, artists and their details, track ids, membership, attention, genres, playlists, sync runs) answer like the Mac, through the read handlers the desktop routes use. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }`.
+- **Library reads** (releases, tracks, artists and their details, track ids, membership, attention, genres, playlists, sources, sync runs) answer like the Mac, through the read handlers the desktop routes use. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }`.
 - **Edits** (stars, notes, tempo, vetting, genres, colours, playlists, sections, entries, crate rows, settling findings) answer with the Mac's response shapes. Each is logged with the device's origin and applied as "the person did this here, now", so it wins on the cloud and when the Mac replays it. Before the first snapshot they answer 503 `{ error: 'waiting_for_mac' }` and are not logged: there is nothing to apply them to or answer from. (The Mac's own edits, sent to `POST /api/cloud/v1/edits`, are logged even then and applied once the snapshot arrives.)
 - **What needs the Mac** (playback streams, recordings, takeover, hand-over, backups, renames, cover uploads, smart-playlist copies, syncs, settings, folders, Bandcamp, Discogs) answers 409 `{ error: 'needs_mac', message: 'This needs your Mac.' }`.
 - `GET /api/artwork/:name` serves the uploaded cover.

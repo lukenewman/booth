@@ -9,6 +9,7 @@
   import { annotations } from '$lib/stores/annotations.svelte';
   import EmptyState from './EmptyState.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { CLOUD } from '$lib/cloudMode';
   import { translucentDragImage } from '$lib/dnd';
   import { formatBpm, type ResolvedBpm } from '$lib/bpm';
 
@@ -143,9 +144,9 @@
       role="listitem"
       draggable="true"
       ondragstart={(e) => { e.dataTransfer?.setData('application/x-booth-track', item.id); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'; if (e.currentTarget instanceof HTMLElement) translucentDragImage(e, e.currentTarget); }}
-      onkeydown={(e) => { if (e.key === 'Enter' && item.canPlay) player.playFrom(libraryCtx, item.id, { trackId: item.id, title: item.title, artist: item.artist, thumbUrl: item.thumb_url, releaseId: item.release_id, bpm: item.bpm ?? null }); }}
+      onkeydown={(e) => { if (e.key === 'Enter' && item.canPlay && !CLOUD) player.playFrom(libraryCtx, item.id, { trackId: item.id, title: item.title, artist: item.artist, thumbUrl: item.thumb_url, releaseId: item.release_id, bpm: item.bpm ?? null }); }}
       onclick={(e) => { if (e.detail > 0) e.stopPropagation(); }}
-      ondblclick={() => { if (item.canPlay) player.playFrom(libraryCtx, item.id, { trackId: item.id, title: item.title, artist: item.artist, thumbUrl: item.thumb_url, releaseId: item.release_id, bpm: item.bpm ?? null }); }}
+      ondblclick={() => { if (item.canPlay && !CLOUD) player.playFrom(libraryCtx, item.id, { trackId: item.id, title: item.title, artist: item.artist, thumbUrl: item.thumb_url, releaseId: item.release_id, bpm: item.bpm ?? null }); }}
     >
       <!-- The ▶ used to ride on the info icon, which meant that slot changed
            meaning depending on player state. Now that rows have art, the

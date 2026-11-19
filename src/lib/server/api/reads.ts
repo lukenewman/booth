@@ -4,8 +4,9 @@ import { listOpenFindings, openFindingCount } from '$lib/server/library/findings
 import { getPlaylist, listPlaylists } from '$lib/server/library/playlists';
 import {
   getArtistDetail, getMembershipExternalIds, getReleaseDetail, getTrackDetail, listArtists, listReleases,
-  listTrackIds, listTracks, parseSort,
+  listSourcesWithState, listTrackIds, listTracks, parseSort,
 } from '$lib/server/library/queries';
+import { SOURCE_META } from '$lib/server/library/sourceMeta';
 import { listSyncRuns } from '$lib/server/library/sync_history';
 import { listGenreVocabulary } from '$lib/server/genres/colors';
 
@@ -138,6 +139,11 @@ export function readPlaylists(db: Database): ReadResult {
 export function readPlaylistDetail(db: Database, id: string): ReadResult {
   const d = getPlaylist(db, id);
   return d ? ok(d) : notFound(`playlist not found: ${id}`);
+}
+
+/** → the sources with their link counts and last sync, as `/api/sources` answers on the desktop. */
+export function readSources(db: Database): ReadResult {
+  return ok(listSourcesWithState(db, [...SOURCE_META]));
 }
 
 /** `knownSource`: whether the caller recognises the source id (the desktop asks its registry; the cloud asks the snapshot). */

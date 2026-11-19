@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import DesktopShell from '$lib/components/DesktopShell.svelte';
   import MobileShell from '$lib/components/MobileShell.svelte';
   import ShortcutOverlay from '$lib/components/ShortcutOverlay.svelte';
@@ -13,6 +13,11 @@
   import PlaylistPicker from '$lib/components/PlaylistPicker.svelte';
   import DiscogsOnboarding from '$lib/components/DiscogsOnboarding.svelte';
   import { CLOUD } from '$lib/cloudMode';
+  import SignIn from '$lib/components/cloud/SignIn.svelte';
+  import Waiting from '$lib/components/cloud/Waiting.svelte';
+  import { cloudSession } from '$lib/cloud/session.svelte';
+  import { installCloudFetch } from '$lib/cloud/fetch';
+  import { followCloudEvents } from '$lib/cloud/events';
 
   // Which shell to mount. Decided from the viewport, which is why SSR is off
   // for this route (see +page.ts) — the server cannot know it, and rendering
@@ -23,6 +28,14 @@
   let probed = $state(false);
   let shortcutOpen = $state(false);
   let pickerTarget = $state<{ kind: 'track' | 'release'; id: string } | null>(null);
+  // Cloud mode: whether the first status check has answered (signed in, waiting or signed out).
+  let cloudChecked = $state(false);
+
+  // Follow the cloud's changes while signed in; a sign-out closes the stream.
+  $effect(() => {
+    if (!CLOUD || !cloudChecked || cloudSession.signedOut) return;
+    return untrack(() => followCloudEvents());
+  });
 
   onMount(() => {
     const mq = window.matchMedia('(max-width: 768px)');
@@ -37,6 +50,9 @@
     // The cloud has no Discogs setup to probe.
     void (async () => {
       if (CLOUD) {
+        installCloudFetch();
+        await cloudSession.refresh();
+        cloudChecked = true;
         probed = true;
         return;
       }
@@ -265,6 +281,10 @@
 
 {#if !probed}
   <!-- Initial blank to avoid setup-flash. -->
+{:else if CLOUD && cloudSession.signedOut}
+  <SignIn />
+{:else if CLOUD && cloudSession.waiting}
+  <Waiting />
 {:else if setupNeeded}
   <DiscogsOnboarding reason={setupNeeded} onDone={() => (setupNeeded = null)} />
 {:else}

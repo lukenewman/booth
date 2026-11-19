@@ -1,6 +1,7 @@
 <script lang="ts">
   import { playlists, type PlaylistSection, type PlaylistEntry } from '$lib/stores/playlists.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { CLOUD } from '$lib/cloudMode';
   import { toast } from '$lib/stores/toast.svelte';
   import type { PlaybackContext } from '$lib/queue';
   import { formatBpm } from '$lib/bpm';
@@ -234,7 +235,7 @@
                   ondragover={(e) => { e.stopPropagation(); allowDrop(e, s.id, entry.entryId); }}
                   ondrop={(e) => onDrop(e, s, i)}
                   onclick={(e) => { if (e.detail === 0) onTrackSelect?.(t.id); }}
-                  ondblclick={() => { if (t.canPlay) player.playFrom(ctx, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }, seed); }}
+                  ondblclick={() => { if (t.canPlay && !CLOUD) player.playFrom(ctx, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }, seed); }}
                 >
                   <span class="thumb">{#if t.thumb_url}<img src={t.thumb_url} alt="" loading="lazy" />{/if}</span>
                   <span class="cell title" class:dim={!t.canPlay}>{t.title}<TrackNote trackId={t.id} readonly /></span>

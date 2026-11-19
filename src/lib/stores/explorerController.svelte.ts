@@ -1072,6 +1072,8 @@ export function createExplorerController() {
     handleSync,
     reloadAfterSync,
     reloadCounts: loadSourcesAndCounts,
+    /** Refetch the open detail (the cloud's live updates). */
+    reloadDetail: loadDetail,
     vetAndAdvance,
     tagAndAdvance,
     tagPlaylistRelease,

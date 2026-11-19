@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { extname, join, resolve, sep } from 'node:path';
 import {
   readArtistDetail, readArtists, readAttention, readGenres, readMembership, readPlaylistDetail, readPlaylists,
-  readReleaseDetail, readReleases, readSyncRuns, readTrackDetail, readTrackIds, readTracks, type ReadResult,
+  readReleaseDetail, readReleases, readSources, readSyncRuns, readTrackDetail, readTrackIds, readTracks, type ReadResult,
 } from '../src/lib/server/api/reads';
 import { validateEditBody } from '../src/lib/server/edits/validate';
 import { editFailure, planEdit } from './editRoutes';
@@ -314,6 +314,7 @@ export function createCloud(opts: {
     if (path === '/api/attention') return readAttention(db, url);
     if (path === '/api/genres') return readGenres(db);
     if (path === '/api/playlists') return readPlaylists(db);
+    if (path === '/api/sources') return readSources(db);
     if ((g = path.match(/^\/api\/playlists\/([^/]+)$/))) return readPlaylistDetail(db, g[1]);
     if ((g = path.match(/^\/api\/sources\/([^/]+)\/runs$/))) {
       const known = !!db.prepare(`SELECT 1 FROM source_state WHERE source = ? UNION SELECT 1 FROM sync_run WHERE source = ?`).get(g[1], g[1]);

@@ -5,14 +5,15 @@
  * the real database. A link to any of that would let the cloud conclude a
  * library had vanished. Type-only imports are erased and don't count.
  *
- * Also checks the playable-sources constant against the adapters, since the
- * queries no longer ask the registry.
+ * Also checks the playable-sources and source-meta constants against the
+ * adapters, since the queries and the cloud no longer ask the registry.
  *
  * Run: bun verify scripts/verify-cloud-safe-imports.ts
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { PLAYABLE_SOURCE_IDS } from '../src/lib/server/library/playableSources';
+import { SOURCE_META } from '../src/lib/server/library/sourceMeta';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -36,6 +37,7 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/server/edits/validate.ts',
   'src/lib/server/edits/playlists.ts',
   'src/lib/smartRule.ts',
+  'src/lib/server/library/sourceMeta.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([
@@ -145,4 +147,20 @@ assert(
   `PLAYABLE_SOURCE_IDS ${[...PLAYABLE_SOURCE_IDS]} != adapters that stream ${streaming}`,
 );
 
-console.log(`OK: ${CLOUD_SAFE_MODULES.length} cloud-safe modules and ${cloudFiles.length} cloud files reach no disk code; playable sources match`);
+// The source-meta constant must match what each adapter declares (id, name, contributes, isStub).
+const declared = readdirSync(sourcesDir, { withFileTypes: true })
+  .filter((d) => d.isDirectory() && existsSync(join(sourcesDir, d.name, 'index.ts')))
+  .map((d) => {
+    const src = readFileSync(join(sourcesDir, d.name, 'index.ts'), 'utf8');
+    const id = src.match(/^\s*id:\s*'([^']+)'/m)?.[1];
+    const name = src.match(/^\s*name:\s*'([^']+)'/m)?.[1];
+    const contributes = [...(src.match(/^\s*contributes:\s*\[([^\]]*)\]/m)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    const isStub = /^\s*isStub:\s*true/m.test(src);
+    assert(id && name, `cannot read the id and name of the ${d.name} adapter`);
+    return { id, name, contributes, isStub };
+  })
+  .sort((a, b) => a.id.localeCompare(b.id));
+const meta = [...SOURCE_META].map((m) => ({ id: m.id, name: m.name, contributes: [...m.contributes], isStub: !!m.isStub })).sort((a, b) => a.id.localeCompare(b.id));
+assert(JSON.stringify(meta) === JSON.stringify(declared), `SOURCE_META ${JSON.stringify(meta)} != the adapters ${JSON.stringify(declared)}`);
+
+console.log(`OK: ${CLOUD_SAFE_MODULES.length} cloud-safe modules and ${cloudFiles.length} cloud files reach no disk code; playable sources and source meta match`);
