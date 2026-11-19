@@ -2,12 +2,13 @@
  * The desktop's queue of edits for the cloud. Load-bearing:
  *  - entries come out in the order they went in, with the time applyEdit applied;
  *  - removing through a seq removes only those;
- *  - state survives as plain key/values.
+ *  - state survives as plain key/values;
+ *  - connecting to another cloud forgets the position in the old one's log, and keeps the outbox.
  * (applyLocal enqueueing only when a cloud is configured is checked end to end in Task 8.)
  *
  * Run: bun verify scripts/verify-cloud-outbox.ts
  */
-import { enqueue, getState, outboxCount, peek, remove, setState } from '../src/lib/server/cloud/outbox';
+import { enqueue, forgetCloudPosition, getState, outboxCount, peek, remove, setState } from '../src/lib/server/cloud/outbox';
 import { makeFixture } from './edits-fixture';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
@@ -30,4 +31,11 @@ enqueue(db, { at: at(4), body: { type: 'track.note', trackId: tracks[2], note: '
 const later = peek(db);
 remove(db, items[2].seq);
 assert(later.length === 2 && outboxCount(db) === 1 && peek(db)[0].seq === later[1].seq && peek(db)[0].at === at(4), 'remove through a seq leaves the later entries intact');
+// A new cloud: its log starts again, so the old cursor, ack and snapshot time mean nothing there.
+setState(db, 'acked', '43');
+setState(db, 'snapshot_pushed_at', '2026-11-19T12:00:00.000Z');
+const queued = outboxCount(db);
+forgetCloudPosition(db);
+assert(getState(db, 'cursor') === null && getState(db, 'acked') === null && getState(db, 'snapshot_pushed_at') === null, 'the old position is forgotten');
+assert(outboxCount(db) === queued && queued > 0, "the outbox is kept: the Mac's own edits apply on any cloud");
 console.log('OK: the desktop outbox keeps edits in order until the cloud has them');

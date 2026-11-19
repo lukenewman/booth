@@ -3,7 +3,7 @@ import type { RequestHandler } from './$types';
 import { setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
 import { cloudConfig } from '$lib/server/cloud/config';
-import { restartCloudSync, stopCloudSync } from '$lib/server/cloud/live';
+import { startFreshCloudSync, stopCloudSync } from '$lib/server/cloud/live';
 
 /**
  * POST { url, setupSecret, deviceName? } → claim a fresh Booth Cloud as this
@@ -15,12 +15,12 @@ import { restartCloudSync, stopCloudSync } from '$lib/server/cloud/live';
  * 409 { error: 'already_connected' } unless the request says { replace: true }.
  * If saving the settings fails, the codes still come back, with a warning.
  *
- * DELETE → forget the cloud and stop syncing. The outbox is kept, so
- * reconnecting carries on where it left off.
+ * DELETE → forget the cloud and stop syncing. The outbox is kept: its
+ * unsent edits go up to whichever cloud is connected next.
  */
 export const POST: RequestHandler = async ({ request }) => {
   const body = (await request.json().catch(() => ({}))) as { url?: unknown; setupSecret?: unknown; deviceName?: unknown; replace?: unknown };
-  // Replacing a working connection loses its outbox position and pairing: only on purpose.
+  // Replacing a working connection loses its place in that cloud and its paired phones: only on purpose.
   if (cloudConfig() && body.replace !== true) return json({ error: 'already_connected' }, { status: 409 });
   const url = typeof body.url === 'string' ? body.url.trim().replace(/\/+$/, '') : '';
   let parsed: URL | null = null;
@@ -63,7 +63,9 @@ export const POST: RequestHandler = async ({ request }) => {
   }
   setEnv('BOOTH_CLOUD_URL', url);
   setEnv('BOOTH_CLOUD_TOKEN', token);
-  restartCloudSync();
+  // Setup succeeds only on a cloud nobody has claimed, so its edit log is new whatever the address:
+  // the old cursor, ack and snapshot state are reset; the outbox (unsent local edits) is kept.
+  await startFreshCloudSync();
   return json({ recoveryCodes: data.recoveryCodes, ...(warning ? { warning } : {}) });
 };
 

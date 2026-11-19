@@ -9,7 +9,7 @@ import { latestMigration } from '$lib/server/db/migrate';
 import { applyEdit } from '$lib/server/edits/apply';
 import { liveDeps } from '$lib/server/edits/live';
 import { cloudConfig } from './config';
-import { outboxCount } from './outbox';
+import { forgetCloudPosition, outboxCount } from './outbox';
 import { createCloudSync, type CloudSyncDeps } from './sync';
 
 /**
@@ -76,6 +76,8 @@ type LoopState = {
   sync: ReturnType<typeof createCloudSync> | null;
   running: boolean;
   lastTickAt: number;
+  /** The tick in progress, so a reconnect can wait for it to finish with the old cloud. */
+  inflight?: Promise<void> | null;
 };
 // On globalThis, like the other runners, so a dev reload replaces the loop instead of stacking another.
 const g = globalThis as typeof globalThis & { __boothCloudSync?: LoopState };
@@ -107,7 +109,7 @@ export function restartCloudSync(): void {
     if (state.lastTickAt && since > SLEPT_MS) console.log('[cloud] the clock jumped (the Mac slept?); syncing now');
     state.lastTickAt = now;
     state.running = true;
-    void sync.tick().finally(() => { state.running = false; });
+    state.inflight = sync.tick().finally(() => { state.running = false; state.inflight = null; });
   };
   const timer = setInterval(check, CHECK_MS);
   // Bun/Node only; the loop must not keep the process alive.
@@ -117,7 +119,20 @@ export function restartCloudSync(): void {
   console.log(`[cloud] syncing with ${config.url}`);
 }
 
-/** Stop the loop. The outbox is kept, so reconnecting carries on. */
+/**
+ * Start syncing with a cloud just claimed (connect). Its log is new, so where we were in the old
+ * one means nothing there: stop the old loop, let a tick in flight finish (it would move the old
+ * cursor), forget the old position, then start again. A new loop also starts with no remembered
+ * snapshot or version mismatch. The outbox is kept.
+ */
+export async function startFreshCloudSync(): Promise<void> {
+  stopCloudSync();
+  await state.inflight;
+  forgetCloudPosition(getDb());
+  restartCloudSync();
+}
+
+/** Stop the loop. The outbox is kept: its edits go to whichever cloud is connected next. */
 export function stopCloudSync(): void {
   if (state.timer) clearInterval(state.timer);
   state.timer = null;

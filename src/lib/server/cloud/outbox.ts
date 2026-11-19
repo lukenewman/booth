@@ -33,3 +33,12 @@ export function getState(db: Database, key: string): string | null {
 export function setState(db: Database, key: string, value: string): void {
   db.prepare(`INSERT INTO cloud_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
 }
+
+/**
+ * Forget where we were in a cloud's log: its cursor, what it acknowledged, when it last took a
+ * snapshot. For connecting to a cloud whose log is not that one. The outbox stays: those are this
+ * Mac's own unsent edits, and they apply on any cloud.
+ */
+export function forgetCloudPosition(db: Database): void {
+  db.prepare(`DELETE FROM cloud_state WHERE key IN ('cursor', 'acked', 'snapshot_pushed_at')`).run();
+}
