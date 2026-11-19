@@ -57,7 +57,7 @@ The desktop app keeps its own interface unchanged.
 ## 2. Edits
 
 **An edit entry** has:
-- the same body as a history-log entry (annotation or playlist);
+- a **body**: for stars, notes, tempo, vetting, genres and colours, the same shape as a history-log entry. For playlists, an operation keyed by ids the originating device chose ("add track T to playlist P as entry E"); crate rows are addressed by (playlist, release). The playlist log records consequences with locally generated ids, so replaying it on another device would skip or duplicate side effects;
 - an **id** assigned by the cloud on arrival, which sorts by arrival order;
 - **at**: when the change was made, by the device's clock;
 - **origin**: `phone`, `web` or `desktop`, later a device name.
@@ -75,6 +75,7 @@ Two new kinds join the existing ones:
 2. It skips entries whose origin is itself.
 3. It applies each through the **same code path a local edit uses**, never by writing to the database directly. Managed copies get their usual queued tag writes. The entry lands in the laptop's history log with its origin.
 4. **Newest wins, per fact.** An entry applies only if its `at` is newer than the laptop's latest change to that same fact: this track's star, this release's vetting, this section's order. Otherwise it is skipped and the skip recorded.
+   Edits made on the laptop itself always apply there, even when a phone edit with a later clock time exists for that fact; the fact clock keeps the later of the two times.
 5. An entry whose target no longer exists (a forgotten track, a deleted playlist) is skipped and reported, never retried.
 6. It records the id of the last entry it handled.
 
@@ -105,12 +106,13 @@ Cover art the cloud doesn't have yet goes up alongside. Art files are named by c
 **Read:** everything the mobile app shows today: library, search, release, track and artist detail, playlists, gig crates, genres, needs attention, sync history. Cover art comes from the cloud.
 
 **Edit:**
-- stars, notes, tapped tempo, vetting, genres, covers;
+- stars, notes, tapped tempo, vetting, genres;
 - playlist, section, crate and gig edits, including reordering;
 - settling findings that only record a decision;
 - Discogs search, the barcode scanner, and adding or removing records.
 
-**Says "needs your Mac":** renames, letting Booth manage a release, undo and cutover, deleting originals, trashing duplicate copies, pointing at a missing file, starting a sync or backup, recording.
+**Says "needs your Mac":** renames, letting Booth manage a release, undo and cutover, deleting originals, trashing duplicate copies, pointing at a missing file, starting a sync or backup, recording, covers, copying a smart playlist.
+Cover edits carry an image file, which needs the artwork transfer built in plan 2 of this milestone; until then they stay on the Mac.
 
 **Hidden:** playback and the player bar. BOO-69 (now-playing screen) is not part of this milestone.
 

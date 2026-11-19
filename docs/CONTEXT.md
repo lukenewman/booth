@@ -169,6 +169,17 @@ src/
         relink.ts                             relinkMissing(db) — re-attach missing playlist entries / crate rows by name after sync
         annotations.ts                        setTrackStar / setReleaseVetted / setTrackNote / setTrackTappedBpm / countStarredByRelease — the star + vetted layer. Never touches source_link/facets/match_key, never bumps updated_at (that tracks source freshness, not user judgment). Re-star COALESCEs so a double-fire can't rewrite the original timestamp.
         sync_run.ts                           runSync(db, sourceId) wraps adapter.sync + collate, writes a sync_run row (start row up front, summary or error on completion); listSyncRuns(db, source, limit) reads recent runs. Used by /api/sources/[id]/sync, the boot hook, and the runs endpoint.
+        playableSources.ts                    the ids of sources that can stream, a constant so the read queries don't import the source registry (checked against the adapters by verify-cloud-safe-imports)
+        sync_history.ts                       reading sync history, apart from running syncs, so the cloud can show it without importing every adapter
+      edits/
+        types.ts                              edit entries: a body, when it was made, and where it came from
+        facts.ts                              newest-wins per fact, over the edit_fact clock
+        apply.ts                              applyEdit: the one way in for every hand-made edit
+        result.ts                             ApplyDeps, ApplyResult and the applied/missing/refused helpers, apart from apply.ts so the per-kind modules don't import it circularly
+        annotations.ts                        per-kind edits: stars, notes, tempo, vetting, genres, colours
+        playlists.ts                          per-kind edits: playlists, sections, entries, crate rows
+        findings.ts                           per-kind edits: settling a finding by decision
+        live.ts                               the desktop's real logs, file queue and Discogs sync; desktop only
     stores/
       session.svelte.ts                       in-memory session log (entries, count, last)
       toast.svelte.ts                         toast queue with auto-dismiss + retry actions
@@ -593,6 +604,17 @@ How Booth's facts get into the files, and what survives the trip. Nothing in thi
 - **`writeTags` tagged its source even when given a separate destination** (fixed 2026-10-09). `applyTags` rewrites whatever path it is handed as well as returning the bytes, so the migration would have tagged all 4,361 originals while reporting that it had not — destroying the property the design leans on, that a bad write is a copy to discard rather than damage. The writer now copies to its temp path first and tags that. Every other assertion in `verify-tag-writer` only ever inspected the destination, which is why this survived slice 2; it now checks the source's mtime and tags too.
 - **A full pass would write to all 4,361 tracks, none empty:** every one gets an acquisition date with provenance, 3,654 get a tempo, 77 a Discogs link, 36 a star and rating, 29 a vetted flag, 5 a comment. `scripts/probe-tag-plan.ts` produces this before anything is written.
 - **iTunes gapless data is not a comment.** iTunes stores `iTunPGAP` / `iTunNORM` / `iTunSMPB` in COMM frames carrying a descriptor. The tag reader originally took the first comment it found, so any file iTunes had touched — most of this library — reported its comment as `"0"`. The round-trip probe surfaced it as a write failure when it was a read one. The picker is exported and tested directly against the array a real file produced, because ffmpeg cannot write descriptor'd COMM frames to build a fixture.
+
+### Booth Cloud groundwork (BOO-119, BOO-122)
+Specs: `docs/superpowers/specs/2026-11-18-booth-cloud-phone-design.md`; plan: `docs/superpowers/plans/2026-11-18-booth-cloud-desktop-groundwork.md`. Nothing here talks to a cloud; it makes the laptop ready for one.
+- **Every hand-made edit goes through `applyEdit`, tagged with an origin.** A phone edit applied on the laptop has to run the same code as a tap on the laptop, or the two copies drift: different side effects, different log entries, a skipped tag write. Routes parse the request, build an edit and hand it over; the origin lands on the history-log entry. Some routes kept their own pre-checks (smart-playlist refusals, the genres and attention routes' existing check order) so status codes and messages stayed as they were.
+- **Newest wins per fact.** A fact is one track's star, one release's vetting, one section's order. `edit_fact` (migration 028) holds the latest time applied to each, so an older edit arriving late is skipped instead of undoing a newer one, in either arrival order. Edits made on the laptop itself always apply there, even when a phone edit with a later clock time exists; the fact clock keeps the later of the two times. Replaying an edit changes nothing, because each states a resulting value.
+- **Playlist edits use ids the originating device chose, and crate rows are addressed by (playlist, release).** The playlist log records consequences with locally generated ids, so replaying it on another device would skip or duplicate side effects. An operation like "add track T to playlist P as entry E" replays cleanly anywhere.
+- **Covers and copying a smart playlist are desktop-only for now.** A cover edit carries an image file, which needs the artwork transfer planned for the next stage; a smart-playlist copy stays on the Mac with it.
+- **The read queries and the applier must stay free of disk code.** `scripts/verify-cloud-safe-imports.ts` fails if they import the filesystem, tag readers, the env accessor, the source registry or the desktop-only source folders. The cloud holds a snapshot with no music files, and code that checks the disk there could conclude the library vanished.
+- **A missing target is now reported.** Star, vet, note, tempo and genres edits aimed at a track or release that doesn't exist answer 404 instead of a quiet 200; deleting a playlist that doesn't exist answers 404 instead of 204; reordering a missing playlist's tracks answers 404 instead of 500; a few 404 messages now name the missing playlist rather than the entry or section. Applying an edit never deletes a track, a release or a file.
+- **Dropping a record on a plain playlist now applies one edit per track, not one transaction.** A failure partway through leaves the earlier tracks added.
+- **Verified end to end** by `scripts/verify-edit-replay.ts`: a phone session applied once, again (no change, no new log entries), and in reverse order (same winner), with gone targets skipped.
 
 ## Data model
 
