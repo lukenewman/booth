@@ -24,4 +24,10 @@ assert(outboxCount(db) === 1 && peek(db)[0].seq === items[2].seq, 'removed throu
 assert(getState(db, 'cursor') === null, 'no state yet');
 setState(db, 'cursor', '42');
 assert(getState(db, 'cursor') === '42', 'state kept');
+setState(db, 'cursor', '43');
+assert(getState(db, 'cursor') === '43', 'state overwritten on the same key');
+enqueue(db, { at: at(4), body: { type: 'track.note', trackId: tracks[2], note: 'z' } });
+const later = peek(db);
+remove(db, items[2].seq);
+assert(later.length === 2 && outboxCount(db) === 1 && peek(db)[0].seq === later[1].seq && peek(db)[0].at === at(4), 'remove through a seq leaves the later entries intact');
 console.log('OK: the desktop outbox keeps edits in order until the cloud has them');
