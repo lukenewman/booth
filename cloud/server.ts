@@ -1,4 +1,8 @@
 import type { Database } from 'bun:sqlite';
+import {
+  generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
+  type AuthenticatorTransportFuture,
+} from '@simplewebauthn/server';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
@@ -39,7 +43,16 @@ const MIN_SETUP_SECRET = 32;
  * secret and recovery codes are long-lived, so guessing at them is held tighter.
  */
 const ATTEMPTS = { window: 60_000, perAddress: 10 };
-const OVERALL: Record<string, number> = { '/api/cloud/v1/setup': 30, '/api/cloud/v1/recover': 30, '/api/cloud/v1/pair/claim': 120 };
+const LOGIN_OPTIONS = '/api/cloud/v1/passkey/login/options';
+const LOGIN_VERIFY = '/api/cloud/v1/passkey/login/verify';
+const OVERALL: Record<string, number> = {
+  '/api/cloud/v1/setup': 30, '/api/cloud/v1/recover': 30, '/api/cloud/v1/pair/claim': 120,
+  // Asking for a passkey challenge always counts (it never fails, and each one is held in memory).
+  [LOGIN_OPTIONS]: 120, [LOGIN_VERIFY]: 120,
+};
+/** Passkey challenges: answered within five minutes, once; at most this many held at a time. */
+const CHALLENGE_MS = 5 * 60_000;
+const MAX_CHALLENGES = 1000;
 
 /** The page's own inline scripts, by hash: SvelteKit's static build boots from one in index.html. */
 function inlineScriptHashes(html: string): string[] {
@@ -147,11 +160,45 @@ function attemptLimiter(now: () => Date) {
   };
 }
 
+/**
+ * Pending passkey challenges, in memory: each is taken once, lapses after `ttlMs`, and past `max`
+ * the oldest is dropped, so asking for challenges can't grow memory without bound.
+ */
+export function challengeStore(o: { max: number; ttlMs: number; now: () => number }) {
+  const pending = new Map<string, { challenge: string; expires: number }>();
+  return {
+    put(key: string, challenge: string): void {
+      const t = o.now();
+      for (const [k, v] of pending) if (v.expires <= t) pending.delete(k);
+      pending.delete(key);
+      while (pending.size >= o.max) pending.delete(pending.keys().next().value!);
+      pending.set(key, { challenge, expires: t + o.ttlMs });
+    },
+    take(key: string): string | null {
+      const v = pending.get(key);
+      if (!v) return null;
+      pending.delete(key);
+      return v.expires > o.now() ? v.challenge : null;
+    },
+    size: () => pending.size,
+  };
+}
+
 export function createCloud(opts: {
   dataDir: string; migrationsDir: string; setupSecret?: string; publicDir?: string; now?: () => Date;
   /** Behind Fly's proxy, which sets Fly-Client-IP itself; anywhere else that header is the client's to forge. */
   behindFly?: boolean;
+  /**
+   * The public origin (BOOTH_CLOUD_ORIGIN), e.g. https://booth.example: passkeys are bound to its
+   * hostname and only accepted from it exactly. Without it, each request's own origin (development).
+   */
+  origin?: string;
 }) {
+  if (opts.origin !== undefined) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(opts.origin); } catch { /* reported below */ }
+    if (!parsed || parsed.origin !== opts.origin) throw new Error(`the origin must be a bare origin like https://booth.example, not ${JSON.stringify(opts.origin)}`);
+  }
   if (opts.setupSecret !== undefined && opts.setupSecret.length < MIN_SETUP_SECRET) {
     throw new Error(`the setup secret must be at least ${MIN_SETUP_SECRET} characters`);
   }
@@ -167,6 +214,7 @@ export function createCloud(opts: {
   /** `device`: who made the edit, so a device can skip the echo of its own (a snapshot has none). */
   const notify = (kind: 'edit' | 'snapshot', id?: number, device?: string) => events.dispatchEvent(new CustomEvent('change', { detail: { kind, id, device } }));
   const attempts = attemptLimiter(now);
+  const challenges = challengeStore({ max: MAX_CHALLENGES, ttlMs: CHALLENGE_MS, now: () => now().getTime() });
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -208,6 +256,86 @@ export function createCloud(opts: {
     return peer?.requestIP(req)?.address ?? 'unknown';
   }
 
+  /** Where passkeys are used: the configured origin, else the request's (x-forwarded-proto only behind Fly). */
+  function passkeyOrigin(req: Request, url: URL): { origin: string; rpID: string } {
+    if (opts.origin) return { origin: opts.origin, rpID: new URL(opts.origin).hostname };
+    const https = url.protocol === 'https:' || (!!opts.behindFly && req.headers.get('x-forwarded-proto') === 'https');
+    return { origin: `${https ? 'https:' : 'http:'}//${url.host}`, rpID: url.hostname };
+  }
+
+  /** The token as an HttpOnly cookie; in the body too only when a native app asks for it. */
+  function signedIn(req: Request, url: URL, token: string, returnToken: unknown): Response {
+    const secure = isHttps(req, url) ? '; Secure' : '';
+    // A browser keeps the token only in the HttpOnly cookie, out of reach of page scripts; a native
+    // app, which has no cookie jar to lean on, asks for it in the body.
+    return json(200, returnToken === true ? { token } : { ok: true }, { 'set-cookie': `booth_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7776000${secure}` });
+  }
+
+  const passkeyRefused = () => json(403, { error: 'passkey_refused' });
+
+  /** Sign in with a passkey: the challenge is spent before checking, and the library's errors (which quote challenges) are never logged. */
+  async function passkeyLogin(req: Request, url: URL, b: any): Promise<Response> {
+    const { origin, rpID } = passkeyOrigin(req, url);
+    if (url.pathname === LOGIN_OPTIONS) {
+      const options = await generateAuthenticationOptions({ rpID, allowCredentials: [], userVerification: 'preferred' });
+      const challengeId = crypto.randomUUID();
+      challenges.put(`login:${challengeId}`, options.challenge);
+      return json(200, { challengeId, options });
+    }
+    const challenge = typeof b?.challengeId === 'string' ? challenges.take(`login:${b.challengeId}`) : null;
+    const credential = b?.credential;
+    if (!challenge || typeof credential?.id !== 'string') return passkeyRefused();
+    const passkey = store.passkeyById(credential.id);
+    if (!passkey) return passkeyRefused();
+    // A discoverable credential names its user: it must be the device the passkey belongs to.
+    const handle = credential.response?.userHandle;
+    if (handle !== undefined && handle !== null && handle !== Buffer.from(passkey.deviceId).toString('base64url')) return passkeyRefused();
+    let newCounter: number;
+    try {
+      const v = await verifyAuthenticationResponse({
+        response: credential, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: false,
+        credential: { id: credential.id, publicKey: new Uint8Array(passkey.publicKey), counter: passkey.counter, transports: passkey.transports as AuthenticatorTransportFuture[] | undefined },
+      });
+      if (!v.verified) return passkeyRefused();
+      newCounter = v.authenticationInfo.newCounter;
+    } catch {
+      return passkeyRefused();
+    }
+    // Conditional on the stored count, so two sign-ins racing with one assertion can't both win.
+    if (!store.updatePasskeyCounter(credential.id, newCounter)) return passkeyRefused();
+    const token = store.mintToken(passkey.deviceId, now());
+    return token ? signedIn(req, url, token, b?.returnToken) : passkeyRefused();
+  }
+
+  /** A signed-in phone adds a passkey to itself. */
+  async function passkeyRegister(req: Request, url: URL, device: Device): Promise<Response> {
+    if (device.kind !== 'phone') return json(403, { error: 'phone_only' });
+    const { origin, rpID } = passkeyOrigin(req, url);
+    if (url.pathname.endsWith('/options')) {
+      const options = await generateRegistrationOptions({
+        rpName: 'Booth', rpID, userID: new TextEncoder().encode(device.id), userName: device.name, userDisplayName: device.name,
+        excludeCredentials: store.passkeysOf(device.id).map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransportFuture[] | undefined })),
+        authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+        attestationType: 'none',
+      });
+      challenges.put(`register:${device.id}`, options.challenge);
+      return json(200, options);
+    }
+    const b = await readJson(req);
+    if (b === TOO_LARGE) return tooLarge();
+    const challenge = challenges.take(`register:${device.id}`);
+    if (!challenge || !b?.credential) return passkeyRefused();
+    try {
+      const v = await verifyRegistrationResponse({ response: b.credential, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: false });
+      if (!v.verified) return passkeyRefused();
+      const { id, publicKey, counter, transports } = v.registrationInfo.credential;
+      if (!store.addPasskey(device.id, { id, publicKey, counter, transports }, now())) return json(409, { error: 'passkey_exists' });
+    } catch {
+      return passkeyRefused();
+    }
+    return json(200, { ok: true });
+  }
+
   const str = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v.trim() : fallback);
   const deviceName = (v: unknown, fallback: string) => str(v, fallback).slice(0, MAX_DEVICE_NAME);
 
@@ -224,12 +352,10 @@ export function createCloud(opts: {
       const r = store.recover(str(b?.code, ''), deviceName(b?.deviceName, 'Mac'), now());
       return r ? json(200, r) : json(403, { error: 'that recovery code is not valid' });
     }
+    if (path === LOGIN_OPTIONS || path === LOGIN_VERIFY) return passkeyLogin(req, url, b);
     const r = store.claimPairingCode(str(b?.code, ''), deviceName(b?.deviceName, 'Phone'), now());
     if (!r) return json(403, { error: 'that code has expired or was already used' });
-    const secure = isHttps(req, url) ? '; Secure' : '';
-    // A browser keeps the token only in the HttpOnly cookie, out of reach of page scripts; a native
-    // app, which has no cookie jar to lean on, asks for it in the body.
-    return json(200, b?.returnToken === true ? { token: r.token } : { ok: true }, { 'set-cookie': `booth_token=${encodeURIComponent(r.token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7776000${secure}` });
+    return signedIn(req, url, r.token, b?.returnToken);
   }
 
   async function handle(req: Request, peer?: Peer): Promise<Response> {
@@ -244,7 +370,7 @@ export function createCloud(opts: {
       if (attempts.blocked(path, address)) return json(429, { error: 'too_many_attempts' });
       const succeeded = attempts.attempt(path, address);
       const res = await signIn(req, url);
-      if (res.status === 200) succeeded();
+      if (res.status === 200 && path !== LOGIN_OPTIONS) succeeded();
       return res;
     }
 
@@ -355,6 +481,7 @@ export function createCloud(opts: {
       });
     }
     if (path === '/events' && method === 'GET') return eventStream(req, device, peer);
+    if ((path === '/passkey/register/options' || path === '/passkey/register/verify') && method === 'POST') return passkeyRegister(req, url, device);
     // Everything below is the Mac's alone.
     const known =
       (path === '/pair' && method === 'POST') ||
@@ -549,6 +676,7 @@ if (import.meta.main) {
     setupSecret: process.env.BOOTH_CLOUD_SETUP_SECRET || undefined,
     publicDir: process.env.BOOTH_CLOUD_PUBLIC ?? join(import.meta.dir, 'public'),
     behindFly: process.env.BOOTH_CLOUD_BEHIND_FLY === '1',
+    origin: process.env.BOOTH_CLOUD_ORIGIN || undefined,
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.

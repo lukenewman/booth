@@ -15,6 +15,8 @@ import type { EditBody } from '../src/lib/server/edits/types';
 
 export type DeviceKind = 'desktop' | 'phone';
 export interface Device { id: string; kind: DeviceKind; name: string; createdAt: string; lastSeenAt: string | null }
+/** A passkey belongs to one device; revoking the device revokes it. */
+export interface Passkey { deviceId: string; publicKey: Uint8Array; counter: number; transports: string[] | undefined }
 export interface LoggedEdit { id: number; at: string; origin: string; body: EditBody }
 
 /** Device names are cut to this many characters, here and by the server. */
@@ -58,6 +60,10 @@ CREATE TABLE IF NOT EXISTS edit_log (
   device_id TEXT NOT NULL, received_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS passkey (
+  id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES device(id), public_key BLOB NOT NULL,
+  counter INTEGER NOT NULL, transports TEXT, created_at TEXT NOT NULL
+);
 `;
 
 export function openStore(path: string) {
@@ -138,7 +144,51 @@ export function openStore(path: string) {
     },
 
     revokeDevice(id: string, now = new Date()): boolean {
-      return db.prepare(`UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`).run(iso(now), id).changes > 0;
+      return db.transaction(() => {
+        if (db.prepare(`UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`).run(iso(now), id).changes === 0) return false;
+        db.prepare(`DELETE FROM passkey WHERE device_id = ?`).run(id);
+        return true;
+      })();
+    },
+
+    /** False when that credential id is already registered. */
+    addPasskey(deviceId: string, cred: { id: string; publicKey: Uint8Array; counter: number; transports?: string[] }, now = new Date()): boolean {
+      return db.prepare(`INSERT INTO passkey (id, device_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+        .run(cred.id, deviceId, cred.publicKey, cred.counter, cred.transports ? JSON.stringify(cred.transports) : null, iso(now)).changes > 0;
+    },
+
+    /** The passkey, or null when there is none or its device is revoked. */
+    passkeyById(id: string): Passkey | null {
+      const r = db.prepare(
+        `SELECT p.device_id, p.public_key, p.counter, p.transports FROM passkey p JOIN device d ON d.id = p.device_id
+          WHERE p.id = ? AND d.revoked_at IS NULL`,
+      ).get(id) as { device_id: string; public_key: Uint8Array; counter: number; transports: string | null } | null;
+      if (!r) return null;
+      return { deviceId: r.device_id, publicKey: new Uint8Array(r.public_key), counter: r.counter, transports: r.transports ? (JSON.parse(r.transports) as string[]) : undefined };
+    },
+
+    /** A device's passkeys, to keep it from registering the same authenticator twice. */
+    passkeysOf(deviceId: string): { id: string; transports: string[] | undefined }[] {
+      return (db.prepare(`SELECT id, transports FROM passkey WHERE device_id = ? ORDER BY created_at`).all(deviceId) as { id: string; transports: string | null }[])
+        .map((r) => ({ id: r.id, transports: r.transports ? (JSON.parse(r.transports) as string[]) : undefined }));
+    },
+
+    /**
+     * Move the sign counter forward. False when it would not move (a replay, or a racing sign-in
+     * with the same count); authenticators that never count (always 0) are let through.
+     */
+    updatePasskeyCounter(id: string, counter: number): boolean {
+      return db.prepare(`UPDATE passkey SET counter = ? WHERE id = ? AND (counter < ? OR (counter = 0 AND ? = 0))`).run(counter, id, counter, counter).changes > 0;
+    },
+
+    /** A new token for an existing, unrevoked device (a passkey sign-in); its other tokens stay valid. */
+    mintToken(deviceId: string, now = new Date()): string | null {
+      return db.transaction(() => {
+        if (db.prepare(`UPDATE device SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL`).run(iso(now), deviceId).changes === 0) return null;
+        const token = randomToken();
+        db.prepare(`INSERT INTO device_token (token_hash, device_id) VALUES (?, ?)`).run(hash(token), deviceId);
+        return token;
+      })();
     },
 
     appendEdit(e: { at: string; origin: string; body: EditBody; deviceId: string }, now = new Date()): number {

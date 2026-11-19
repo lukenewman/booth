@@ -30,6 +30,7 @@
 		"vite": "^8.0.7"
 	},
 	"dependencies": {
+		"@simplewebauthn/server": "^13",
 		"@zxing/browser": "^0.2.0",
 		"music-metadata": "^11.12.3",
 		"onnxruntime-node": "^1.30.0",

@@ -58,6 +58,7 @@ bun cloud/server.ts
 - `PORT`: default 8787.
 - `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`; plan 3 fills it).
 - `BOOTH_CLOUD_BEHIND_FLY=1`: only when it runs behind Fly's proxy. Then the rate limiter counts attempts by the `Fly-Client-IP` header, which Fly sets; otherwise by the connection's own address, since any client can send that header. `X-Forwarded-For` is never trusted.
+- `BOOTH_CLOUD_ORIGIN`: the public address, e.g. `https://booth.example`. Passkeys are bound to its hostname and accepted only from it exactly; set it in production. Without it, each request's own origin is used (with `X-Forwarded-Proto` counting only behind Fly). A value with a path refuses to start.
 
 Type-check it with `bun run check:cloud` (`bun check` doesn't cover `cloud/`).
 Its tests run it in-process, with no ports: `bun verify scripts/verify-cloud-server.ts`,
@@ -96,7 +97,11 @@ Every response carries `Booth-Api: 1`, and every answer under `/api/cloud/v1/`
 to a signed-in device carries `Booth-Migration` (the database version the
 cloud runs). Requests under `/api/` without a valid token get 401
 `{ error: 'signed_out' }`, except the sign-in routes (setup, recover, claiming
-a pairing code), which need none; static files need none either.
+a pairing code, signing in with a passkey), which need none; static files need
+none either. The sign-in routes refuse cross-site requests and are rate limited.
+Passkeys are bound to `BOOTH_CLOUD_ORIGIN` (e.g. `https://booth.example`: its
+hostname is the RP ID and it is the only accepted origin); set it in production.
+Without it each request's own origin is used, for development.
 
 Sync and account, under `/api/cloud/v1/`:
 
@@ -105,6 +110,10 @@ Sync and account, under `/api/cloud/v1/`:
 | `POST /setup` `{ secret, deviceName }` | anyone | → `{ token, recoveryCodes }`; 403 wrong secret, 409 already set up |
 | `POST /recover` `{ code, deviceName }` | anyone | → `{ token }` (a new desktop token); 403 |
 | `POST /pair/claim` `{ code, deviceName, returnToken? }` | anyone | → the `booth_token` cookie (90 days; `Secure` over https) and `{ ok: true }`, or `{ token }` with `returnToken: true`; 403 |
+| `POST /passkey/login/options` | anyone | → `{ challengeId, options }` (authentication options for a discoverable passkey; the challenge lasts 5 minutes, once). Every call counts against the sign-in rate limit |
+| `POST /passkey/login/verify` `{ challengeId, credential, returnToken? }` | anyone | → a new token for the passkey's device, as `/pair/claim` gives it (cookie, or `{ token }` with `returnToken: true`); the device's other tokens stay valid; 403 |
+| `POST /passkey/register/options` | phone | → registration options (rp "Booth", user = the device id, resident key required); the challenge lasts 5 minutes, once |
+| `POST /passkey/register/verify` `{ credential }` | phone | → `{ ok }`; stores the passkey for the asking device (revoking the device revokes it); 403, 409 already registered |
 | `POST /pair` | Mac | → `{ code, expiresAt }`; a new code replaces any unused one |
 | `GET /devices` | any device | → `{ devices }` |
 | `DELETE /devices/:id` | Mac | revoke a device; its open event streams close |

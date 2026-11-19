@@ -111,8 +111,9 @@ for (const m of CLOUD_SAFE_MODULES) {
 }
 
 // The cloud server's own files: they reach no disk code beyond their own data
-// directory, and import only cloud-safe modules, each other, bun:sqlite, ulid
-// and Node/Bun built-ins.
+// directory, and import only cloud-safe modules, each other, bun:sqlite, ulid,
+// @simplewebauthn/server (passkey checks; pure crypto and parsing, no disk) and
+// Node/Bun built-ins.
 const CLOUD_ALLOWED_EXTERNAL = new Set(['node:fs', 'node:path', 'node:crypto', 'node:zlib']);
 function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
@@ -128,7 +129,7 @@ for (const f of cloudFiles) {
   for (const d of runtimeImports(f)) {
     if (d.startsWith('EXT:')) {
       const spec = d.slice(4);
-      assert(spec === 'bun:sqlite' || spec === 'ulid' || spec.startsWith('node:') || spec.startsWith('bun:'), `${rel} imports ${spec}`);
+      assert(spec === 'bun:sqlite' || spec === 'ulid' || spec === '@simplewebauthn/server' || spec.startsWith('node:') || spec.startsWith('bun:'), `${rel} imports ${spec}`);
     } else {
       assert(d.startsWith(cloudDir) || safe.has(d), `${rel} imports ${d.replace(`${root}/`, '')}, which is not in the cloud-safe list`);
     }
