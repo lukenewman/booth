@@ -1,4 +1,5 @@
 import type { Handle } from '@sveltejs/kit';
+import { building } from '$app/environment';
 import { env } from '$lib/server/env';
 import { getDb } from '$lib/server/db';
 import { runSync } from '$lib/server/library/sync_run';
@@ -12,8 +13,13 @@ import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
 
+// SvelteKit imports this module (and renders pages through `handle`) while
+// building. Everything below that reads settings, opens the library or starts
+// a sync is boot work for a running server, so it is skipped when `building`:
+// a build must never touch ~/.booth.
+
 // What the app saved (connected sources, chosen folders) on top of .env.
-loadSettingsFile();
+if (!building) loadSettingsFile();
 
 const triggered = new Set<string>();
 
@@ -117,6 +123,8 @@ function snapshotOnBoot() {
 const syncDisabled = env.BOOTH_NO_SYNC === '1';
 
 export const handle: Handle = async ({ event, resolve }) => {
+  // Prerendering the cloud build's fallback page lands here; just render it.
+  if (building) return resolve(event);
   if (!syncDisabled) {
     autoSyncAll();
     startScheduledSync();
