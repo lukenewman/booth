@@ -234,7 +234,7 @@ export function createCloud(opts: {
   const isHttps = (req: Request, url: URL) => url.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
 
   /**
-   * A write signed in by cookie must come from the app's own pages: a browser
+   * A write signed in by cookie must come from the app's own pages (the pinned origin when set): a browser
    * sends the cookie on another site's form posts too. Bearer requests can't be
    * forged that way and are exempt.
    */
@@ -243,6 +243,8 @@ export function createCloud(opts: {
     if (site === 'cross-site' || site === 'same-site') return true;
     const origin = req.headers.get('origin');
     if (origin === null) return false;
+    // Pinned, it is the only page origin there is: behind Fly the request itself arrives as plain http.
+    if (opts.origin) return origin !== opts.origin;
     return origin !== `${isHttps(req, url) ? 'https:' : 'http:'}//${url.host}`;
   }
 
@@ -296,9 +298,11 @@ export function createCloud(opts: {
         response: credential, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: false,
         credential: { id: credential.id, publicKey: new Uint8Array(passkey.publicKey), counter: passkey.counter, transports: passkey.transports as AuthenticatorTransportFuture[] | undefined },
       });
-      if (!v.verified) return passkeyRefused();
+      if (!v.verified) throw new Error('not verified');
       newCounter = v.authenticationInfo.newCounter;
     } catch {
+      // A fixed reason only: the library's messages quote the challenge.
+      console.warn('[cloud] passkey sign-in refused: verification failed');
       return passkeyRefused();
     }
     // Conditional on the stored count, so two sign-ins racing with one assertion can't both win.
@@ -325,14 +329,18 @@ export function createCloud(opts: {
     if (b === TOO_LARGE) return tooLarge();
     const challenge = challenges.take(`register:${device.id}`);
     if (!challenge || !b?.credential) return passkeyRefused();
+    let cred: { id: string; publicKey: Uint8Array; counter: number; transports?: string[] };
     try {
       const v = await verifyRegistrationResponse({ response: b.credential, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: false });
-      if (!v.verified) return passkeyRefused();
-      const { id, publicKey, counter, transports } = v.registrationInfo.credential;
-      if (!store.addPasskey(device.id, { id, publicKey, counter, transports }, now())) return json(409, { error: 'passkey_exists' });
+      if (!v.verified) throw new Error('not verified');
+      cred = v.registrationInfo.credential;
     } catch {
+      // A fixed reason only: the library's messages quote the challenge.
+      console.warn('[cloud] passkey registration refused: verification failed');
       return passkeyRefused();
     }
+    // Outside the catch: a database failure is a 500 through the normal crash path, not a refusal.
+    if (!store.addPasskey(device.id, cred, now())) return json(409, { error: 'passkey_exists' });
     return json(200, { ok: true });
   }
 

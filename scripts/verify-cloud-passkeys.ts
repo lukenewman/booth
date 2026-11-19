@@ -73,16 +73,20 @@ function derSignature(raw: Uint8Array): Uint8Array {
   return concat(new Uint8Array([0x30, body.length]), body);
 }
 
-async function makeAuthenticator() {
+/** `credId` borrows another authenticator's credential id (a forger with its own key); `zero` never counts, like iCloud Keychain. */
+async function makeAuthenticator(o: { credId?: Uint8Array; userHandle?: string; zero?: boolean } = {}) {
   const keys = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const raw = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
   const cose = cbor(new Map<Cbor, Cbor>([[1, 2], [3, -7], [-1, 1], [-2, raw.slice(1, 33)], [-3, raw.slice(33, 65)]]));
-  const credId = crypto.getRandomValues(new Uint8Array(32));
+  const credId = o.credId ?? crypto.getRandomValues(new Uint8Array(32));
   let counter = 0;
-  let userHandle = '';
+  let userHandle = o.userHandle ?? '';
+  const zeroCounts = !!o.zero;
   const clientData = (type: string, challenge: string, origin: string) => utf8(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
   return {
     id: b64u(credId),
+    credId,
+    get userHandle() { return userHandle; },
     get counter() { return counter; },
     set counter(n: number) { counter = n; },
     /** navigator.credentials.create(), as the browser would serialise it. */
@@ -101,7 +105,7 @@ async function makeAuthenticator() {
     },
     /** navigator.credentials.get(); bumps the counter unless told to replay it. */
     async get(options: any, o: { origin: string; rpId?: string; keepCounter?: boolean }) {
-      if (!o.keepCounter) counter++;
+      if (!o.keepCounter && !zeroCounts) counter++;
       const authData = concat(await sha256(utf8(o.rpId ?? options.rpId)), new Uint8Array([0x05]) /* UP | UV */, u32(counter));
       const cd = clientData('webauthn.get', options.challenge, o.origin);
       const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, concat(authData, await sha256(cd))));
@@ -249,6 +253,16 @@ lying.credential.response.userHandle = b64u(utf8(other.id));
 assert((await lying.verify()).status === 403, 'a user handle that is not the passkey device is refused');
 const ok = await login(auth);
 assert((await ok.verify()).status === 200, 'still signs in after all that');
+// The right credential id, client data and authenticator data, but signed by another key.
+const forger = await makeAuthenticator({ credId: auth.credId, userHandle: auth.userHandle });
+forger.counter = auth.counter + 5;
+assert((await (await login(forger)).verify()).status === 403, 'an assertion signed by another key is refused');
+assert(printed.some((l) => l === '[cloud] passkey sign-in refused: verification failed'), 'a refused sign-in is logged with a fixed reason');
+assert(printed.some((l) => l === '[cloud] passkey registration refused: verification failed'), 'a refused registration is logged with a fixed reason');
+// An authenticator that never counts (always 0) signs in again and again.
+const zero = await makeAuthenticator({ zero: true });
+assert((await (await register(other, zero)).verify()).status === 200, 'an always-zero authenticator registers');
+for (let i = 0; i < 2; i++) assert((await (await login(zero)).verify()).status === 200 && zero.counter === 0, `an always-zero authenticator signs in (${i})`);
 
 // Cross-site sign-ins are refused before any work.
 for (const headers of [{ 'sec-fetch-site': 'cross-site' }, { origin: 'http://evil.test' }]) {
@@ -332,6 +346,13 @@ cloud.close();
   const res = await pinned.call('POST', '/api/cloud/v1/passkey/login/verify', { json: { challengeId: lo2.challengeId, credential: await a.get(lo2.options, { origin: BASE }) } });
   assert(res.status === 200 && res.headers.get('set-cookie')?.includes('Secure'), 'signs in at the pinned origin, Secure cookie');
   secrets.push(decodeURIComponent(res.headers.get('set-cookie')!.match(/booth_token=([^;]+)/)![1]));
+  // TLS ends at the proxy, so the request arrives as http: the page origin to compare is the pinned one.
+  const behindProxy = (headers: Record<string, string>) => pinned.cloud.fetch(new Request('http://booth-internal:8080/api/cloud/v1/passkey/login/options', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' }), from('10.1.1.1'));
+  const fromPage = await behindProxy({ origin: BASE, 'sec-fetch-site': 'same-origin' });
+  assert(fromPage.status === 200, `the pinned origin passes the cross-site check behind the proxy: ${fromPage.status}`);
+  secrets.push(((await fromPage.json()) as any).options.challenge);
+  assert((await behindProxy({ origin: 'http://booth-internal:8080' })).status === 403, 'the request\'s own origin is not the pinned one');
+  assert((await behindProxy({ origin: 'http://evil.test' })).status === 403, 'another origin is refused when pinned');
   pinned.cloud.close();
   let threw = false;
   try { createCloud({ dataDir: mkdtempSync(join(tmpdir(), 'booth-cloud-passkey-')), migrationsDir, origin: 'https://booth.example/path' }); } catch { threw = true; }
