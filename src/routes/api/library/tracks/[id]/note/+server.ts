@@ -1,9 +1,8 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
-import { setTrackNote, MAX_NOTE_LENGTH } from '$lib/server/library/annotations';
-import { recordAnnotation } from '$lib/server/backup';
-import { writeTracksSoon } from '$lib/server/library/ownedWritesLive';
+import { MAX_NOTE_LENGTH } from '$lib/server/library/annotations';
+import { applyLocal } from '$lib/server/edits/live';
 
 /**
  * PUT with { note } sets it; an empty or whitespace-only note clears it, so
@@ -19,9 +18,5 @@ export const PUT: RequestHandler = async ({ params, request }) => {
     error(413, 'note too long');
   }
 
-  const db = getDb();
-  const result = setTrackNote(db, params.id, (body.note as string | null) ?? null);
-  recordAnnotation(db, 'track', params.id, 'note', result.note);
-  writeTracksSoon(db, [params.id]);
-  return json(result);
+  return json(applyLocal(getDb(), { type: 'track.note', trackId: params.id, note: (body.note as string | null) ?? null }));
 };
