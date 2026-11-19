@@ -1,0 +1,128 @@
+import { Database } from 'bun:sqlite';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { applyEdit } from '../src/lib/server/edits/apply';
+import type { ApplyDeps, ApplyStatus } from '../src/lib/server/edits/result';
+import { validateEditBody } from '../src/lib/server/edits/validate';
+import type { Device, Store } from './store';
+
+/**
+ * The cloud's copy of the library: the latest snapshot from the Mac, with the
+ * edits that arrived since applied on top. It is never "local": every edit,
+ * the Mac's included, goes through newest-wins, so the cloud and the Mac reach
+ * the same answer whatever order edits arrive in.
+ */
+
+export const cloudDeps: ApplyDeps = {
+  localOrigin: 'cloud',
+  journal: { annotation: () => {}, styleColor: () => {}, playlist: () => {} },
+  ownedWrites: { tracks: () => {}, release: () => {} },
+  requestDiscogsSync: () => {},
+};
+
+export function expectedMigration(migrationsDir: string): string {
+  const last = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort().at(-1);
+  if (!last) throw new Error(`no migrations in ${migrationsDir}`);
+  return last;
+}
+
+type IncomingStatus = ApplyStatus | 'invalid' | 'logged';
+interface SnapshotInfo { at: string; migration: string; editsThrough: number }
+
+function openLive(path: string): Database {
+  const d = new Database(path);
+  d.exec('PRAGMA foreign_keys = ON');
+  return d;
+}
+
+export function openLibrary(opts: { dir: string; migrationsDir: string; store: Store }) {
+  const libPath = join(opts.dir, 'library.db');
+  const infoPath = join(opts.dir, 'library.json');
+  const expected = expectedMigration(opts.migrationsDir);
+  let db: Database | null = existsSync(libPath) ? openLive(libPath) : null;
+  let info: SnapshotInfo | null = existsSync(infoPath) ? (JSON.parse(readFileSync(infoPath, 'utf8')) as SnapshotInfo) : null;
+
+  /** Apply every logged edit after `after` to `target`, in batches; returns how many. */
+  function applyLogged(target: Database, after: number): number {
+    let n = 0;
+    for (;;) {
+      const batch = opts.store.editsAfter(after, 500);
+      if (!batch.length) return n;
+      for (const e of batch) {
+        applyEdit(target, { at: e.at, origin: e.origin, body: e.body, id: String(e.id) }, cloudDeps);
+        after = e.id;
+        n++;
+      }
+    }
+  }
+
+  return {
+    db: () => db,
+    snapshotInfo: () => info,
+
+    acceptSnapshot(gz: Uint8Array, migration: string, editsThrough: number, now = new Date()):
+      { ok: true; reapplied: number } | { ok: false; status: 400 | 409; error: string; cloud?: string } {
+      if (migration !== expected) return { ok: false, status: 409, error: 'version_mismatch', cloud: expected };
+      let bytes: Uint8Array;
+      try {
+        bytes = Bun.gunzipSync(gz);
+      } catch {
+        return { ok: false, status: 400, error: 'snapshot is not valid gzip' };
+      }
+      // Build and check the new copy beside the old one; the old one is untouched until it is ready.
+      const tmp = join(opts.dir, `library.incoming-${Date.now()}.db`);
+      let incoming: Database | null = null;
+      let reapplied = 0;
+      try {
+        writeFileSync(tmp, bytes);
+        incoming = new Database(tmp);
+        incoming.exec('PRAGMA foreign_keys = ON');
+        const check = incoming.prepare('PRAGMA integrity_check').get() as { integrity_check: string } | null;
+        if (check?.integrity_check !== 'ok') throw new Error('integrity check failed');
+        const last = (incoming.prepare(`SELECT MAX(id) AS id FROM _migrations`).get() as { id: string | null }).id;
+        if (last !== expected) {
+          incoming.close();
+          incoming = null;
+          rmSync(tmp, { force: true });
+          return { ok: false, status: 409, error: 'version_mismatch', cloud: expected };
+        }
+        reapplied = applyLogged(incoming, editsThrough);
+        incoming.close();
+        incoming = null;
+        renameSync(tmp, libPath);
+      } catch (e) {
+        try { incoming?.close(); } catch { /* already unusable */ }
+        rmSync(tmp, { force: true });
+        return { ok: false, status: 400, error: `snapshot refused: ${e instanceof Error ? e.message : String(e)}` };
+      }
+      // The new file is in place; only now let go of the old handle.
+      const old = db;
+      db = openLive(libPath);
+      old?.close();
+      info = { at: now.toISOString(), migration, editsThrough };
+      writeFileSync(infoPath, JSON.stringify(info));
+      return { ok: true, reapplied };
+    },
+
+    applyIncoming(entries: { at: string; body: unknown }[], device: Device):
+      { id: number | null; status: IncomingStatus; reason?: string; data?: unknown; at?: string }[] {
+      return entries.map((e) => {
+        const v = validateEditBody(e.body);
+        if (!v.ok) return { id: null, status: 'invalid' as const, reason: v.error };
+        const at = typeof e.at === 'string' && !Number.isNaN(Date.parse(e.at)) ? new Date(e.at).toISOString() : null;
+        if (!at) return { id: null, status: 'invalid' as const, reason: 'invalid time' };
+        const id = opts.store.appendEdit({ at, origin: device.kind, body: v.body, deviceId: device.id });
+        if (!db) return { id, status: 'logged' as const };
+        const r = applyEdit(db, { at, origin: device.kind, body: v.body, id: String(id) }, cloudDeps);
+        return { id, status: r.status, reason: r.reason, data: r.data, at: r.at };
+      });
+    },
+
+    close() {
+      db?.close();
+      db = null;
+    },
+  };
+}
+
+export type Library = ReturnType<typeof openLibrary>;
