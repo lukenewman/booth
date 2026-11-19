@@ -28,6 +28,8 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/server/library/sync_history.ts',
   'src/lib/server/genres/colors.ts',
   'src/lib/server/genres/manual.ts',
+  'src/lib/server/edits/types.ts',
+  'src/lib/server/edits/facts.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([
