@@ -35,6 +35,10 @@ class CloudError extends Error {
 const VERSION_MISMATCH = 'Booth Cloud needs updating to match this version of Booth.';
 /** Per edits request: half the cloud's 1 MiB JSON cap. */
 const BATCH_BYTES = 512 * 1024;
+/** One edit bigger than the budget still goes up alone if it fits the cloud's 1 MiB cap with room for the wrapper. */
+const MAX_ENTRY_BYTES = 1024 * 1024 - 1024;
+/** How often to retry a snapshot the cloud refused as the wrong version. */
+const MISMATCH_RETRY_MS = 30 * 60_000;
 /** Snapshots are the whole database: at most one a minute, or 15s apart right after applying phone edits. */
 const SNAPSHOT_GAP_MS = 60_000;
 const SNAPSHOT_AFTER_PHONE_GAP_MS = 15_000;
@@ -46,6 +50,7 @@ export function createCloudSync(deps: CloudSyncDeps) {
   let lastError: string | null = null;
   /** The migration the cloud refused a snapshot for (version mismatch); null when it took the last one. */
   let mismatchedMigration: string | null = null;
+  let mismatchedAt = -Infinity;
   let lastSnapshotAttempt = -Infinity;
   /**
    * What the database looked like at the last snapshot push. Kept in memory, not in cloud_state:
@@ -75,12 +80,14 @@ export function createCloudSync(deps: CloudSyncDeps) {
       let bytes = 0;
       for (const e of queued) {
         const size = Buffer.byteLength(JSON.stringify({ at: e.at, body: e.body })) + 1;
-        if (bytes + size > BATCH_BYTES) break;
+        if (!batch.length) {
+          if (size > MAX_ENTRY_BYTES) break;
+        } else if (bytes + size > BATCH_BYTES) break;
         batch.push({ at: e.at, body: e.body });
         bytes += size;
       }
       if (!batch.length) {
-        // A single edit bigger than the whole budget can never go up: drop it, like an invalid one.
+        // A single edit too big for the cloud to accept can never go up: drop it, like an invalid one.
         log(`[cloud] dropped an edit too large to send (${queued[0].body?.type ?? 'unknown'})`);
         remove(deps.db, queued[0].seq);
         continue;
@@ -143,11 +150,12 @@ export function createCloudSync(deps: CloudSyncDeps) {
     return applied;
   }
 
-  function marker(): string {
+  function markerParts(): [number, string] {
     const changes = (deps.db.prepare(`SELECT total_changes() AS n`).get() as { n: number }).n;
     const lastRun = (deps.db.prepare(`SELECT MAX(finished_at) AS f FROM sync_run`).get() as { f: string | null }).f ?? '';
-    return `${changes}|${lastRun}`;
+    return [changes, lastRun];
   }
+  const marker = () => markerParts().join('|');
 
   /** Whether the database changed since the last snapshot went up. */
   const snapshotPending = () => pushedMarker !== marker();
@@ -156,18 +164,30 @@ export function createCloudSync(deps: CloudSyncDeps) {
     if (!force && !snapshotPending()) return 'unchanged';
     const cursor = getState(deps.db, 'cursor') ?? '0';
     const migration = deps.migration();
+    // A refusal for an older migration says nothing about this one.
+    if (mismatchedMigration !== migration) mismatchedMigration = null;
     // Counted from the attempt, so a failing push waits out the same gap as a good one.
     lastSnapshotAttempt = deps.now().getTime();
+    // What this copy covers: read before the copy, so anything written while it is compressed and
+    // uploaded still counts as unsent and goes up with a later snapshot.
+    const [copiedChanges, copiedRun] = markerParts();
+    const body = await deps.snapshot();
     try {
-      await call('PUT', '/api/cloud/v1/snapshot', { body: await deps.snapshot(), headers: { 'booth-migration': migration, 'booth-edits-through': cursor } });
+      await call('PUT', '/api/cloud/v1/snapshot', { body, headers: { 'booth-migration': migration, 'booth-edits-through': cursor } });
     } catch (e) {
-      if (e instanceof CloudError && e.status === 409) { mismatchedMigration = migration; lastError = VERSION_MISMATCH; return 'refused'; }
+      if (e instanceof CloudError && e.status === 409) {
+        mismatchedMigration = migration;
+        mismatchedAt = deps.now().getTime();
+        lastError = VERSION_MISMATCH;
+        return 'refused';
+      }
       throw e;
     }
     mismatchedMigration = null;
+    // Saving the time is itself a change; add exactly what it added to the pre-copy reading.
+    const before = markerParts()[0];
     setState(deps.db, 'snapshot_pushed_at', deps.now().toISOString());
-    // total_changes moved while writing the state row; record the marker after that write.
-    pushedMarker = marker();
+    pushedMarker = `${copiedChanges + (markerParts()[0] - before)}|${copiedRun}`;
     return 'sent';
   }
 
@@ -177,7 +197,8 @@ export function createCloudSync(deps: CloudSyncDeps) {
    * the cloud refused our version, nothing is rebuilt until this build's migration changes.
    */
   function snapshotDue(appliedPhoneEdits: boolean): boolean {
-    if (mismatchedMigration !== null && mismatchedMigration === deps.migration()) return false;
+    // After the cloud refused this version, try again only now and then: it may have been updated since.
+    if (mismatchedMigration !== null && mismatchedMigration === deps.migration() && deps.now().getTime() - mismatchedAt < MISMATCH_RETRY_MS) return false;
     if (!snapshotPending()) return false;
     const since = deps.now().getTime() - lastSnapshotAttempt;
     return since >= SNAPSHOT_GAP_MS || (appliedPhoneEdits && since >= SNAPSHOT_AFTER_PHONE_GAP_MS);

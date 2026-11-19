@@ -19,7 +19,7 @@ import { createCloud } from '../cloud/server';
 import { expectedMigration } from '../cloud/library';
 import { makeFixture } from './edits-fixture';
 import { applyEdit } from '../src/lib/server/edits/apply';
-import { enqueue, getState, outboxCount, setState } from '../src/lib/server/cloud/outbox';
+import { enqueue, getState, outboxCount, peek, setState } from '../src/lib/server/cloud/outbox';
 import { createCloudSync, type CloudSyncDeps } from '../src/lib/server/cloud/sync';
 import type { EditEntry } from '../src/lib/server/edits/types';
 
@@ -140,12 +140,23 @@ assert(JSON.stringify(sentNotes) === '["r"]', `only the unanswered entry was res
 // An entry too big for any request is dropped (logged by type); the ones around it still go.
 latestNow = (await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.latestEditId as number;
 enqueue(db, { at: at(10), body: { type: 'track.note', trackId: tracks[0], note: 'before' } });
-enqueue(db, { at: at(11), body: { type: 'track.note', trackId: tracks[0], note: 'huge-'.repeat(120_000) } });
+enqueue(db, { at: at(11), body: { type: 'track.note', trackId: tracks[0], note: 'huge-'.repeat(220_000) } });
 enqueue(db, { at: at(12), body: { type: 'track.note', trackId: tracks[0], note: 'after' } });
 await sync.pushEdits();
 sentNotes = (await call('GET', `/api/cloud/v1/edits?after=${latestNow}`, { token: desktopToken })).data.entries.map((e: { body: { note: string } }) => e.body.note);
 assert(outboxCount(db) === 0 && JSON.stringify(sentNotes) === '["before","after"]', `oversized dropped, neighbours sent: ${JSON.stringify(sentNotes)}`);
 assert(logs.some((l) => l.includes('too large')) && !logs.some((l) => l.includes('huge-')), 'the oversized drop is logged without its body');
+
+// A lone entry over the batch budget but within the cloud's cap goes up on its own.
+latestNow = (await call('GET', '/api/cloud/v1/status', { token: desktopToken })).data.latestEditId as number;
+const longIds = Array.from({ length: 5000 }, (_, i) => `${String(i).padStart(6, '0')}-${'t'.repeat(140)}`);
+enqueue(db, { at: at(13), body: { type: 'entry.order', playlistId: 'NOPE', trackIds: longIds } });
+const loneBytes = Buffer.byteLength(JSON.stringify(peek(db)[0]));
+assert(loneBytes > 700 * 1024 && loneBytes < 1024 * 1024, `the lone entry is ~700 KiB: ${loneBytes}`);
+const tooLargeLogs = logs.filter((l) => l.includes('too large')).length;
+assert((await sync.pushEdits()) === 1 && outboxCount(db) === 0, 'the lone entry was sent');
+const lone = (await call('GET', `/api/cloud/v1/edits?after=${latestNow}`, { token: desktopToken })).data.entries;
+assert(lone.length === 1 && lone[0].body.trackIds.length === 5000 && logs.filter((l) => l.includes('too large')).length === tooLargeLogs, 'the cloud logged it, nothing dropped');
 
 // The desktop's own edits come back on the pull and are skipped, not applied again.
 const journalBefore = fixtureDeps.log.journal.length;
@@ -196,6 +207,28 @@ advance(51_000);
 await sync.tick();
 assert(snapshotPuts() === 1, 'and goes up once 60s have passed');
 
+// A change made while a snapshot is uploading isn't counted as sent: the copy predates it.
+advance(61_000);
+db.prepare(`UPDATE track SET note = 'before copy' WHERE id = ?`).run(tracks[2]);
+fetchImpl = async (req) => {
+  if (req.method === 'PUT' && new URL(req.url).pathname === '/api/cloud/v1/snapshot') {
+    db.prepare(`UPDATE track SET note = 'during upload' WHERE id = ?`).run(tracks[2]);
+  }
+  return realFetch(req);
+};
+requests.length = 0;
+await sync.tick();
+fetchImpl = realFetch;
+assert(snapshotPuts() === 1, 'the snapshot went up');
+advance(61_000);
+requests.length = 0;
+await sync.tick();
+assert(snapshotPuts() === 1, 'the next eligible tick pushes the in-upload change');
+advance(61_000);
+requests.length = 0;
+await sync.tick();
+assert(snapshotPuts() === 0, 'and then nothing is pending (saving the push time is not a change)');
+
 // A push that fails doesn't stop the pull.
 enqueue(db, { at: at(20), body: { type: 'track.note', trackId: tracks[0], note: 'stuck' } });
 await call('DELETE', `/api/library/tracks/${tracks[1]}/star`, { token: phoneToken });
@@ -218,9 +251,15 @@ db.prepare(`UPDATE track SET note = 'v2' WHERE id = ?`).run(tracks[2]);
 advance(120_000);
 await sync.tick();
 assert(snapshotPuts() === 1 && sync.status().lastError?.includes('needs updating'), 'no rebuild while the migration is the same');
+advance(30 * 60_000);
+await sync.tick();
+assert(snapshotPuts() === 2 && sync.status().lastError?.includes('needs updating'), 'retried after 30 minutes (the cloud may have been updated)');
+advance(5 * 60_000);
+await sync.tick();
+assert(snapshotPuts() === 2, 'and not again for another 30 minutes');
 migrationName = goodMigration;
 await sync.tick();
-assert(snapshotPuts() === 2 && sync.status().lastError === null, 'a new migration sends it, and the error clears');
+assert(snapshotPuts() === 3 && sync.status().lastError === null, 'a new migration sends it, and the error clears');
 
 // 6. Art missing on the cloud is uploaded once.
 const img = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]);
