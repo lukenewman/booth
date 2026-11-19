@@ -6,7 +6,7 @@
    */
   let { unit }: { unit: string } = $props();
 
-  interface State { handedOver: boolean; at: string | null; files: number; rekordbox: 'none' | 'waiting' | 'done'; rekordboxWaiting: number; keptFolder: string; boothFolder: string }
+  interface State { handedOver: boolean; at: string | null; files: number; musicPending: number; rekordbox: 'none' | 'waiting' | 'done'; rekordboxWaiting: number; keptFolder: string; boothFolder: string }
   let s = $state<State | null>(null);
   let busy = $state(false);
   let confirming = $state<'over' | 'back' | null>(null);
@@ -22,7 +22,7 @@
       const res = await fetch(`/api/handover/release/${encodeURIComponent(unit)}`, { method });
       const body = await res.json();
       if (!res.ok) problem = body.error ?? 'Something went wrong.';
-      else if (method === 'DELETE' && body.musicNotRepointed) note = `Your originals are back. The Music app still plays Booth’s copies of ${body.musicNotRepointed} track${body.musicNotRepointed === 1 ? '' : 's'}; that’s harmless, and handing over again fixes it.`;
+
     } finally {
       busy = false; confirming = null;
       await load();
@@ -33,7 +33,10 @@
 
 {#if s}
   <div class="handover">
-    {#if !s.handedOver}
+    {#if !s.handedOver && s.musicPending}
+      <p class="problem">Your originals are back, but the Music app still plays Booth’s copies of {s.musicPending} track{s.musicPending === 1 ? '' : 's'}. Hand back again to point it at your originals.</p>
+      <button disabled={busy} onclick={() => act('DELETE')}>{busy ? 'Handing back…' : 'Hand back'}</button>
+    {:else if !s.handedOver}
       {#if confirming === 'over'}
         <p>The Music app will play Booth’s copies, keeping play counts, ratings and playlists. Your originals move to <code>{s.keptFolder}</code>, so other apps stop using them. Nothing is deleted, and you can hand back at any time.</p>
         <div class="row">

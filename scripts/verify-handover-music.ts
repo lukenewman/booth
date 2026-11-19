@@ -35,4 +35,11 @@ for (const [stderr, msg] of cases) {
   assert(err instanceof MusicError && msg.test(err.message), `${stderr} → ${msg}, got ${err}`);
 }
 
+// A script that never answers (an unanswered permission prompt) is cut off, not waited on forever while
+// the library lock is held (review I4).
+reply = { code: 1, stdout: '', stderr: '', timedOut: true } as typeof reply;
+let late: unknown;
+try { await music.setLocation('X', '/p'); } catch (e) { late = e; }
+assert(late instanceof MusicError && /didn’t hear back/.test(late.message), `timed out with a reason, got ${late}`);
+
 console.log('PASS verify-handover-music');

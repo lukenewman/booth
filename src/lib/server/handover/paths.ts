@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { linkSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, extname, join, relative } from 'node:path';
 
 /**
@@ -24,4 +24,17 @@ export function keptPathFor(originalPath: string, copyPath: string, boothRoot: s
 /** Are two existing paths on the same disk (so a rename moves without copying)? */
 export function sameDisk(a: string, b: string): boolean {
   return statSync(a).dev === statSync(b).dev;
+}
+
+/** How the Mac's disk compares names: letter case and Unicode spelling don't count. */
+export const sameNameKey = (p: string) => p.normalize('NFC').toLowerCase();
+
+/**
+ * Move a file without ever replacing one at the destination: a hard link
+ * fails if the name is taken, where a rename would silently overwrite it.
+ * Same disk only, which hand-over already requires.
+ */
+export function moveNoClobber(from: string, to: string): void {
+  linkSync(from, to);
+  unlinkSync(from);
 }

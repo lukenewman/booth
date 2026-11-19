@@ -33,6 +33,6 @@ assert(sameDisk(join(tmp, 'a'), join(tmp, 'b')), 'two folders in one temp dir sh
 const db = new Database(':memory:');
 runMigrations(db);
 const cols = (db.prepare(`PRAGMA table_info(handover_file)`).all() as { name: string }[]).map((c) => c.name);
-for (const c of ['original_id', 'unit', 'from_path', 'kept_path', 'music_id', 'state', 'handed_over_at']) assert(cols.includes(c), `handover_file has ${c}`);
+for (const c of ['original_id', 'unit', 'from_path', 'kept_path', 'music_id', 'place', 'music_on_copy', 'complete', 'handed_over_at']) assert(cols.includes(c), `handover_file has ${c}`);
 
 console.log('PASS verify-handover-paths');

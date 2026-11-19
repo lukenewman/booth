@@ -25,6 +25,8 @@ export default {
 			entitlements: {
 				"com.apple.security.device.camera": "booth uses the camera to scan record barcodes.",
 				"com.apple.security.device.audio-input": "booth records vinyl from your audio interface.",
+				// Hand-over points the Music app at Booth's copies by AppleScript.
+				"com.apple.security.automation.apple-events": "booth points the Music app at the files it manages when you hand a release over.",
 			},
 		},
 	},

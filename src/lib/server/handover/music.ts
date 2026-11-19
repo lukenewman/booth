@@ -12,7 +12,15 @@ export interface MusicApp {
 
 export class MusicError extends Error {}
 
-type Run = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+type Run = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>;
+
+/**
+ * How long one call may take. The first call can raise macOS's permission
+ * prompt; an unanswered prompt must not hold the library lock forever. The
+ * process is killed, so a late answer can't change Music.app after Booth has
+ * moved on.
+ */
+const TIMEOUT_MS = 90_000;
 
 const SET = [
   'on run argv',
@@ -36,9 +44,9 @@ const GET = [
 ];
 
 const defaultRun: Run = async (args) => {
-  const p = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' });
+  const p = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', timeout: TIMEOUT_MS, killSignal: 'SIGKILL' });
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code, stdout, stderr };
+  return { code, stdout, stderr, timedOut: p.signalCode === 'SIGKILL' };
 };
 
 function explain(stderr: string): string {
@@ -51,6 +59,7 @@ function explain(stderr: string): string {
 export function osascriptMusic(run: Run = defaultRun): MusicApp {
   const call = async (lines: string[], argv: string[]) => {
     const r = await run(['osascript', ...lines.flatMap((l) => ['-e', l]), ...argv]);
+    if (r.timedOut) throw new MusicError('Booth didn’t hear back from the Music app. If macOS asked whether Booth may control Music, allow it and try again.');
     if (r.code !== 0) throw new MusicError(explain(r.stderr));
     return r.stdout;
   };

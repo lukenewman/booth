@@ -15,6 +15,7 @@ import { withCompilationArtist } from './compilation';
 import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
 import { env } from '$lib/server/env';
 import { getDb } from '../../db';
+import { originalLocations } from '../../handover/engine';
 import {
   DATE_ADDED_KEY,
   DATE_ADDED_ORIGIN_KEY,
@@ -126,6 +127,9 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
   // rather than as a one-off backfill: this sync re-parses the live export on
   // every server boot and would overwrite a directly-written facet each time.
   const overlay = loadDateOverlay(getDb());
+  // Once Music.app plays Booth's copies (hand-over), its export lists their
+  // paths; the history is keyed by the original's place in the media folder.
+  const toOriginal = originalLocations(getDb());
 
   // Music.app as a catalog: it describes files by location under its
   // Persistent ID, and the file list turns locations into tracks. Names and
@@ -135,7 +139,8 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
     releases,
     tracks: libTracks.map((t) => {
       const groupKey = albumGroupKey(t);
-      const recovered = overlay.get(mediaPathKey(t.location));
+      const asOriginal = toOriginal(normalizeFilePath(t.location));
+      const recovered = overlay.get(mediaPathKey(asOriginal === normalizeFilePath(t.location) ? t.location : encodeURI(asOriginal)));
       return {
         // Persistent ID, not Track ID: Music.app renumbers Track IDs on purge
         // or re-export. Fall back only if the XML somehow omits it.

@@ -15,7 +15,8 @@ import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { importRekordbox } from '../src/lib/server/library/rekordbox';
 import { buildLocalResult } from '../src/lib/server/sources/local/localResult';
-import { handOver } from '../src/lib/server/handover/engine';
+import { handOver, originalLocations } from '../src/lib/server/handover/engine';
+import { mediaPathKey } from '../src/lib/server/sources/local/date_overlay';
 import type { MusicApp } from '../src/lib/server/handover/music';
 import { undoRelease } from '../src/lib/server/takeover/undo';
 import { TakeoverError } from '../src/lib/server/takeover/engine';
@@ -77,6 +78,15 @@ await handOver(db, { music }, unit, { root, keptRoot });
   assert(JSON.parse(loc2.value) === copy, 'after relocating, rekordbox lists the copy');
   console.log('ok rekordbox old and new paths');
 }
+// --- 3b. a fresh export lists the copy; date-added history is still found by the original's old place (review C1) --
+{
+  const toOriginal = originalLocations(db);
+  assert(toOriginal(copy) === original, `the copy reads as the original's old path, got ${toOriginal(copy)}`);
+  assert(toOriginal('/elsewhere/x.m4a') === '/elsewhere/x.m4a', 'anything else is left alone');
+  assert(mediaPathKey(encodeURI(toOriginal(copy))) === 'Artist/Album/01 One.m4a', `keys like the original, got ${mediaPathKey(encodeURI(toOriginal(copy)))}`);
+  console.log('ok date history keyed by the original');
+}
+
 // --- 4. "go back" refuses while handed over -------------------------------------------------------
 {
   let err: unknown;
