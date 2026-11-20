@@ -1,0 +1,56 @@
+# Deploy Booth Cloud to Fly from the same version tags that ship the desktop
+# app (release.yml), so the cloud and installed Macs run the same commit: the
+# cloud refuses snapshots from a Mac on a different database version.
+#
+# Runs every cloud check first (what scripts/deploy-cloud.sh runs), then
+# `flyctl deploy`. "Run workflow" by hand runs the checks only, unless you tick
+# "deploy". Needs the FLY_API_TOKEN repo secret: an app-scoped deploy token from
+# `fly tokens create deploy -a booth-cloud`. See cloud/DEPLOY.md.
+name: cloud-deploy
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy after the checks pass
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer tag waits rather than racing an older one.
+concurrency:
+  group: cloud-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # Actions pinned to commits: this job holds the Fly token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.2.21
+      - run: bun install --frozen-lockfile
+      - run: bun run check:cloud
+      - name: Cloud checks
+        env:
+          # Preinstalled on GitHub's Ubuntu runners; the UI check skips without it.
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -e
+          for s in safe-imports main store library server passkeys discogs outbox sync e2e panel build ui; do
+            echo "==> verify-cloud-$s"
+            bun verify "scripts/verify-cloud-$s.ts"
+          done
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+        if: github.event_name == 'push' || inputs.deploy
+      - name: Deploy
+        if: github.event_name == 'push' || inputs.deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only

@@ -34,9 +34,11 @@ snapshots until the two match.
    (or `fly apps create <app>` if you'd rather not go through `launch`). If
    `launch` offers to add a database or tweak settings, say no. **Decline its
    offer to set up a GitHub Actions deploy** too: that workflow deploys on
-   every push to `main`, skipping the deploy script's checks and the rule that
-   the cloud runs the same commit as the Mac (a push the Mac hasn't updated to
-   yet would leave the cloud refusing its snapshots).
+   every push to `main`, skipping the cloud checks and the rule that the cloud
+   runs the same commit as the Mac. The repo's own `cloud-deploy` workflow
+   deploys from version tags instead (see Updating). If `launch` wrote a
+   `fly-deploy.yml` anyway, delete it, and check `git status` before deploying:
+   the deploy script refuses uncommitted changes.
 
 4. **Check what `fly launch` did.** It can create more than you asked for:
 
@@ -102,8 +104,20 @@ snapshots until the two match.
 
 ## Updating
 
-Deploy again from the commit the Mac runs, usually right after updating the
-desktop app:
+Pushing a version tag deploys the cloud: the `cloud-deploy` workflow runs the
+same cloud checks as the deploy script on that tag's commit, then
+`flyctl deploy`, alongside the desktop release the same tag ships. Set it up
+once:
+
+```bash
+fly tokens create deploy -a booth-cloud    # an app-scoped deploy token
+gh secret set FLY_API_TOKEN                # paste the token when asked
+```
+
+"Run workflow" on the Actions tab runs the checks only, unless you tick
+"deploy" (a redeploy of `main`'s head; only do that when the Mac runs it too).
+
+Deploying by hand still works, from the commit the Mac runs:
 
 ```bash
 git checkout main && git pull   # the commit the Mac's build came from
