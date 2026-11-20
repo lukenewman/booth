@@ -3,6 +3,7 @@
   import StylePill from './StylePill.svelte';
   import TagEditor from './TagEditor.svelte';
   import { display } from '$lib/genres';
+  import { BACKGROUND_HEADER } from '$lib/cloud/fetch';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { formatBpm, type ResolvedBpm } from '$lib/bpm';
   import { untrack } from 'svelte';
@@ -247,6 +248,8 @@
   let photoIndex = $state<number | null>(null);
   let videosLoading = $state(false);
   let videosError = $state(false);
+  /** Booth Cloud without its own Discogs token: Discogs needs the Mac, so there are none to show. */
+  let videosNeedMac = $state(false);
 
   // Lazy-load Discogs photos and videos when a release with a Discogs link is
   // shown. One request: both come from the same Discogs release response.
@@ -257,15 +260,21 @@
     photos = [];
     photoIndex = null;
     videosError = false;
+    videosNeedMac = false;
     videosLoading = false;
     if (!hasDiscogs) return;
 
     let cancelled = false;
     videosLoading = true;
-    fetch(`/api/sources/discogs/releases/${rid}/media`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    // Loaded in the background, not asked for: a "needs your Mac" answer shows here, not as a toast.
+    fetch(`/api/sources/discogs/releases/${rid}/media`, { headers: { [BACKGROUND_HEADER]: '1' } })
+      .then(async (r) => {
+        if (r.status === 409 && (await r.clone().json().catch(() => null))?.error === 'needs_mac') return null;
+        return r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`));
+      })
       .then((data) => {
         if (cancelled) return;
+        if (!data) { videosNeedMac = true; return; }
         videos = data.videos ?? [];
         photos = data.images ?? [];
       })
@@ -622,6 +631,8 @@
       </div>
       {#if videosLoading}
         <div class="videos-note">Loading…</div>
+      {:else if videosNeedMac}
+        <div class="videos-note">Photos and videos aren’t available on Booth Cloud.</div>
       {:else if videosError}
         <div class="videos-note">Couldn’t load videos.</div>
       {:else if videos.length === 0}

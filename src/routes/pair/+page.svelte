@@ -7,4 +7,10 @@
 
 {#await pair then m}
   {#if m}<m.default />{/if}
+{:catch}
+  <main class="cloud-screen"><p role="alert">Can’t reach Booth Cloud. Check your connection and reload this page.</p></main>
 {/await}
+
+<style>
+  .cloud-screen { min-height: 100dvh; display: flex; align-items: center; padding: 24px; color: var(--text-muted); }
+</style>

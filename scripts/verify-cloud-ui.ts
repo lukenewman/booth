@@ -11,14 +11,18 @@
  *  (f) revoking the phone sends it back to the sign-in screen;
  *  (g) no player bar, play buttons, cover upload, rename or takeover controls,
  *      and nothing on screen asks for what needs the Mac (a request that does
- *      gets the toast "This needs your Mac.");
+ *      gets the toast "This needs your Mac."; a release's photos and videos,
+ *      loaded in the background, say quietly that they aren't available);
  *  (h) no Content-Security-Policy violations and no uncaught errors throughout;
+ *      a sign-in or pairing chunk that fails to load says Booth Cloud can't be
+ *      reached (Try again loads it) instead of leaving a blank page;
  *  (i) live updates keep the phone's place: its own edits come back without a
  *      list reload, a change from elsewhere reloads the rows already loaded
  *      (past the first page) in place, and the Add tab's search survives one;
  *      a reload that errs leaves the list alone, a change that lands while a
  *      scroll page is loading reloads once that page is in, and a steady stream
- *      of changes still reloads within about 2 s;
+ *      of changes still reloads within about 2 s; only one reload runs at a time,
+ *      so a slow, older answer never lands on top of a newer one;
  *  (j) passkeys, on a virtual authenticator: a save the cloud refuses says the
  *      browser can't; after pairing, "Save a passkey for next time" saves one;
  *      with the cookies cleared, "Sign in with your passkey" loads the app; once
@@ -34,7 +38,7 @@
  *
  * Run: bun verify scripts/verify-cloud-ui.ts
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCloud, LIMITS } from '../cloud/server';
@@ -122,6 +126,9 @@ const desk = setup.data.token as string;
 const fx = makeFixture();
 for (const t of fx.tracks) fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'test')`).run(t, `file-${t}`);
 fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('release', ?, 'local', 'rel', 'test')`).run(fx.release);
+// And a Discogs link, so opening it loads its photos and videos (which, with no Discogs token on
+// this cloud, need the Mac: the release says so quietly, with no toast).
+fx.db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('release', ?, 'discogs', '1234567', 'test')`).run(fx.release);
 // Enough releases that the list pages (200 a page): 261 in all.
 const extra: string[] = [];
 for (let i = 0; i < 260; i++) {
@@ -414,6 +421,35 @@ assert(firstReloadAt < 3000, `the first reload came ${firstReloadAt} ms into a s
 await Bun.sleep(1000);
 assert((await js<number>(cards)) === TOTAL_RELEASES, `still ${TOTAL_RELEASES} rows after the stream`);
 
+// One in-place reload at a time: a change while one is in flight reruns it once that one is done,
+// so an older, slower answer can never land on top of a newer one.
+await Bun.sleep(2500);
+await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/library/releases?*', requestStage: 'Request' }] });
+let slowReload: Paused | null = null;
+let reloadsSeen = 0;
+onPaused = (p) => {
+  if (!p.request.url.includes(`limit=${TOTAL_RELEASES}`)) return continueRequest(p);
+  reloadsSeen++;
+  if (!slowReload) { slowReload = p; return; }
+  return continueRequest(p);
+};
+assert((await vetFromMac(extra[30], true)).status === 200, 'the Mac\'s edit before the slow reload');
+await until(() => slowReload !== null, 'the first reload (held, so it is slow)');
+assert((await vetFromMac(extra[31], true)).status === 200, 'the Mac\'s edit during the slow reload');
+await Bun.sleep(1500);
+assert(reloadsSeen === 1, `one reload in flight at a time (saw ${reloadsSeen})`);
+// The slow one answers with rows that are out of date by now; the rerun after it must replace them.
+const heldUrl = new URL(slowReload!.request.url);
+const staleRows = (await api('GET', heldUrl.pathname + heldUrl.search, { token: desk })).data;
+staleRows.items[0].title = 'Stale row';
+await send('Fetch.fulfillRequest', { requestId: slowReload!.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(staleRows)).toString('base64') });
+await until(() => reloadsSeen === 2, 'the rerun once the slow reload is done');
+await waitFor(`!${hasText('Stale row')}`, 'the newer reload\'s rows on screen');
+await Bun.sleep(500);
+assert(reloadsSeen === 2 && !(await js<boolean>(hasText('Stale row'))), `the newer rows win, with no third reload (saw ${reloadsSeen})`);
+onPaused = null;
+await send('Fetch.disable');
+
 // ---- (g) Nothing that needs the Mac ------------------------------------------------------------
 const desktopOnly = `[...document.querySelectorAll('.bar .transport, .player-bar, audio, .idx-transport, .index.playable, .cover-btn, .cover-file, .title-edit, .record-cta, .takeover, [aria-label^="Play"], [title^="Play"]')].map((e) => e.className || e.tagName)`;
 assert((await js<string[]>(desktopOnly)).length === 0, `no desktop-only controls in the library: ${await js(desktopOnly)}`);
@@ -424,6 +460,10 @@ assert(!/let Booth manage|Record from vinyl|Change cover/.test(await bodyText())
 shots.push(await screenshot('g-release'));
 
 // Nothing on these screens asked for something only the Mac can do; a request that does gets the toast.
+// The release's photos and videos load in the background: their needs-Mac answer is a quiet note.
+await waitFor(hasText('Photos and videos aren’t available on Booth Cloud.'), 'the quiet photos-and-videos note');
+assert(requests.some((r) => r.startsWith(`GET /api/sources/discogs/releases/${fx.release}/media`)), 'the release asked for its photos and videos');
+await Bun.sleep(300);
 assert(!(await js<boolean>(hasText('This needs your Mac.'))), 'no needs-Mac toast from the library or the release');
 await js(`fetch('/api/backup/run', { method: 'POST' }).then((r) => r.status)`);
 await waitFor(hasText('This needs your Mac.'), 'the needs-Mac toast');
@@ -514,6 +554,37 @@ onPaused = null;
 await send('Fetch.disable');
 await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Try again').click()`);
 await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen after Try again');
+// The sign-in screen's chunk doesn't load (offline, or a deploy replaced it): the same "can't reach"
+// screen, not a blank page, and Try again loads it. Likewise the pairing screen says so.
+const builtJs: string[] = [];
+(function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && builtJs.push(join(d, e.name)); })(join(root, 'cloud/public/_app'));
+const chunksWith = (text: string) => builtJs.filter((f) => readFileSync(f, 'utf8').includes(text)).map((f) => '/' + f.split('/').pop());
+async function withChunksFailing(names: string[], body: () => Promise<void>) {
+  assert(names.length > 0, 'no chunk to fail');
+  let failed = 0;
+  await send('Network.setCacheDisabled', { cacheDisabled: true });
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/_app/immutable/*', requestStage: 'Request' }] });
+  onPaused = (p) => {
+    if (!names.some((n) => p.request.url.endsWith(n))) return continueRequest(p);
+    failed++;
+    return send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'InternetDisconnected' }).catch(() => undefined);
+  };
+  await body();
+  assert(failed > 0, `the chunk request was failed (${names.join(', ')})`);
+  onPaused = null;
+  await send('Fetch.disable');
+  await send('Network.setCacheDisabled', { cacheDisabled: false });
+}
+await withChunksFailing(chunksWith('Sign in with your passkey'), async () => {
+  await navigate(`${base}/`);
+  await waitFor(hasText('Can’t reach Booth Cloud. Check your connection and try again.'), 'the unreachable screen when the screens chunk fails');
+});
+await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Try again').click()`);
+await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen once Try again loads the chunk');
+await withChunksFailing(chunksWith('Save a passkey for next time'), async () => {
+  await navigate(`${base}/pair#NOCHUNK1`);
+  await waitFor(hasText('Can’t reach Booth Cloud. Check your connection and reload this page.'), 'the pairing page\'s message when its chunk fails');
+});
 // The failed request and the refused claims are logged by the browser; only CSP and exceptions count below.
 
 // ---- (h) No CSP violations, no uncaught errors ------------------------------------------------

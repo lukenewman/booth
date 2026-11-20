@@ -10,7 +10,8 @@
  * before it splits chunks: the phone's screens and passkey wrappers (the root
  * page and /pair) and the Mac's Booth Cloud panel with its QR-code library.
  * verify-cloud-build greps both outputs for them. The desktop bundle still
- * carries the small shared pieces: the cloud session, fetch wrapper, event
- * stream and status line.
+ * carries, unused, the small shared pieces: the cloud session, fetch wrapper,
+ * event stream, status line and the "can't reach Booth Cloud" screen (static,
+ * because it is what shows when the screens' chunk won't load).
  */
 export const CLOUD: boolean = import.meta.env.VITE_BOOTH_CLOUD === '1';

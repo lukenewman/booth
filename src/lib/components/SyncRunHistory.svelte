@@ -245,7 +245,7 @@
     <span class="caption">Sync history</span>
   </div>
 
-  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{/await}<TakeoverPanel />{/if}
+  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{:catch}<p class="cloud-panel-failed" role="alert">The Booth Cloud panel didn’t load. Reload the page to try again.</p>{/await}<TakeoverPanel />{/if}
 
   {#snippet runRow(run: SyncRun)}
     {@const stale = staleLabel(run)}
@@ -323,6 +323,7 @@
 </div>
 
 <style>
+  .cloud-panel-failed { color: var(--text-muted); font-size: 12px; margin: 12px 0; }
   .history {
     padding: 18px 20px 24px;
     overflow-y: auto;

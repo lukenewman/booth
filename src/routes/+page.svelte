@@ -13,6 +13,8 @@
   import PlaylistPicker from '$lib/components/PlaylistPicker.svelte';
   import DiscogsOnboarding from '$lib/components/DiscogsOnboarding.svelte';
   import { CLOUD } from '$lib/cloudMode';
+  // Static, unlike the other cloud screens: it is what shows when their chunk can't be loaded.
+  import Unreachable from '$lib/components/cloud/Unreachable.svelte';
   import { cloudSession } from '$lib/cloud/session.svelte';
   import { installCloudFetch } from '$lib/cloud/fetch';
   import { followCloudEvents } from '$lib/cloud/events';
@@ -30,10 +32,24 @@
   let cloudChecked = $state(false);
   // The first status check got no answer (offline, or the cloud erred): nothing to gate on yet.
   let cloudUnreachable = $state(false);
-  // Cloud mode: the phone app's own screens, loaded before the first status check.
+  // Cloud mode: the phone app's sign-in and waiting screens, loaded alongside the first status
+  // check. The import is behind the literal flag (not CLOUD): only a literal the build folds keeps
+  // it, and the passkey code behind it, out of the desktop bundle. See $lib/cloudMode.
   let screens = $state.raw<typeof import('$lib/cloud/screens') | null>(null);
+  const importScreens = import.meta.env.VITE_BOOTH_CLOUD === '1' ? () => import('$lib/cloud/screens') : null;
+  async function loadScreens(): Promise<boolean> {
+    if (screens) return true;
+    try {
+      screens = (await importScreens?.()) ?? null;
+    } catch {
+      // The chunk didn't load (offline, or a deploy replaced it): the same as no answer.
+    }
+    return !!screens;
+  }
+  /** The status and the screens together; either failing shows "Can't reach Booth Cloud", whose Try again does both again. */
   async function checkCloud() {
-    cloudUnreachable = (await cloudSession.refresh()) === 'unreachable';
+    const [status, loaded] = await Promise.all([cloudSession.refresh(), loadScreens()]);
+    cloudUnreachable = status === 'unreachable' || !loaded;
     cloudChecked = !cloudUnreachable;
   }
 
@@ -57,9 +73,6 @@
     void (async () => {
       if (CLOUD) {
         installCloudFetch();
-        // The flag is spelled out (not CLOUD): only a literal the build folds keeps this import,
-        // and the passkey code behind it, out of the desktop bundle. See $lib/cloudMode.
-        if (import.meta.env.VITE_BOOTH_CLOUD === '1') screens = await import('$lib/cloud/screens');
         await checkCloud();
         probed = true;
         return;
@@ -289,8 +302,8 @@
 
 {#if !probed}
   <!-- Initial blank to avoid setup-flash. -->
-{:else if CLOUD && screens && cloudUnreachable}
-  <screens.Unreachable onRetry={checkCloud} />
+{:else if CLOUD && cloudUnreachable}
+  <Unreachable onRetry={checkCloud} />
 {:else if CLOUD && screens && cloudSession.signedOut}
   <screens.SignIn />
 {:else if CLOUD && screens && cloudSession.waiting}

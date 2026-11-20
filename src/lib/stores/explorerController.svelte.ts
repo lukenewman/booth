@@ -177,16 +177,43 @@ export function createExplorerController() {
     return items;
   }
 
+  /** An in-place reload asked for while a scroll page was loading; it runs when the page is in. */
+  let reloadAfterPage = false;
+  /** Whether the list load under way is a fresh one (a navigation), not a scroll page. */
+  let loadingFresh = false;
+  /** One in-place reload at a time; one asked for meanwhile runs once it's done (coalesced). */
+  let reloadRunning = false;
+  let reloadAgain = false;
+
   /**
    * Refetch the rows already loaded, in place: as many as are showing (at
    * least one page), so a list scrolled past the first page keeps its place.
    * Never the Add view (a Discogs search and its drill-down are the person's
    * own state, not the library's), a playlist or the attention view.
+   *
+   * At most one runs at a time, so an older, slower reload can never land on
+   * top of a newer one: a request while one runs reruns it once it's done.
+   * During a scroll page it waits for the page; during a navigation's fresh
+   * load it is dropped, since that load fetches the list anew.
    */
   async function reloadListInPlace() {
     if (explorerState.nav.section === 'add' || explorerState.nav.section === 'playlist' || isAttentionView) return;
-    // A page is loading (a scroll, or a fresh load): reload once it's in, so the change isn't lost.
-    if (listLoading) { reloadAfterPage = true; return; }
+    if (listLoading) { if (!loadingFresh) reloadAfterPage = true; return; }
+    if (reloadRunning) { reloadAgain = true; return; }
+    reloadRunning = true;
+    try {
+      // A scroll page appended meanwhile leaves these rows short of the list: go again.
+      if ((await reloadRowsOnce()) === 'stale') reloadAgain = true;
+    } finally {
+      reloadRunning = false;
+    }
+    if (reloadAgain) {
+      reloadAgain = false;
+      void reloadListInPlace();
+    }
+  }
+
+  async function reloadRowsOnce(): Promise<'done' | 'stale'> {
     const gen = loadGen;
     const startLength = listItems.length;
     const want = Math.max(startLength, 200);
@@ -195,29 +222,25 @@ export function createExplorerController() {
     let more = false;
     while (rows.length < want) {
       const request = listRequest(rows.length, Math.min(500, want - rows.length));
-      if (!request) return;
+      if (!request) return 'done';
       // Anything but a good answer leaves the list as it is (an error body has no rows).
       const res = await fetch(request).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       // A navigation started a fresh load meanwhile: that one wins.
-      if (gen !== loadGen || !res) return;
+      if (gen !== loadGen || !res) return 'done';
       const items: any[] = res.items ?? [];
       rows.push(...items);
       total = res.total ?? rows.length;
       more = !!res.hasMore;
       if (!more || items.length === 0) break;
     }
-    // A newer load won: it has the change. A page appended by scrolling meanwhile: these rows
-    // are short of it, so start over with the longer list.
-    if (gen !== loadGen) return;
-    if (listItems.length !== startLength) { void reloadListInPlace(); return; }
+    if (gen !== loadGen) return 'done';
+    if (listItems.length !== startLength) return 'stale';
     listItems = listRows(rows);
     listTotal = total;
     if (!explorerState.q) unfilteredTotal = total;
     listHasMore = more;
+    return 'done';
   }
-
-  /** An in-place reload asked for while a page was loading; it runs when the page is in. */
-  let reloadAfterPage = false;
 
   // Add → Discogs uses the Discogs search API; everything else uses library endpoints.
   async function loadList(reset: boolean) {
@@ -232,6 +255,7 @@ export function createExplorerController() {
     if (isAttentionView) return;
     const gen = reset ? ++loadGen : loadGen;
     listLoading = true;
+    loadingFresh = reset;
     const offset = reset ? 0 : listItems.length;
 
     try {
@@ -276,11 +300,11 @@ export function createExplorerController() {
     } finally {
       if (gen === loadGen) {
         listLoading = false;
-        // Whichever page this was, it may have been fetched before the change: reload what's loaded.
-        if (reloadAfterPage) {
-          reloadAfterPage = false;
-          void reloadListInPlace();
-        }
+        // A change arrived while a scroll page was loading: reload what's loaded now it's in.
+        // (A fresh load fetched the list anew, so a request during one was dropped.)
+        const again = reloadAfterPage && !reset;
+        reloadAfterPage = false;
+        if (again) void reloadListInPlace();
       }
     }
   }
