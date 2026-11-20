@@ -37,17 +37,27 @@
   // it, and the passkey code behind it, out of the desktop bundle. See $lib/cloudMode.
   let screens = $state.raw<typeof import('$lib/cloud/screens') | null>(null);
   const importScreens = import.meta.env.VITE_BOOTH_CLOUD === '1' ? () => import('$lib/cloud/screens') : null;
+  // The import failed once: a deploy may have replaced the chunk, so importing it again can't help.
+  let screensFailed = false;
   async function loadScreens(): Promise<boolean> {
     if (screens) return true;
     try {
       screens = (await importScreens?.()) ?? null;
     } catch {
       // The chunk didn't load (offline, or a deploy replaced it): the same as no answer.
+      screensFailed = true;
     }
     return !!screens;
   }
-  /** The status and the screens together; either failing shows "Can't reach Booth Cloud", whose Try again does both again. */
+  /**
+   * The status and the screens together; either failing shows "Can't reach Booth Cloud", whose Try
+   * again does both again, or reloads the page if the screens failed (fresh HTML names the current chunks).
+   */
   async function checkCloud() {
+    if (screensFailed) {
+      location.reload();
+      return;
+    }
     const [status, loaded] = await Promise.all([cloudSession.refresh(), loadScreens()]);
     cloudUnreachable = status === 'unreachable' || !loaded;
     cloudChecked = !cloudUnreachable;

@@ -74,11 +74,16 @@ function contentSecurityPolicy(scriptHashes: string[]): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "connect-src 'self'",
+    // A release's YouTube videos, embedded privacy-enhanced (ReleaseDetail).
+    'frame-src https://www.youtube-nocookie.com',
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "object-src 'none'",
   ].join('; ');
 }
+
+/** SvelteKit's hashed build output: each file's name changes with its content. */
+const IMMUTABLE = '/_app/immutable/';
 
 const TOO_LARGE = Symbol('too large');
 type Body = Uint8Array | typeof TOO_LARGE;
@@ -678,10 +683,21 @@ export function createCloud(opts: {
     if (rel.includes('..') || rel.includes('\0')) return { res: new Response('Bad path', { status: 400 }) };
     const file = resolve(root, `.${rel.endsWith('/') ? `${rel}index.html` : rel}`);
     if (file !== root && !file.startsWith(root + sep)) return { res: new Response('Bad path', { status: 400 }) };
-    const served = existsSync(file) && statSync(file).isFile() ? file : join(root, 'index.html');
+    const found = existsSync(file) && statSync(file).isFile();
+    // A missing asset is a 404, not the index page: after a deploy an old page asking for its old
+    // chunks must fail cleanly rather than be handed HTML to run as a script.
+    if (!found && (rel.startsWith(IMMUTABLE) || /\.[^/]+$/.test(rel))) return { res: new Response('Not found', { status: 404 }) };
+    const served = found ? file : join(root, 'index.html');
     if (!existsSync(served)) return { res: new Response('Not found', { status: 404 }) };
-    return { res: new Response(Bun.file(served)), file: served };
+    const res = new Response(Bun.file(served));
+    // HTML always revalidates, so a deploy is picked up at once; hashed build output never changes.
+    if (served.endsWith('.html')) res.headers.set('cache-control', 'no-cache');
+    else if (rel.startsWith(IMMUTABLE)) res.headers.set('cache-control', 'public, max-age=31536000, immutable');
+    return { res, file: served };
   }
+
+  // Served over https (Fly's edge, or an https origin pinned): browsers should never try plain http.
+  const hsts = !!opts.behindFly || !!opts.origin?.startsWith('https:');
 
   return {
     /** Bun.serve passes itself as `peer`, for the socket address when no proxy header names the client. */
@@ -695,6 +711,7 @@ export function createCloud(opts: {
         res = new Response(JSON.stringify({ error: 'internal' }), { status: 500, headers: { 'content-type': 'application/json' } });
       }
       res.headers.set('booth-api', '1');
+      if (hsts) res.headers.set('strict-transport-security', 'max-age=31536000');
       return res;
     },
     events,

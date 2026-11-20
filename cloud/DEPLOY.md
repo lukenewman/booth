@@ -4,9 +4,11 @@ Booth Cloud runs as one small Fly machine with a 1 GB volume for its data. The
 repo carries the `Dockerfile`, `.dockerignore` and `fly.toml`; the guarded
 `scripts/deploy-cloud.sh` runs the cloud checks before anything is deployed.
 
-Deploy from the same commit the desktop app runs. The cloud only accepts
-snapshots from a Mac on the same database version (the latest migration), so a
-cloud ahead of or behind the Mac refuses snapshots until the two match.
+Deploy from the same commit the desktop app runs, so you need a desktop build
+from that commit too: a release tag's app, or the dev server (`bun dev`) on
+`main`. The cloud only accepts snapshots from a Mac on the same database
+version (the latest migration), so a cloud ahead of or behind the Mac refuses
+snapshots until the two match.
 
 ## First deploy
 
@@ -30,20 +32,38 @@ cloud ahead of or behind the Mac refuses snapshots until the two match.
    ```
 
    (or `fly apps create <app>` if you'd rather not go through `launch`). If
-   `launch` offers to add a database or tweak settings, say no.
+   `launch` offers to add a database or tweak settings, say no. **Decline its
+   offer to set up a GitHub Actions deploy** too: that workflow deploys on
+   every push to `main`, skipping the deploy script's checks and the rule that
+   the cloud runs the same commit as the Mac (a push the Mac hasn't updated to
+   yet would leave the cloud refusing its snapshots).
 
-4. **Create the volume** in the same region:
+4. **Check what `fly launch` did.** It can create more than you asked for:
+
+   ```bash
+   fly machines list   # none yet, or exactly one
+   fly volumes list    # none yet, or one booth_cloud_data in your region (then skip step 5)
+   fly secrets list    # nothing you didn't set
+   ```
+
+   Booth Cloud keeps its data on one volume attached to one machine: a second
+   machine would have no volume of its own and answer with a different
+   library. If there are two machines (here or after the first deploy), run
+   `fly scale count 1`.
+
+5. **Create the volume** in the same region:
 
    ```bash
    fly volumes create booth_cloud_data --size 1 --region <region>
    ```
 
-5. **Set the secrets.** The setup secret is any 32+ random characters
-   (`openssl rand -hex 24` makes one); keep it until step 7. The origin must be
-   the exact public address, with no trailing slash or path: behind Fly the
-   server refuses to start without it, since passkeys and the cross-site check
-   are pinned to it. The Discogs token is optional; with it the phone can
-   search Discogs and add or remove records while the Mac is away.
+6. **Set the secrets.** The setup secret is any 32+ random characters
+   (`openssl rand -hex 24` makes one); keep it until step 8. The origin must be
+   exactly `https://<app>.fly.dev` (or your own domain), with no trailing
+   slash or path: behind Fly the server refuses to start without it, since
+   passkeys and the cross-site check are pinned to it. The Discogs token is
+   optional; with it the phone can search Discogs and add or remove records
+   while the Mac is away.
 
    ```bash
    fly secrets set \
@@ -52,7 +72,7 @@ cloud ahead of or behind the Mac refuses snapshots until the two match.
      BOOTH_CLOUD_DISCOGS_TOKEN=<token>
    ```
 
-6. **Deploy.**
+7. **Deploy.**
 
    ```bash
    scripts/deploy-cloud.sh --deploy
@@ -62,20 +82,22 @@ cloud ahead of or behind the Mac refuses snapshots until the two match.
    the latest migration, runs `bun run check:cloud` and each cloud verify
    script, then asks you to type `deploy` before it runs `fly deploy`. Without
    `--deploy` it runs the same checks and prints the command instead.
+   Afterwards `fly machines list` should show exactly one machine
+   (`fly scale count 1` if it shows two).
 
-7. **Connect the Mac.** In Booth on the Mac: Sources → Booth Cloud, enter
+8. **Connect the Mac.** In Booth on the Mac: Sources → Booth Cloud, enter
    `https://<app>.fly.dev` and the setup secret. **Save the recovery codes it
    shows** (once only) somewhere safe, such as your password manager: they're
    the way back in if the Mac's token is lost.
 
-8. **Remove the setup secret.** Setup is one-time; once the Mac is connected
+9. **Remove the setup secret.** Setup is one-time; once the Mac is connected
    the secret has no further use and shouldn't sit around:
 
    ```bash
    fly secrets unset BOOTH_CLOUD_SETUP_SECRET
    ```
 
-9. **Add a phone.** In the same Booth Cloud panel, add a phone and scan the
+10. **Add a phone.** In the same Booth Cloud panel, add a phone and scan the
    code with it. On the phone, save a passkey when it offers.
 
 ## Updating

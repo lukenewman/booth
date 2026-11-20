@@ -15,7 +15,8 @@
  *      loaded in the background, say quietly that they aren't available);
  *  (h) no Content-Security-Policy violations and no uncaught errors throughout;
  *      a sign-in or pairing chunk that fails to load says Booth Cloud can't be
- *      reached (Try again loads it) instead of leaving a blank page;
+ *      reached (Try again reloads the page) instead of leaving a blank page;
+ *      a release's YouTube video embeds without a violation;
  *  (i) live updates keep the phone's place: its own edits come back without a
  *      list reload, a change from elsewhere reloads the rows already loaded
  *      (past the first page) in place, and the Add tab's search survives one;
@@ -24,7 +25,7 @@
  *      of changes still reloads within about 2 s; only one reload runs at a time,
  *      so a slow, older answer never lands on top of a newer one;
  *  (j) passkeys, on a virtual authenticator: a save the cloud refuses says the
- *      browser can't; after pairing, "Save a passkey for next time" saves one;
+ *      browser can't; a cancelled prompt says the passkey wasn't saved; after pairing, "Save a passkey for next time" saves one;
  *      with the cookies cleared, "Sign in with your passkey" loads the app; once
  *      the phone is revoked, the passkey sign-in says it didn't work. Every
  *      sign-in and paired screen keeps the pairing instructions.
@@ -285,6 +286,12 @@ await tapEl(buttonNamed('Save a passkey for next time'), 'Save a passkey');
 await waitFor(hasText('This browser can’t save a passkey; you can pair again from your Mac.'), 'the can\'t-save message');
 assert(await js<boolean>(`!!${buttonNamed('Continue')}`), 'the phone can still go on without a passkey');
 shots.push(await screenshot('j-save-refused'));
+// (j) The person cancels the browser's prompt (NotAllowedError): not saved, not "can't".
+await js(`(() => { const create = navigator.credentials.create.bind(navigator.credentials); navigator.credentials.create = () => { navigator.credentials.create = create; return Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')); }; })()`);
+await tapEl(buttonNamed('Save a passkey for next time'), 'Save a passkey (cancelled)');
+await waitFor(hasText('Passkey not saved. You can try again, or continue without one.'), 'the cancelled message');
+assert(!(await js<boolean>(hasText('can’t save a passkey'))), 'a cancel doesn\'t say the browser can\'t');
+assert(await js<boolean>(`!!${buttonNamed('Continue')} && !!${buttonNamed('Save a passkey for next time')}`), 'after a cancel the phone can try again or go on');
 await send('WebAuthn.setResponseOverrideBits', { authenticatorId, isBadUP: false });
 // The authenticator kept the refused credential; drop it so only the saved one is offered later.
 await send('WebAuthn.clearCredentials', { authenticatorId });
@@ -468,6 +475,29 @@ assert(!(await js<boolean>(hasText('This needs your Mac.'))), 'no needs-Mac toas
 await js(`fetch('/api/backup/run', { method: 'POST' }).then((r) => r.status)`);
 await waitFor(hasText('This needs your Mac.'), 'the needs-Mac toast');
 
+// A release whose videos include a YouTube one (a faked media answer; the video page is faked too):
+// the embed loads under the CSP. A violation would be caught by the check at (h).
+await tap('[aria-label="Back"]');
+await waitFor(`document.querySelector('.card-btn[data-id="${fx.release}"]')`, 'the library again');
+let framed = 0;
+await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/sources/discogs/releases/*/media*', requestStage: 'Request' }, { urlPattern: 'https://www.youtube-nocookie.com/*', requestStage: 'Request' }] });
+onPaused = (p) => {
+  const media = p.request.url.includes('/media');
+  if (!media) framed++;
+  const body = media
+    ? JSON.stringify({ images: [], videos: [{ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'A video', youtubeId: 'dQw4w9WgXcQ' }] })
+    : '<!doctype html><p>video</p>';
+  return send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: media ? 'application/json' : 'text/html' }], body: Buffer.from(body).toString('base64') }).catch(() => undefined);
+};
+await tap(`.card-btn[data-id="${fx.release}"]`);
+await waitFor(`document.querySelector('iframe.video-embed[src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"]')`, 'the YouTube embed');
+await js(`document.querySelector('iframe.video-embed').scrollIntoView({ block: 'center' })`);
+await until(() => framed > 0 || problems.some((x) => x.includes('frame-src')), 'the embed\'s request (or its CSP violation)');
+assert(!problems.some((x) => /frame-src|youtube/.test(x)), `the CSP allows the YouTube embed: ${problems.join('; ')}`);
+onPaused = null;
+await send('Fetch.disable');
+await waitFor(`document.querySelectorAll('.track-row').length === 3`, 'the release tracklist again');
+
 // ---- (d) Star a track in the UI → a phone edit on the cloud ---------------------------------
 const starOf = (i: number) => `document.querySelectorAll('.track-row')[${i}]?.querySelector('button.star')`;
 // A tap at the star's centre must land on the star: on a phone its 44px touch box has a column of
@@ -579,8 +609,12 @@ await withChunksFailing(chunksWith('Sign in with your passkey'), async () => {
   await navigate(`${base}/`);
   await waitFor(hasText('Can’t reach Booth Cloud. Check your connection and try again.'), 'the unreachable screen when the screens chunk fails');
 });
+// A chunk that failed may be one a deploy replaced: Try again reloads the whole page (fresh HTML
+// naming the new chunks), not just the import again.
+await js(`window.__beforeTryAgain = 1`);
 await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Try again').click()`);
 await waitFor(hasText('On your Mac: Booth → Sources → Booth Cloud → Add a phone.'), 'the sign-in screen once Try again loads the chunk');
+assert(await js<boolean>(`window.__beforeTryAgain === undefined`), 'Try again after a failed chunk reloads the page');
 await withChunksFailing(chunksWith('Save a passkey for next time'), async () => {
   await navigate(`${base}/pair#NOCHUNK1`);
   await waitFor(hasText('Can’t reach Booth Cloud. Check your connection and reload this page.'), 'the pairing page\'s message when its chunk fails');

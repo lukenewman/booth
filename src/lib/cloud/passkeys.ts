@@ -15,19 +15,19 @@ async function post<T>(path: string, body?: unknown): Promise<T | null> {
 }
 
 /**
- * Save a passkey for this (signed-in) phone. False when it didn't happen, for
- * whatever reason: no WebAuthn here, the person cancelled, or the cloud refused.
+ * Save a passkey for this (signed-in) phone: 'saved'; 'cancelled' when the person dismissed the
+ * browser's prompt (NotAllowedError); 'failed' otherwise (no WebAuthn here, or the cloud refused).
  */
-export async function savePasskey(): Promise<boolean> {
+export async function savePasskey(): Promise<'saved' | 'cancelled' | 'failed'> {
   const optionsJSON = await post<Parameters<typeof startRegistration>[0]['optionsJSON']>('/api/cloud/v1/passkey/register/options');
-  if (!optionsJSON) return false;
+  if (!optionsJSON) return 'failed';
   let credential: Awaited<ReturnType<typeof startRegistration>>;
   try {
     credential = await startRegistration({ optionsJSON });
-  } catch {
-    return false;
+  } catch (e) {
+    return e instanceof Error && e.name === 'NotAllowedError' ? 'cancelled' : 'failed';
   }
-  return !!(await post('/api/cloud/v1/passkey/register/verify', { credential }));
+  return (await post('/api/cloud/v1/passkey/register/verify', { credential })) ? 'saved' : 'failed';
 }
 
 /** Sign in with a passkey saved on this phone. True once the cloud has set the sign-in cookie. */

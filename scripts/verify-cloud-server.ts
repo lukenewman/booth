@@ -283,6 +283,8 @@ mkdirSync(join(pubDir, 'assets'), { recursive: true });
 const bootstrap = 'window.__boot = 1;';
 writeFileSync(join(pubDir, 'index.html'), `<!doctype html>app<script type="module" src="/assets/app.js"></script><script>${bootstrap}</script>`);
 writeFileSync(join(pubDir, 'assets', 'app.js'), 'js');
+mkdirSync(join(pubDir, '_app', 'immutable', 'chunks'), { recursive: true });
+writeFileSync(join(pubDir, '_app', 'immutable', 'chunks', 'a1b2.js'), 'chunk');
 writeFileSync(join(pubRoot, 'secret.txt'), 'secret');
 // A cover upload cut short leaves its temp file in the art folder: swept when the cloud starts.
 mkdirSync(join(pubRoot, 'data', 'artwork'), { recursive: true });
@@ -299,13 +301,16 @@ for (const evil of ['/..%2Fsecret.txt', '/assets/..%2F..%2Fsecret.txt', '/%2E%2E
   const r = await get(evil);
   assert(!r.text.includes('secret') && (r.status === 400 || r.text.includes('app')), `traversal ${evil} refused: ${r.status} ${r.text}`);
 }
-assert((await get('/../secret.txt')).text.includes('app'), 'a literal ../ is normalised inside the root');
+{
+  const r = await get('/../secret.txt');
+  assert(r.status === 404 && !r.text.includes('secret'), `a literal ../ is normalised inside the root (and a missing file is 404): ${r.status}`);
+}
 assert((await get('/', 'HEAD')).status === 200, 'HEAD is served');
 // Security headers on static responses; the inline bootstrap script is allowed by its hash only.
 const page = await pub.fetch(new Request(base + '/'));
 const csp = page.headers.get('content-security-policy') ?? '';
 const hash = `'sha256-${createHash('sha256').update(bootstrap).digest('base64')}'`;
-for (const part of ["default-src 'self'", "img-src 'self' data: https:", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", `script-src 'self' ${hash}`]) {
+for (const part of ["default-src 'self'", 'frame-src https://www.youtube-nocookie.com', "img-src 'self' data: https:", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", `script-src 'self' ${hash}`]) {
   assert(csp.includes(part), `the CSP has ${part}: ${csp}`);
 }
 assert(!/script-src[^;]*unsafe-inline/.test(csp), `no unsafe-inline scripts: ${csp}`);
@@ -313,7 +318,30 @@ assert(page.headers.get('x-content-type-options') === 'nosniff' && page.headers.
 const asset = await pub.fetch(new Request(base + '/assets/app.js'));
 assert(asset.headers.get('x-content-type-options') === 'nosniff' && asset.headers.get('content-security-policy'), 'every static response has them');
 assert((await get('/', 'DELETE')).status === 405, 'other methods are 405');
+// After a deploy: HTML is always revalidated, hashed assets are cached for good, and a missing asset
+// is a 404 (not the index page, which a stale page would try to run as a script).
+const cacheOf = async (path: string) => { const r = await pub.fetch(new Request(base + path)); await r.text(); return { status: r.status, cache: r.headers.get('cache-control') }; };
+for (const path of ['/', '/index.html', '/playlists/123']) {
+  const r = await cacheOf(path);
+  assert(r.status === 200 && r.cache === 'no-cache', `HTML at ${path} is no-cache: ${r.status} ${r.cache}`);
+}
+const hashed = await cacheOf('/_app/immutable/chunks/a1b2.js');
+assert(hashed.status === 200 && hashed.cache === 'public, max-age=31536000, immutable', `a hashed asset is immutable: ${hashed.status} ${hashed.cache}`);
+for (const missing of ['/_app/immutable/chunks/gone.js', '/_app/immutable/nodes/2', '/_app/immutable/', '/favicon.png', '/assets/gone.css']) {
+  const r = await get(missing);
+  assert(r.status === 404 && !r.text.includes('app<script'), `a missing asset ${missing} is 404, not the index: ${r.status}`);
+}
+assert(!(await pub.fetch(new Request(base + '/'))).headers.get('strict-transport-security'), 'no HSTS on plain-http local dev');
 pub.close();
+// HSTS when the cloud is served over https: behind Fly, or with an https origin pinned.
+for (const [label, o] of [['behind Fly', { behindFly: true }], ['an https origin', { origin: 'https://booth.example' }]] as const) {
+  const c = createCloud({ dataDir: mkdtempSync(join(tmpdir(), 'booth-cloud-hsts-')), migrationsDir, publicDir: pubDir, ...o });
+  for (const path of ['/', '/api/cloud/v1/status']) {
+    const h = (await c.fetch(new Request(base + path))).headers.get('strict-transport-security');
+    assert(h === 'max-age=31536000', `HSTS on ${path} ${label}: ${h}`);
+  }
+  c.close();
+}
 
 // Rate limiting failed sign-in attempts, on a cloud behind Fly with its own clock.
 let clock = Date.parse('2026-11-19T12:00:00.000Z');

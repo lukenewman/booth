@@ -51,10 +51,10 @@
   const enter = () => goto('/', { replaceState: true });
 
   /** Saving a passkey after pairing is optional: either way the phone can go on into the app. */
-  let passkey = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  let passkey = $state<'idle' | 'saving' | 'saved' | 'cancelled' | 'failed'>('idle');
   async function save() {
     passkey = 'saving';
-    passkey = (await savePasskey()) ? 'saved' : 'failed';
+    passkey = await savePasskey();
   }
 </script>
 
@@ -66,7 +66,9 @@
       <p role="status">Saved. Next time, sign in with your passkey.</p>
     {:else}
       <button class="primary" onclick={save} disabled={passkey === 'saving'}>{passkey === 'saving' ? 'Saving…' : 'Save a passkey for next time'}</button>
-      {#if passkey === 'failed'}
+      {#if passkey === 'cancelled'}
+        <p role="alert">Passkey not saved. You can try again, or continue without one.</p>
+      {:else if passkey === 'failed'}
         <p role="alert">This browser can’t save a passkey; you can pair again from your Mac.</p>
       {/if}
     {/if}
