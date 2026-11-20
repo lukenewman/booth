@@ -9,8 +9,9 @@ import { DECISION_SETTLES, type EditBody } from './types';
  * refused, so a malformed edit can't be stored and replayed forever.
  *
  * Only ever add kinds or loosen fields here. The Mac stops its pull before an
- * edit it can't validate, so tightening a check would wedge it on an older
- * entry still in the cloud's log. See docs/CONTEXT.md, Booth Cloud.
+ * edit it can't validate, so tightening a check would wedge it on an entry
+ * logged under the old rules that it hasn't pulled yet (made while the Mac was
+ * away, or ran an older Booth). See docs/CONTEXT.md, Booth Cloud.
  */
 
 type Check = (v: unknown) => boolean;

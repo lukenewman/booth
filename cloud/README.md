@@ -41,10 +41,12 @@ BOOTH_INBOX_PATH=<scratch>/inbox \
 BOOTH_RECORDINGS_PATH=<scratch>/recordings \
 BOOTH_KEPT_ORIGINALS_PATH=<scratch>/kept \
 BOOTH_SYNC_INTERVAL_MINUTES=0 \
+BOOTH_VITE_CACHE_DIR=<scratch>/vite \
 bunx --bun vite dev --port 5197
 ```
 
-Every path there is somewhere the server writes. The scratch settings file
+`BOOTH_VITE_CACHE_DIR` gives this second Vite its own dependency cache, so it
+can't re-optimise the one `bun dev` on :5173 uses and reload it. Every path there is somewhere the server writes. The scratch settings file
 keeps connecting from writing your real one; the scratch artwork folder keeps
 cover uploads and fetched art out of `~/.booth/artwork` (copy the real folder
 in first if you want covers to go up); the inbox, recordings and kept-originals
@@ -53,8 +55,8 @@ folders keep the drop folder, rips and hand-overs out of your real ones. Add
 reads Music.app's export. Vite listens on `[::1]` only: open
 `http://[::1]:5197`. Stop both servers by their own process ids.
 
-Leave `BOOTH_CLOUD_DISCOGS_TOKEN` unset when trying it by hand: Discogs then
-answers "This needs your Mac." on the phone. With a token, adds and removes
+Leave `BOOTH_CLOUD_DISCOGS_TOKEN` unset when trying it by hand: Discogs search
+then answers "This needs your Mac." on the phone. With a token, adds and removes
 change that account's real collection.
 
 On the phone (or in a browser at phone width), open the address the Mac's
@@ -77,7 +79,7 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`, which `bun run build:cloud` writes; the Docker image builds it).
 - `BOOTH_CLOUD_BEHIND_FLY=1`: only when it runs behind Fly's proxy. Then the rate limiter counts attempts by the `Fly-Client-IP` header, which Fly sets; otherwise by the connection's own address, since any client can send that header. `X-Forwarded-For` is never trusted.
 - `BOOTH_CLOUD_ORIGIN`: the public address, e.g. `https://booth.example`. Passkeys are bound to its hostname and accepted only from it exactly; behind Fly (`BOOTH_CLOUD_BEHIND_FLY=1`) the server refuses to start without it. Without it, each request's own origin is used (with `X-Forwarded-Proto` counting only behind Fly). A value with a path refuses to start.
-- `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs, open a release's Discogs detail, photos and videos, and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as a `discogs.changed` edit, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot (until then the phone's "in your collection" mark reverts on a reload). Without it, every Discogs route answers 409 `needs_mac`, including a release's photos and videos, so opening any Discogs release on the phone shows "This needs your Mac." Never logged.
+- `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs, open a release's Discogs detail, photos and videos, and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as a `discogs.changed` edit, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot (until then the phone's "in your collection" mark reverts on a reload). Without it, every Discogs route answers 409 `needs_mac`; on the phone, searching or adding says "This needs your Mac." and a release's photos and videos (loaded in the background) say quietly that they aren't available. Never logged.
 
 Deploying it to Fly: see [DEPLOY.md](DEPLOY.md).
 
