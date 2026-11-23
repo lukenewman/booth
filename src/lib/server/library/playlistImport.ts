@@ -1,0 +1,115 @@
+import type { Database } from 'bun:sqlite';
+import { ulid } from 'ulid';
+import { applyEdit } from '../edits/apply';
+import type { ApplyDeps } from '../edits/result';
+import type { EditBody } from '../edits/types';
+import type { SourcePlaylist } from '../sources/local/musicPlaylists';
+import { folderExists } from './playlistFolders';
+
+/**
+ * Importing playlists from another app, once. Picked playlists come in as
+ * plain Booth playlists (a smart one as the tracks it holds now), inside the
+ * folders above them, which are created as needed or reused when imported
+ * before and still in Booth. Every change is an edit, so it is journalled and
+ * reaches the cloud like a hand edit. It only ever adds.
+ *
+ * All or nothing: the edits run in one transaction, and if any is refused the
+ * transaction is rolled back and the playlist log gets a delete for every
+ * playlist the import had created, so a restore never resurrects it.
+ */
+export class ImportError extends Error {}
+
+export interface ImportSummary { playlists: number; folders: number; tracks: number; missing: number; duplicates: number }
+
+/** Music.app persistent id → Booth track, following a file onto Booth's copy. */
+export function musicTrackFor(db: Database): (persistentId: string) => string | null {
+  const q = db.prepare(
+    `SELECT sl.entity_id FROM catalog_entry ce
+       LEFT JOIN audio_file c ON c.copy_of = ce.file_id
+       JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id IN (ce.file_id, c.id)
+      WHERE ce.catalog = 'music' AND ce.catalog_id = ? LIMIT 1`,
+  );
+  return (id) => (q.get(id) as { entity_id: string } | null)?.entity_id ?? null;
+}
+
+const recordOf = (db: Database, source: string, sourceId: string) =>
+  db.prepare(`SELECT booth_id, imported_at, kind FROM playlist_import WHERE source = ? AND source_id = ?`).get(source, sourceId) as { booth_id: string; imported_at: string; kind: string } | null;
+
+/** What was imported before, and whether it's still in Booth. */
+export function importState(db: Database, source: string, items: SourcePlaylist[]): Map<string, { importedAt: string; stillInBooth: boolean }> {
+  const out = new Map<string, { importedAt: string; stillInBooth: boolean }>();
+  for (const it of items) {
+    const r = recordOf(db, source, it.sourceId);
+    if (!r) continue;
+    const still = r.kind === 'folder' ? folderExists(db, r.booth_id) : !!db.prepare(`SELECT 1 FROM playlist WHERE id = ?`).get(r.booth_id);
+    out.set(it.sourceId, { importedAt: r.imported_at, stillInBooth: still });
+  }
+  return out;
+}
+
+export function importPlaylists(db: Database, deps: ApplyDeps, source: string, items: SourcePlaylist[], pick: string[], resolve: (key: string) => string | null): ImportSummary {
+  const byId = new Map(items.map((i) => [i.sourceId, i]));
+  const summary: ImportSummary = { playlists: 0, folders: 0, tracks: 0, missing: 0, duplicates: 0 };
+  const created: string[] = [];
+  const at = new Date().toISOString();
+  const apply = (body: EditBody) => {
+    const r = applyEdit(db, { at, origin: 'desktop', body }, deps);
+    if (r.status !== 'applied') throw new ImportError(`${body.type}: ${r.reason ?? r.status}`);
+    return r;
+  };
+  const remember = db.prepare(
+    `INSERT INTO playlist_import (source, source_id, kind, booth_id) VALUES (?, ?, ?, ?)
+     ON CONFLICT (source, source_id) DO UPDATE SET booth_id = excluded.booth_id, kind = excluded.kind, imported_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+  );
+  const folders = new Map<string, string>();
+  const folderFor = (sourceId: string | null): string | null => {
+    if (!sourceId) return null;
+    const it = byId.get(sourceId);
+    if (!it || it.kind !== 'folder') return null;
+    const known = folders.get(sourceId);
+    if (known) return known;
+    const rec = recordOf(db, source, sourceId);
+    if (rec?.kind === 'folder' && folderExists(db, rec.booth_id)) { folders.set(sourceId, rec.booth_id); return rec.booth_id; }
+    const parentId = folderFor(it.parentId);
+    const folderId = ulid();
+    apply({ type: 'folder.create', folderId, name: it.name || 'Untitled folder', parentId });
+    remember.run(source, sourceId, 'folder', folderId);
+    summary.folders++;
+    folders.set(sourceId, folderId);
+    return folderId;
+  };
+
+  try {
+    db.transaction(() => {
+      for (const sourceId of pick) {
+        const it = byId.get(sourceId);
+        if (!it || it.kind === 'folder') continue;
+        const folderId = folderFor(it.parentId);
+        const playlistId = ulid();
+        apply({ type: 'playlist.create', playlistId, unsortedId: ulid(), name: it.name, targetMinutes: null, rule: null });
+        created.push(playlistId);
+        if (folderId) apply({ type: 'playlist.folder', playlistId, folderId });
+        const seen = new Set<string>();
+        for (const e of it.entries) {
+          const trackId = resolve(e.key);
+          if (trackId && seen.has(trackId)) { summary.duplicates++; continue; }
+          if (trackId) {
+            seen.add(trackId);
+            apply({ type: 'entry.add', playlistId, entryId: ulid(), trackId, sectionId: null });
+            summary.tracks++;
+          } else {
+            apply({ type: 'entry.addMissing', playlistId, entryId: ulid(), artist: e.artist, title: e.title, album: e.album, position: null });
+            summary.missing++;
+          }
+        }
+        remember.run(source, sourceId, 'playlist', playlistId);
+        summary.playlists++;
+      }
+    })();
+  } catch (e) {
+    // Rolled back in the database; the log is a file, so close what it recorded.
+    for (const id of created) deps.journal.playlist(db, id, { action: 'delete' }, { at: new Date().toISOString(), origin: 'desktop' });
+    throw e instanceof ImportError ? e : new ImportError(e instanceof Error ? e.message : String(e));
+  }
+  return summary;
+}
