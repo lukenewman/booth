@@ -16,6 +16,8 @@ export interface PlaylistSummary {
   targetMinutes: number | null;
   /** Set for a smart playlist: tracks are evaluated from it on open. */
   rule: SmartRule | null;
+  /** The folder it sits in, or null at the top level. */
+  folderId: string | null;
 }
 
 export type PlaylistTrack = TrackRow & { sources: string[]; canPlay: boolean; artist_id: string };
@@ -142,6 +144,7 @@ export function listPlaylists(db: Database): PlaylistSummary[] {
       `SELECT playlist.id, playlist.name, playlist.cover_url AS coverUrl,
               playlist.target_minutes AS targetMinutes,
               playlist.rule AS rule,
+              playlist.folder_id AS folderId,
               ${IS_GIG} AS isGig,
               (SELECT COUNT(*) FROM playlist_track
                 WHERE playlist_id = playlist.id AND track_id IS NOT NULL) AS trackCount
@@ -189,9 +192,9 @@ export function createPlaylist(
   })();
   if (rule) {
     const ids = smartTrackIds(db, rule);
-    return { id, name: clean, trackCount: ids.length, coverUrl: null, mosaic: smartMosaic(db, ids), isGig: false, targetMinutes: null, rule };
+    return { id, name: clean, trackCount: ids.length, coverUrl: null, mosaic: smartMosaic(db, ids), isGig: false, targetMinutes: null, rule, folderId: null };
   }
-  return { id, name: clean, trackCount: 0, coverUrl: null, mosaic: [], isGig: targetMinutes != null, targetMinutes, rule: null };
+  return { id, name: clean, trackCount: 0, coverUrl: null, mosaic: [], isGig: targetMinutes != null, targetMinutes, rule: null, folderId: null };
 }
 
 export function setPlaylistCover(db: Database, id: string, coverUrl: string): void {
