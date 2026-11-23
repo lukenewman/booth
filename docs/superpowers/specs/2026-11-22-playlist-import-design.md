@@ -22,15 +22,16 @@ What success looks like:
 
 ## 1. Playlist folders
 
-A folder has a name, an optional parent folder (nesting to any depth, as iTunes allows), and a position among its siblings. Playlists (plain, smart and gigs) have an optional folder and a position within it. Top-level items keep today's order.
+A folder has a name and an optional parent folder (nesting to any depth, as iTunes allows). Playlists (plain, smart and gigs) have an optional folder. *Ruled while planning:* within a level, folders and playlists sort by name, as playlists already do; Booth has no hand order to extend.
 
 - **Deleting a folder** moves its playlists and subfolders up one level. It never deletes a playlist.
 - **Moving** a playlist or folder into another folder, or reordering within one, is allowed. A folder can't be moved into itself or its own descendants.
-- **Desktop sidebar:** folders are collapsible, and whether each one is open is remembered per browser. Plain playlists, smart playlists and gigs keep their current sections. A folder sits in the section of its first playlist, or among plain playlists when empty. Dragging a playlist onto a folder moves it there; dragging to the section top-level moves it out.
+- **Desktop sidebar:** folders are collapsible, and whether each one is open is remembered per browser. *Ruled while planning:* one folder tree under Playlists; gigs keep their own section, which shows a folder only when it holds a gig. Empty folders show under Playlists. Dragging a playlist onto a folder moves it there; dragging to the section top-level moves it out.
 - **Phone:** the same tree, indented, collapsible.
 - **"Add to playlist" menu:** shows each playlist with its folder ("categories › ambient") and lets you search by either.
 - **Backups:** the playlist log gains entries for creating, renaming, deleting and moving folders, and for moving a playlist. The baseline snapshot includes the tree. `scripts/restore-playlists.ts` rebuilds folders and puts playlists back in them. Like every restore, it is additive.
-- **Stick export:** the stick writer already models playlist folders. It writes Booth's tree, so the player shows the same folders.
+- **Stick export:** the stick writer already models playlist folders; writing Booth's tree onto a stick moved to the Sync to stick project.
+- **Empty folders** aren't in the playlist log (it records each playlist's folder path), so a restore doesn't rebuild an empty folder.
 
 ## 2. Reading each app's playlists
 
