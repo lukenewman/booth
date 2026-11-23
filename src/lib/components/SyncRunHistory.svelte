@@ -4,6 +4,7 @@
   import FolderSourcesPanel from './FolderSourcesPanel.svelte';
   import BackupPanel from './BackupPanel.svelte';
   import TakeoverPanel from './TakeoverPanel.svelte';
+  import PlaylistImportPanel from './PlaylistImportPanel.svelte';
   // The Mac's Booth Cloud panel; the phone app has none. The flag is spelled out (not CLOUD from
   // $lib/cloudMode): only a literal the build folds keeps the panel, and the QR-code library it
   // loads, out of the cloud bundle.
@@ -245,7 +246,7 @@
     <span class="caption">Sync history</span>
   </div>
 
-  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{:catch}<p class="cloud-panel-failed" role="alert">The Booth Cloud panel didn’t load. Reload the page to try again.</p>{/await}<TakeoverPanel />{/if}
+  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><PlaylistImportPanel /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{:catch}<p class="cloud-panel-failed" role="alert">The Booth Cloud panel didn’t load. Reload the page to try again.</p>{/await}<TakeoverPanel />{/if}
 
   {#snippet runRow(run: SyncRun)}
     {@const stale = staleLabel(run)}

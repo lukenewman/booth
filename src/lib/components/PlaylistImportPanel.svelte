@@ -1,0 +1,106 @@
+<script lang="ts">
+  /**
+   * Importing playlists from Apple Music, in Sources → Local: the library's
+   * playlists and folders with checkboxes (plain ones ticked, smart ones and
+   * ones imported before unticked), then a one-time import into Booth.
+   */
+  import { playlists } from '$lib/stores/playlists.svelte';
+
+  interface Item { sourceId: string; name: string; parentId: string | null; kind: 'folder' | 'plain' | 'smart'; count: number; importedAt: string | null; stillInBooth: boolean }
+  interface Summary { playlists: number; folders: number; tracks: number; missing: number; duplicates: number }
+
+  let items = $state<Item[] | null>(null);
+  let picked = $state<Record<string, boolean>>({});
+  let busy = $state(false);
+  let problem = $state<string | null>(null);
+  let summary = $state<Summary | null>(null);
+
+  async function open() {
+    problem = null; summary = null; busy = true;
+    try {
+      const res = await fetch('/api/playlists/import/music');
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { problem = body.message ?? 'Booth couldn’t read your Apple Music playlists.'; return; }
+      items = body.items as Item[];
+      picked = Object.fromEntries(items.filter((i) => i.kind === 'plain' && !i.importedAt).map((i) => [i.sourceId, true]));
+    } finally { busy = false; }
+  }
+
+  const childrenOf = (id: string | null) => (items ?? []).filter((i) => i.parentId === id).sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const playlistsUnder = (id: string): Item[] => childrenOf(id).flatMap((c) => (c.kind === 'folder' ? playlistsUnder(c.sourceId) : [c]));
+  const folderTicked = (id: string) => { const ps = playlistsUnder(id); return ps.length > 0 && ps.every((p) => picked[p.sourceId]); };
+  function tickFolder(id: string, on: boolean) {
+    const next = { ...picked };
+    for (const p of playlistsUnder(id)) next[p.sourceId] = on;
+    picked = next;
+  }
+  const chosen = $derived(Object.entries(picked).filter(([, on]) => on).map(([id]) => id));
+  const day = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+  async function runImport() {
+    busy = true; problem = null;
+    try {
+      const res = await fetch('/api/playlists/import/music', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pick: chosen }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { problem = body.message ?? 'The import didn’t work, and nothing was added.'; return; }
+      summary = body as Summary;
+      items = null;
+      await playlists.loadList();
+    } finally { busy = false; }
+  }
+</script>
+
+{#snippet node(it: Item, depth: number)}
+  <div class="row" style:padding-left="{depth * 16}px">
+    {#if it.kind === 'folder'}
+      <label><input type="checkbox" checked={folderTicked(it.sourceId)} onchange={(e) => tickFolder(it.sourceId, (e.currentTarget as HTMLInputElement).checked)} /> <strong>{it.name}</strong></label>
+    {:else}
+      <label><input type="checkbox" checked={!!picked[it.sourceId]} onchange={(e) => (picked = { ...picked, [it.sourceId]: (e.currentTarget as HTMLInputElement).checked })} /> {it.name}</label>
+      <span class="sub">{it.count} track{it.count === 1 ? '' : 's'}</span>
+      {#if it.kind === 'smart'}<span class="sub">smart: comes in as today’s tracks</span>{/if}
+      {#if it.importedAt}<span class="sub">imported on {day(it.importedAt)}{it.stillInBooth ? '' : ', since deleted from Booth'}</span>{/if}
+    {/if}
+  </div>
+  {#if it.kind === 'folder'}
+    {#each childrenOf(it.sourceId) as child (child.sourceId)}{@render node(child, depth + 1)}{/each}
+  {/if}
+{/snippet}
+
+<section class="import">
+  <div class="line"><span class="label">playlists from apple music</span></div>
+  {#if items}
+    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; Apple Music isn’t changed.</p>
+    <div class="tree">
+      {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
+    </div>
+    <div class="actions">
+      <button disabled={busy || !chosen.length} onclick={runImport}>{busy ? 'Importing…' : `Import ${chosen.length} playlist${chosen.length === 1 ? '' : 's'}`}</button>
+      <button class="link" onclick={() => (items = null)}>cancel</button>
+    </div>
+  {:else}
+    {#if summary}
+      <p>Imported {summary.playlists} playlist{summary.playlists === 1 ? '' : 's'} and {summary.tracks} track{summary.tracks === 1 ? '' : 's'}.
+        {#if summary.missing}{summary.missing} track{summary.missing === 1 ? '' : 's'} Booth doesn’t have {summary.missing === 1 ? 'is' : 'are'} kept as missing; add {summary.missing === 1 ? 'its' : 'their'} folder in Sources to connect {summary.missing === 1 ? 'it' : 'them'}.{/if}
+        {#if summary.duplicates}{summary.duplicates} duplicate entr{summary.duplicates === 1 ? 'y' : 'ies'} left out.{/if}</p>
+    {/if}
+    <button class="link" disabled={busy} onclick={open}>{busy ? 'Reading your Apple Music library…' : 'Import playlists…'}</button>
+  {/if}
+  {#if problem}<p class="problem">{problem}</p>{/if}
+</section>
+
+<style>
+  .import { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); font-size: 12px; display: grid; gap: 6px; }
+  .line { display: flex; gap: 8px; align-items: baseline; }
+  .label { color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; }
+  .muted { color: var(--text-subtle); margin: 0; }
+  p { margin: 0; color: var(--text-muted); }
+  .tree { display: grid; gap: 3px; max-height: 360px; overflow-y: auto; }
+  .row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .row label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; color: var(--text); }
+  .sub { color: var(--text-subtle); font-size: 11px; }
+  .actions { display: flex; gap: 10px; align-items: center; }
+  .problem { color: var(--danger); }
+  .link { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; justify-self: start; }
+  button:not(.link) { font: inherit; font-size: 12px; cursor: pointer; border-radius: var(--radius); padding: 2px 8px; background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); }
+  button:disabled { opacity: 0.6; cursor: default; }
+</style>
