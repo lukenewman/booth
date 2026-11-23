@@ -59,6 +59,12 @@ const SHAPES: Record<EditBody['type'], Record<string, Check>> = {
   'crate.remove': { playlistId: str, releaseId: str },
   'finding.settle': { findingId: str, action: oneOf(DECISION_SETTLES) },
   'discogs.changed': { discogsReleaseId: int(1), change: oneOf(['add', 'remove']) },
+  'playlist.folder': { playlistId: str, folderId: nullable(str) },
+  'entry.addMissing': { playlistId: str, entryId: str, artist: text, title: text, album: nullable(text), position: nullable(text) },
+  'folder.create': { folderId: str, name: text, parentId: nullable(str) },
+  'folder.rename': { folderId: str, name: text },
+  'folder.move': { folderId: str, parentId: nullable(str) },
+  'folder.delete': { folderId: str },
 };
 
 export function validateEditBody(raw: unknown): { ok: true; body: EditBody } | { ok: false; error: string } {

@@ -23,17 +23,19 @@ export type PlaylistEventBody =
   | { action: 'section-rename'; sectionId: string; name: string }
   | { action: 'section-delete'; sectionId: string }
   | { action: 'section-order'; sectionIds: string[] }
-  | { action: 'track-add'; entryId: string; sectionId: string; sectionName: string; trackId: string; artist: string; title: string; album: string | null; position: string | null }
+  | { action: 'track-add'; entryId: string; sectionId: string; sectionName: string; trackId: string | null; artist: string; title: string; album: string | null; position: string | null }
   | { action: 'track-move'; entryId: string; sectionId: string; sectionName: string; index: number }
   | { action: 'track-order'; sectionId: string; entryIds: string[] }
   | { action: 'track-remove'; entryId: string }
   | { action: 'crate-add'; entryId: string; releaseId: string; artist: string; title: string; year: number | null }
-  | { action: 'crate-remove'; entryId: string };
+  | { action: 'crate-remove'; entryId: string }
+  /** The playlist's folder, as names from the top level ([] at the top), so a restore can put it back. */
+  | { action: 'folder'; path: string[] };
 export type PlaylistEvent = { at: string; playlistId: string; playlistName: string; unsortedId: string; origin?: string } & PlaylistEventBody;
 export interface ReplayedEntry { entryId: string; trackId: string | null; artist: string; title: string; album: string | null; position: string | null }
 export interface ReplayedSection { id: string; name: string; isUnsorted: boolean; entryIds: string[] }
 export interface ReplayedCrate { entryId: string; releaseId: string | null; artist: string; title: string; year: number | null }
-export interface ReplayedPlaylist { id: string; name: string; targetMinutes: number | null; vinylOnly?: boolean; rule?: SmartRule | null; sections: ReplayedSection[]; entries: Record<string, ReplayedEntry>; crate: ReplayedCrate[] }
+export interface ReplayedPlaylist { id: string; name: string; targetMinutes: number | null; vinylOnly?: boolean; rule?: SmartRule | null; sections: ReplayedSection[]; entries: Record<string, ReplayedEntry>; crate: ReplayedCrate[]; folderPath?: string[] }
 export type BaselineState = Omit<ReplayedPlaylist, 'id'>;
 
 export function appendPlaylistEvent(logPath: string, e: PlaylistEvent): void {
@@ -71,6 +73,7 @@ export function baselineFromDetail(d: PlaylistDetail): BaselineState {
     targetMinutes: d.targetMinutes,
     vinylOnly: d.vinylOnly,
     rule: d.rule ?? null,
+    folderPath: d.folderPath,
     sections: d.sections.map((s) => ({ id: s.id, name: s.name, isUnsorted: s.isUnsorted, entryIds: smart ? [] : s.entries.map((e) => e.entryId) })),
     entries,
     crate: d.crate.map((c) => ({ entryId: c.entryId, releaseId: c.releaseId, artist: c.artist, title: c.title, year: c.year })),
@@ -115,6 +118,7 @@ export function replayPlaylistEvents(events: PlaylistEvent[], asOf?: string): Ma
       case 'create': p.targetMinutes = e.targetMinutes; p.rule = e.rule ?? null; break;
       case 'rule': p.rule = e.rule; break;
       case 'rename': p.name = e.name; break;
+      case 'folder': p.folderPath = e.path; break;
       case 'target': p.targetMinutes = e.minutes; break;
       case 'vinyl-only': p.vinylOnly = e.on; break;
       case 'section-add': sectionFor(p, e.sectionId, e.name); break;

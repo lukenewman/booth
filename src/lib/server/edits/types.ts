@@ -40,7 +40,11 @@ export type PlaylistEdit =
   /** The Unsorted section's order, as track ids (what the playlist view sends). */
   | { type: 'entry.order'; playlistId: string; trackIds: string[] }
   | { type: 'crate.add'; playlistId: string; releaseId: string }
-  | { type: 'crate.remove'; playlistId: string; releaseId: string };
+  | { type: 'crate.remove'; playlistId: string; releaseId: string }
+  /** Which folder a playlist sits in; null for the top level. */
+  | { type: 'playlist.folder'; playlistId: string; folderId: string | null }
+  /** An entry for a track Booth doesn't have (an import): a missing row with these names, reconnected by relink later. */
+  | { type: 'entry.addMissing'; playlistId: string; entryId: string; artist: string; title: string; album: string | null; position: string | null };
 
 /** Settling actions that only record a decision. Keep-one and forget touch files and stay desktop-only. */
 export const DECISION_SETTLES = ['keep_both', 'leave', 'acknowledge'] as const;
@@ -49,7 +53,13 @@ export type FindingEdit = { type: 'finding.settle'; findingId: string; action: (
 /** The cloud already changed the Discogs collection; the desktop only needs to sync. */
 export type DiscogsEdit = { type: 'discogs.changed'; discogsReleaseId: number; change: 'add' | 'remove' };
 
-export type EditBody = AnnotationEdit | PlaylistEdit | FindingEdit | DiscogsEdit;
+export type FolderEdit =
+  | { type: 'folder.create'; folderId: string; name: string; parentId: string | null }
+  | { type: 'folder.rename'; folderId: string; name: string }
+  | { type: 'folder.move'; folderId: string; parentId: string | null }
+  | { type: 'folder.delete'; folderId: string };
+
+export type EditBody = AnnotationEdit | PlaylistEdit | FolderEdit | FindingEdit | DiscogsEdit;
 
 export interface EditEntry {
   /** When the edit was made, by the clock of the device where it was made (ISO8601). */

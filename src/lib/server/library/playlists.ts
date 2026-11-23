@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { ulid } from 'ulid';
 import { getTracksByIds, listFilteredTrackIds, type TrackRow } from './queries';
 import { isEmptyRule, ruleToFilter, validateRule, type SmartRule } from '$lib/smartRule';
+import { folderPath } from './playlistFolders';
 
 export interface PlaylistSummary {
   id: string;
@@ -69,6 +70,8 @@ export interface PlaylistDetail {
   tracks: PlaylistTrack[];
   sections: PlaylistSection[];
   crate: CrateEntry[];
+  /** Folder names from the top level; [] at the top. */
+  folderPath: string[];
 }
 
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
@@ -252,10 +255,10 @@ export function sectionOf(
 export function getPlaylist(db: Database, id: string): PlaylistDetail | null {
   const playlist = db
     .prepare(
-      `SELECT id, name, cover_url AS coverUrl, target_minutes AS targetMinutes, vinyl_only AS vinylOnly, rule, ${IS_GIG} AS isGig
+      `SELECT id, name, cover_url AS coverUrl, target_minutes AS targetMinutes, vinyl_only AS vinylOnly, rule, folder_id AS folderId, ${IS_GIG} AS isGig
          FROM playlist WHERE id = ?`,
     )
-    .get(id) as { id: string; name: string; coverUrl: string | null; targetMinutes: number | null; vinylOnly: number; rule: string | null; isGig: number } | undefined;
+    .get(id) as { id: string; name: string; coverUrl: string | null; targetMinutes: number | null; vinylOnly: number; rule: string | null; folderId: string | null; isGig: number } | undefined;
   if (!playlist) return null;
 
   const rule = parseRule(playlist.rule);
@@ -271,6 +274,7 @@ export function getPlaylist(db: Database, id: string): PlaylistDetail | null {
       id: playlist.id,
       name: playlist.name,
       coverUrl: playlist.coverUrl,
+      folderPath: folderPath(db, playlist.folderId),
       mosaic: smartMosaic(db, ids),
       targetMinutes: null,
       vinylOnly: false,
@@ -356,6 +360,7 @@ export function getPlaylist(db: Database, id: string): PlaylistDetail | null {
     id: playlist.id,
     name: playlist.name,
     coverUrl: playlist.coverUrl,
+    folderPath: folderPath(db, playlist.folderId),
     mosaic: mosaicFor(db, id),
     targetMinutes: playlist.targetMinutes,
     vinylOnly: !!playlist.vinylOnly,
@@ -702,4 +707,15 @@ export function copySmartPlaylist(db: Database, id: string): PlaylistSummary {
     for (const t of source.tracks) addTrack(db, created.id, t.id);
     return { ...created, trackCount: source.tracks.length, mosaic: mosaicFor(db, created.id) };
   })();
+}
+
+/** A row for a track Booth doesn't have: names only, in Unsorted, reconnected by relink once the file is in Booth. */
+export function addMissingEntry(db: Database, playlistId: string, entryId: string, snap: TrackSnapshot): void {
+  assertNotSmart(db, playlistId);
+  const unsorted = unsortedSectionId(db, playlistId);
+  db.prepare(
+    `INSERT INTO playlist_track (id, playlist_id, section_id, track_id, position, snap_artist, snap_title, snap_album, snap_position)
+       VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+  ).run(entryId, playlistId, unsorted, nextPosition(db, 'playlist_track', 'section_id', unsorted), snap.artist, snap.title, snap.album, snap.position);
+  touch(db, playlistId);
 }

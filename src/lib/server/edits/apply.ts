@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { applyAnnotation } from './annotations';
 import { applyFinding } from './findings';
+import { applyFolder } from './folders';
 import { applyPlaylist } from './playlists';
 import { factKey, factStamp, isNewer, recordFact, sweptFactKeys } from './facts';
 import { applied, refused, type ApplyDeps, type ApplyResult } from './result';
@@ -58,6 +59,12 @@ export function applyEdit(db: Database, entry: EditEntry, deps: ApplyDeps): Appl
         break;
       case 'finding.settle':
         result = applyFinding(db, body);
+        break;
+      case 'folder.create':
+      case 'folder.rename':
+      case 'folder.move':
+      case 'folder.delete':
+        result = applyFolder(db, body, meta, deps);
         break;
       default:
         result = applyPlaylist(db, body, meta, deps);

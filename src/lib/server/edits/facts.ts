@@ -32,6 +32,12 @@ export function factKey(body: EditBody): string | null {
     case 'crate.add':
     case 'crate.remove': return `crate:${body.playlistId}:${body.releaseId}`;
     case 'finding.settle': return `finding:${body.findingId}`;
+    case 'playlist.folder': return `playlist:${body.playlistId}:folder`;
+    case 'entry.addMissing': return `entry:${body.entryId}`;
+    case 'folder.create':
+    case 'folder.delete': return `folder:${body.folderId}`;
+    case 'folder.rename': return `folder:${body.folderId}:name`;
+    case 'folder.move': return `folder:${body.folderId}:parent`;
     case 'discogs.changed': return null;
   }
 }

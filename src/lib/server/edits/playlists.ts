@@ -3,11 +3,13 @@ import type { JournalMeta } from '$lib/server/backup/journal';
 import {
   addRelease, addTrack, createPlaylist, createSection, deletePlaylist, getPlaylist, isGigNow, isSmart,
   moveEntry, parseTarget, removeCrateEntry, removeEntry, renamePlaylist, renameSection, reorderSections, reorderTracks,
-  sectionOf, setPlaylistRule, setTargetMinutes, setVinylOnly, deleteSection,
+  sectionOf, setPlaylistRule, setTargetMinutes, setVinylOnly, deleteSection, addMissingEntry,
 } from '$lib/server/library/playlists';
 import { ulid } from 'ulid';
 import { validateRule } from '$lib/smartRule';
 import { recordFact } from './facts';
+import { journalPaths } from './folders';
+import { folderExists, setPlaylistFolder } from '$lib/server/library/playlistFolders';
 import { applied, missing, refused, type ApplyDeps, type ApplyResult } from './result';
 import type { PlaylistEdit } from './types';
 
@@ -168,6 +170,21 @@ export function applyPlaylist(db: Database, body: PlaylistEdit, meta: Meta, deps
         }
       }
       return applied({ added: res.added, sectionName: res.sectionName });
+    }
+    case 'playlist.folder': {
+      if (body.folderId && !folderExists(db, body.folderId)) return missing(`folder not found: ${body.folderId}`);
+      setPlaylistFolder(db, body.playlistId, body.folderId);
+      journalPaths(db, [body.playlistId], meta, deps);
+      return applied();
+    }
+    case 'entry.addMissing': {
+      if (smart) return refused(SMART, 409);
+      if (entryRow(db, body.playlistId, body.entryId)) return { status: 'stale', reason: 'entry already exists' };
+      const snap = { artist: body.artist, title: body.title, album: body.album, position: body.position };
+      addMissingEntry(db, body.playlistId, body.entryId, snap);
+      const unsorted = getPlaylist(db, body.playlistId)!.sections.find((s) => s.isUnsorted)!;
+      j(body.playlistId, { action: 'track-add', entryId: body.entryId, sectionId: unsorted.id, sectionName: unsorted.name, trackId: null, ...snap });
+      return applied({ added: true });
     }
     case 'entry.remove': {
       if (smart) return refused(SMART, 409);
