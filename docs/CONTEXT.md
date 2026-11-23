@@ -485,7 +485,8 @@ docs/
     - Picked playlists become edits: `playlist.create`, `entry.add`, and `entry.addMissing` for tracks Booth doesn't have (a missing row with the export's names, reconnected by relink).
     - Folders above them are created, or reused when imported before and still in Booth (`playlist_import` records source and source id → Booth id and date).
     - Tracks are matched through the `music` catalog entry, following a file onto Booth's copy. A track listed twice in one playlist comes in once.
-    - All or nothing: one transaction, and on failure the log gets a `delete` for every playlist the import created, so a restore can't resurrect it. It only adds.
+    - All or nothing: one transaction, and its playlist log lines are held until it commits, so a failed or interrupted import leaves nothing a restore could resurrect. It only adds. Imports reach the phone with the next full snapshot rather than as queued edits.
+    - Adding an entry reads that one row, not the whole playlist (crate checks only on gigs): it was quadratic, and a 4,578-track playlist would have frozen Booth for minutes (2,000 tracks: 16.6 s → 0.15 s).
     - Sources → Local, "Playlists from Apple Music": plain playlists ticked, smart ones and ones imported before unticked.
     - `scripts/probe-playlist-import.ts` imports into a scratch copy with a fake log; on Luke's library: 5 playlists, 2 folders, 152 tracks, 0 missing (2026-11-22).
   - **Not yet:** rekordbox playlists (the spec's step 3), and the folder tree on a stick (Sync to stick project).

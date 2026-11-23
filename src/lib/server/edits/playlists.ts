@@ -38,6 +38,17 @@ export function journalNewCrateRows(db: Database, playlistId: string, before: Se
   }
 }
 
+/** What the log needs about one entry, read on its own (not the whole playlist). */
+function entryLogged(db: Database, entryId: string): { sectionId: string; sectionName: string; snapshot: { artist: string; title: string; album: string | null; position: string | null } } {
+  const r = db
+    .prepare(
+      `SELECT pt.section_id AS sectionId, s.name AS sectionName, pt.snap_artist AS artist, pt.snap_title AS title, pt.snap_album AS album, pt.snap_position AS position
+         FROM playlist_track pt JOIN playlist_section s ON s.id = pt.section_id WHERE pt.id = ?`,
+    )
+    .get(entryId) as { sectionId: string; sectionName: string; artist: string; title: string; album: string | null; position: string | null };
+  return { sectionId: r.sectionId, sectionName: r.sectionName, snapshot: { artist: r.artist, title: r.title, album: r.album, position: r.position } };
+}
+
 const entryRow = (db: Database, playlistId: string, entryId: string) =>
   db.prepare(`SELECT id FROM playlist_track WHERE id = ? AND playlist_id = ?`).get(entryId, playlistId) as { id: string } | null;
 
@@ -156,12 +167,15 @@ export function applyPlaylist(db: Database, body: PlaylistEdit, meta: Meta, deps
       if (smart) return refused(SMART, 409);
       if (!db.prepare(`SELECT 1 FROM track WHERE id = ?`).get(body.trackId)) return missing(`track not found: ${body.trackId}`);
       if (body.sectionId && !sectionOf(db, body.playlistId, body.sectionId)) return missing(`section not found: ${body.sectionId}`);
-      const before = crateIds(db, body.playlistId);
+      // Only a gig can gain crate rows from an add; reading the whole playlist
+      // for every entry made big imports take minutes (review, 2026-11-22).
+      const gig = isGigNow(db, body.playlistId);
+      const before = gig ? crateIds(db, body.playlistId) : null;
       const res = addTrack(db, body.playlistId, body.trackId, body.sectionId ?? undefined, body.entryId);
       if (res.added) {
-        const e = getPlaylist(db, body.playlistId)!.sections.flatMap((s) => s.entries).find((x) => x.entryId === res.entryId)!;
+        const e = entryLogged(db, res.entryId);
         j(body.playlistId, { action: 'track-add', entryId: res.entryId, sectionId: e.sectionId, sectionName: res.sectionName, trackId: body.trackId, ...e.snapshot });
-        journalNewCrateRows(db, body.playlistId, before, meta, deps);
+        if (before) journalNewCrateRows(db, body.playlistId, before, meta, deps);
         // On a gig the add puts the record in the crate too. Stamp that fact, so
         // an older crate removal arriving later is stale rather than undoing it.
         const rel = (db.prepare(`SELECT release_id FROM track WHERE id = ?`).get(body.trackId) as { release_id: string | null }).release_id;
@@ -182,8 +196,8 @@ export function applyPlaylist(db: Database, body: PlaylistEdit, meta: Meta, deps
       if (entryRow(db, body.playlistId, body.entryId)) return { status: 'stale', reason: 'entry already exists' };
       const snap = { artist: body.artist, title: body.title, album: body.album, position: body.position };
       addMissingEntry(db, body.playlistId, body.entryId, snap);
-      const unsorted = getPlaylist(db, body.playlistId)!.sections.find((s) => s.isUnsorted)!;
-      j(body.playlistId, { action: 'track-add', entryId: body.entryId, sectionId: unsorted.id, sectionName: unsorted.name, trackId: null, ...snap });
+      const e = entryLogged(db, body.entryId);
+      j(body.playlistId, { action: 'track-add', entryId: body.entryId, sectionId: e.sectionId, sectionName: e.sectionName, trackId: null, ...snap });
       return applied({ added: true });
     }
     case 'entry.remove': {

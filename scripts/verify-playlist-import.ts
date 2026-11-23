@@ -65,17 +65,37 @@ const broken: SourcePlaylist[] = [
   { sourceId: 'N1', name: 'new one', parentId: null, kind: 'plain', entries: [e('K1', 'One')] },
   { sourceId: 'N2', name: '', parentId: null, kind: 'plain', entries: [] }, // no name: playlist.create refuses
 ];
+const logBefore = deps.log.journal.length;
 let err: unknown;
 try { importPlaylists(db, deps, 'music', broken, ['N1', 'N2'], resolve); } catch (x) { err = x; }
 assert(err instanceof ImportError, `refused, got ${err}`);
 const countAfter = { p: listPlaylists(db).length, f: listFolders(db).length, r: (db.prepare(`SELECT COUNT(*) AS n FROM playlist_import`).get() as { n: number }).n };
 assert(JSON.stringify(countAfter) === JSON.stringify(countBefore), `nothing left behind, ${JSON.stringify(countBefore)} → ${JSON.stringify(countAfter)}`);
-// Every playlist the log saw created but the database doesn't have must end with a delete, or a restore brings it back.
-const events = deps.log.journal.filter((x) => x.kind === 'playlist') as { id: string; body: { action: string } }[];
-for (const id of new Set(events.filter((x) => x.body.action === 'create').map((x) => x.id))) {
-  if (db.prepare(`SELECT 1 FROM playlist WHERE id = ?`).get(id)) continue;
-  assert(events.filter((x) => x.id === id).at(-1)!.body.action === 'delete', `the log closes ${id} with a delete`);
-}
+// The log is written only once the import has committed: a failed (or killed) import leaves no trace a restore could bring back.
+assert(deps.log.journal.length === logBefore, `no log lines from the failed import, got ${deps.log.journal.length - logBefore}`);
 console.log('ok failure leaves nothing');
+
+// --- 5. a stale link to a track that's gone reads as missing, not as a track (review I2) ----------
+{
+  const { musicTrackFor } = await import('../src/lib/server/library/playlistImport');
+  db.exec(`INSERT INTO audio_file (id, path, ownership, present) VALUES ('fx', '/m/x.m4a', 'in_place', 1)`);
+  db.exec(`INSERT INTO catalog_entry (catalog, catalog_id, file_id, location, seen_at) VALUES ('music', 'PIDX', 'fx', '/m/x.m4a', 'now')`);
+  db.exec(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', 'no-such-track', 'local', 'fx', 'file_path')`);
+  assert(musicTrackFor(db)('PIDX') === null, 'a link to a deleted track resolves to nothing');
+  console.log('ok stale link');
+}
+
+// --- 6. a very large playlist imports in reasonable time (review I1: it re-read the playlist per entry) ---
+{
+  const ins = db.prepare(`INSERT INTO track (id, title, artist_id) VALUES (?, ?, 'ar')`);
+  db.transaction(() => { for (let i = 0; i < 2000; i++) ins.run(`big${i}`, `Big ${i}`); })();
+  const big: SourcePlaylist[] = [{ sourceId: 'BIG', name: 'uncategorized', parentId: null, kind: 'smart', entries: Array.from({ length: 2000 }, (_, i) => e(`B${i}`, `Big ${i}`)) }];
+  const t0 = performance.now();
+  const r = importPlaylists(db, deps, 'music', big, ['BIG'], (k) => (k.startsWith('B') ? `big${k.slice(1)}` : null));
+  const ms = performance.now() - t0;
+  assert(r.tracks === 2000, `all in, got ${JSON.stringify(r)}`);
+  assert(ms < 3000, `2,000 tracks in under 3 s, took ${Math.round(ms)} ms`);
+  console.log(`ok large import (${Math.round(ms)} ms)`);
+}
 
 console.log('PASS verify-playlist-import');

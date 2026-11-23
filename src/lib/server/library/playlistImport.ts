@@ -10,12 +10,14 @@ import { folderExists } from './playlistFolders';
  * Importing playlists from another app, once. Picked playlists come in as
  * plain Booth playlists (a smart one as the tracks it holds now), inside the
  * folders above them, which are created as needed or reused when imported
- * before and still in Booth. Every change is an edit, so it is journalled and
- * reaches the cloud like a hand edit. It only ever adds.
+ * before and still in Booth. Every change is an edit, so it is journalled like a hand edit. It only ever adds.
  *
- * All or nothing: the edits run in one transaction, and if any is refused the
- * transaction is rolled back and the playlist log gets a delete for every
- * playlist the import had created, so a restore never resurrects it.
+ * All or nothing: the edits run in one transaction, and the playlist log
+ * lines they produce are held until it commits. An import that fails, or a
+ * Booth that's quit mid-import, leaves nothing in the database or the log,
+ * so a restore can't bring back a playlist that never arrived. Imports reach
+ * the phone with the next full snapshot, not as queued edits: a few thousand
+ * entries would flood the outbox.
  */
 export class ImportError extends Error {}
 
@@ -27,6 +29,8 @@ export function musicTrackFor(db: Database): (persistentId: string) => string | 
     `SELECT sl.entity_id FROM catalog_entry ce
        LEFT JOIN audio_file c ON c.copy_of = ce.file_id
        JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id IN (ce.file_id, c.id)
+       -- A link can outlive its track (links have no foreign key): such an entry is missing, not a track.
+       JOIN track t ON t.id = sl.entity_id
       WHERE ce.catalog = 'music' AND ce.catalog_id = ? LIMIT 1`,
   );
   return (id) => (q.get(id) as { entity_id: string } | null)?.entity_id ?? null;
@@ -50,10 +54,12 @@ export function importState(db: Database, source: string, items: SourcePlaylist[
 export function importPlaylists(db: Database, deps: ApplyDeps, source: string, items: SourcePlaylist[], pick: string[], resolve: (key: string) => string | null): ImportSummary {
   const byId = new Map(items.map((i) => [i.sourceId, i]));
   const summary: ImportSummary = { playlists: 0, folders: 0, tracks: 0, missing: 0, duplicates: 0 };
-  const created: string[] = [];
   const at = new Date().toISOString();
+  // Log lines wait for the commit (see above).
+  const held: (() => void)[] = [];
+  const holding: ApplyDeps = { ...deps, journal: { ...deps.journal, playlist: (...a) => { held.push(() => deps.journal.playlist(...a)); } } };
   const apply = (body: EditBody) => {
-    const r = applyEdit(db, { at, origin: 'desktop', body }, deps);
+    const r = applyEdit(db, { at, origin: 'desktop', body }, holding);
     if (r.status !== 'applied') throw new ImportError(`${body.type}: ${r.reason ?? r.status}`);
     return r;
   };
@@ -87,7 +93,6 @@ export function importPlaylists(db: Database, deps: ApplyDeps, source: string, i
         const folderId = folderFor(it.parentId);
         const playlistId = ulid();
         apply({ type: 'playlist.create', playlistId, unsortedId: ulid(), name: it.name, targetMinutes: null, rule: null });
-        created.push(playlistId);
         if (folderId) apply({ type: 'playlist.folder', playlistId, folderId });
         const seen = new Set<string>();
         for (const e of it.entries) {
@@ -107,9 +112,8 @@ export function importPlaylists(db: Database, deps: ApplyDeps, source: string, i
       }
     })();
   } catch (e) {
-    // Rolled back in the database; the log is a file, so close what it recorded.
-    for (const id of created) deps.journal.playlist(db, id, { action: 'delete' }, { at: new Date().toISOString(), origin: 'desktop' });
     throw e instanceof ImportError ? e : new ImportError(e instanceof Error ? e.message : String(e));
   }
+  for (const write of held) write();
   return summary;
 }
