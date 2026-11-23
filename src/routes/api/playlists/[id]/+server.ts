@@ -18,7 +18,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
   if (target === 'invalid') throw error(400, 'targetMinutes must be a positive integer or null');
   if (body.vinylOnly !== undefined && typeof body.vinylOnly !== 'boolean') throw error(400, 'vinylOnly must be a boolean');
   const vinylOnly: boolean | undefined = body.vinylOnly;
-  if (name === undefined && target === undefined && vinylOnly === undefined) throw error(400, 'name, targetMinutes or vinylOnly required');
+  if (name === undefined && target === undefined && vinylOnly === undefined && body.folderId === undefined) throw error(400, 'name, targetMinutes, vinylOnly or folderId required');
   // A smart playlist can be renamed, but a set length would make it a gig.
   if (target !== undefined || vinylOnly !== undefined) refuseSmart(params.id);
   if (name !== undefined) {
@@ -27,6 +27,10 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
   }
   if (target !== undefined) applyLocal(db, { type: 'playlist.target', playlistId: params.id, minutes: target });
   if (vinylOnly !== undefined) applyLocal(db, { type: 'playlist.vinylOnly', playlistId: params.id, on: vinylOnly });
+  if (body.folderId !== undefined) {
+    if (body.folderId !== null && typeof body.folderId !== 'string') throw error(400, 'folderId must be a folder id or null');
+    applyLocal(db, { type: 'playlist.folder', playlistId: params.id, folderId: body.folderId });
+  }
   const after = getPlaylist(db, params.id)!;
   return json({ id: after.id, name: after.name, targetMinutes: after.targetMinutes, vinylOnly: after.vinylOnly });
 };

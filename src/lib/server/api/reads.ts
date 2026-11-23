@@ -1,3 +1,4 @@
+import { listFolders } from '$lib/server/library/playlistFolders';
 import type { Database } from 'bun:sqlite';
 import { parseGenreFilter } from '$lib/genreFilter';
 import { listOpenFindings, openFindingCount } from '$lib/server/library/findings';
@@ -133,7 +134,7 @@ export function readGenres(db: Database): ReadResult {
 }
 
 export function readPlaylists(db: Database): ReadResult {
-  return ok({ items: listPlaylists(db) });
+  return ok({ items: listPlaylists(db), folders: listFolders(db) });
 }
 
 export function readPlaylistDetail(db: Database, id: string): ReadResult {

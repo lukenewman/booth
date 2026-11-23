@@ -7,7 +7,12 @@ export interface PlaylistSummary {
   targetMinutes: number | null;
   /** Set for a smart playlist — its tracks are evaluated from this rule. */
   rule?: SmartRule | null;
+  /** The folder it sits in, or null at the top level. */
+  folderId: string | null;
 }
+
+/** A playlist folder, as the server lists it. */
+export interface PlaylistFolder { id: string; name: string; parentId: string | null }
 
 export interface PlaylistTrack {
   id: string;
@@ -43,6 +48,7 @@ export interface PlaylistDetail {
 
 class PlaylistsStore {
   items = $state<PlaylistSummary[]>([]);
+  folders = $state<PlaylistFolder[]>([]);
   openPlaylist = $state<PlaylistDetail | null>(null);
   // A track removal awaiting confirmation. Both the row × button and the
   // global Delete key set this; the confirm modal in PlaylistView reads it.
@@ -54,6 +60,7 @@ class PlaylistsStore {
       if (!res.ok) return;
       const data = (await res.json()) as { items: PlaylistSummary[] };
       this.items = data.items ?? [];
+      this.folders = (data as { folders?: PlaylistFolder[] }).folders ?? [];
     } catch {
       // silent — rail just won't show playlists
     }
@@ -89,6 +96,16 @@ class PlaylistsStore {
       if (seq === this.loadSeq) this.openPlaylist = null;
     }
   }
+
+  async createFolder(name: string, parentId: string | null = null) {
+    const res = await this.send('POST', '/api/playlists/folders', { name, parentId });
+    await this.loadList();
+    return res.ok ? ((await res.json()) as PlaylistFolder) : null;
+  }
+  async renameFolder(id: string, name: string) { await this.send('PATCH', `/api/playlists/folders/${id}`, { name }); await this.loadList(); }
+  async moveFolder(id: string, parentId: string | null) { await this.send('PATCH', `/api/playlists/folders/${id}`, { parentId }); await this.loadList(); }
+  async deleteFolder(id: string) { await this.send('DELETE', `/api/playlists/folders/${id}`); await this.loadList(); }
+  async setPlaylistFolder(playlistId: string, folderId: string | null) { await this.send('PATCH', `/api/playlists/${playlistId}`, { folderId }); await this.loadList(); }
 
   async create(name: string): Promise<PlaylistSummary | null> {
     const res = await fetch('/api/playlists', {
