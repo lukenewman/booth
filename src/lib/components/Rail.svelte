@@ -2,6 +2,7 @@
   import type { NavValue } from '$lib/stores/explorerState.svelte';
   import PlaylistCover from './PlaylistCover.svelte';
   import { parseLength } from '$lib/gig';
+  import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
 
   interface SourceWithState {
     id: string;
@@ -34,18 +35,30 @@
     onCreateGig,
     onAddReleaseToPlaylist,
     onCreateSmartPlaylist,
+    folders = [],
+    onCreateFolder,
+    onRenameFolder,
+    onDeleteFolder,
+    onMovePlaylist,
+    onMoveFolder,
   }: {
     nav: NavValue;
     entity: 'releases' | 'tracks' | 'artists';
     sources: SourceWithState[];
     counts: Counts;
-    playlists?: { id: string; name: string; trackCount: number; coverUrl: string | null; mosaic: string[]; isGig?: boolean; rule?: unknown }[];
+    playlists?: { id: string; name: string; trackCount: number; coverUrl: string | null; mosaic: string[]; isGig?: boolean; rule?: unknown; folderId?: string | null }[];
     onSelect?: (nav: NavValue) => void;
     onCreatePlaylist?: (name: string) => void;
     onAddTrackToPlaylist?: (playlistId: string, trackId: string) => void;
     onCreateGig?: (name: string, targetMinutes: number) => void;
     onAddReleaseToPlaylist?: (playlistId: string, releaseId: string) => void;
     onCreateSmartPlaylist?: (name: string) => void;
+    folders?: PlaylistFolder[];
+    onCreateFolder?: (name: string) => void;
+    onRenameFolder?: (id: string, name: string) => void;
+    onDeleteFolder?: (id: string) => void;
+    onMovePlaylist?: (playlistId: string, folderId: string | null) => void;
+    onMoveFolder?: (folderId: string, parentId: string | null) => void;
   } = $props();
 
   const allCount = $derived(
@@ -80,10 +93,45 @@
 
   function submitNewPlaylist() {
     const name = newName.trim();
-    if (name) (creatingSmart ? onCreateSmartPlaylist : onCreatePlaylist)?.(name);
+    if (name) (creatingFolder ? onCreateFolder : creatingSmart ? onCreateSmartPlaylist : onCreatePlaylist)?.(name);
     newName = '';
     creating = false;
     creatingSmart = false;
+    creatingFolder = false;
+  }
+
+  // Folders: open or closed per browser; dragging a playlist or folder onto a
+  // folder moves it there, onto a section label moves it to the top level.
+  let creatingFolder = $state(false);
+  const FOLDERS_KEY = 'booth.rail.folders';
+  let closed = $state<Record<string, boolean>>((() => { try { return JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? '{}') ?? {}; } catch { return {}; } })());
+  function toggleFolder(id: string) {
+    closed = { ...closed, [id]: !closed[id] };
+    try { localStorage.setItem(FOLDERS_KEY, JSON.stringify(closed)); } catch { /* per-browser nicety only */ }
+  }
+  let folderMenu = $state<string | null>(null);
+  let folderMode = $state<'menu' | 'rename' | 'delete'>('menu');
+  let renameValue = $state('');
+  const PLAYLIST_DRAG = 'application/x-booth-playlist';
+  const FOLDER_DRAG = 'application/x-booth-folder';
+  const isMoveDrag = (e: DragEvent) => !!e.dataTransfer && (e.dataTransfer.types.includes(PLAYLIST_DRAG) || e.dataTransfer.types.includes(FOLDER_DRAG));
+  function onMoveDrop(e: DragEvent, folderId: string | null) {
+    if (!isMoveDrag(e)) return;
+    e.preventDefault();
+    dropTargetId = null;
+    const playlistId = e.dataTransfer?.getData(PLAYLIST_DRAG);
+    if (playlistId) { onMovePlaylist?.(playlistId, folderId); return; }
+    const moving = e.dataTransfer?.getData(FOLDER_DRAG);
+    if (moving && moving !== folderId) onMoveFolder?.(moving, folderId);
+  }
+  function openFolderMenu(id: string) {
+    folderMenu = folderMenu === id ? null : id;
+    folderMode = 'menu';
+  }
+  function submitRename(id: string) {
+    const name = renameValue.trim();
+    if (name) onRenameFolder?.(id, name);
+    folderMenu = null;
   }
 
   function onPlaylistDrop(e: DragEvent, playlistId: string) {
@@ -126,6 +174,49 @@
     else if (e.key === 'Escape') cancelGig();
   }
 </script>
+
+{#snippet treeNode(node: TreeNode<(typeof playlists)[number]>, depth: number)}
+  {#if node.kind === 'playlist'}
+    <div class="tree-row" style:padding-left="{depth * 12}px" draggable="true" role="listitem"
+      ondragstart={(e) => e.dataTransfer?.setData(PLAYLIST_DRAG, node.playlist.id)}>
+      {@render playlistItem(node.playlist)}
+    </div>
+  {:else}
+    {@const f = node.folder}
+    <div class="tree-row folder-row" style:padding-left="{depth * 12}px" draggable="true" role="listitem"
+      ondragstart={(e) => e.dataTransfer?.setData(FOLDER_DRAG, f.id)}
+      ondragover={(e) => { if (isMoveDrag(e)) { e.preventDefault(); dropTargetId = f.id; } }}
+      ondragleave={() => { if (dropTargetId === f.id) dropTargetId = null; }}
+      ondrop={(e) => onMoveDrop(e, f.id)}>
+      <button class="item folder" class:drop-target={dropTargetId === f.id} aria-expanded={!closed[f.id]} onclick={() => toggleFolder(f.id)}>
+        <span class="tri" aria-hidden="true">{closed[f.id] ? '▸' : '▾'}</span><span class="pname">{f.name}</span>
+      </button>
+      <button class="folder-more" aria-label="Folder actions" onclick={() => openFolderMenu(f.id)}>⋯</button>
+    </div>
+    {#if folderMenu === f.id}
+      <div class="folder-menu" style:padding-left="{depth * 12 + 16}px">
+        {#if folderMode === 'rename'}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input class="new-playlist" bind:value={renameValue} autofocus
+            onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter') submitRename(f.id); else if (e.key === 'Escape') folderMenu = null; }}
+            onblur={() => submitRename(f.id)} />
+        {:else if folderMode === 'delete'}
+          <span>Delete the folder? Its playlists move up a level.</span>
+          <button class="link" onclick={() => { onDeleteFolder?.(f.id); folderMenu = null; }}>delete</button>
+          <button class="link" onclick={() => (folderMenu = null)}>cancel</button>
+        {:else}
+          <button class="link" onclick={() => { folderMode = 'rename'; renameValue = f.name; }}>rename</button>
+          <button class="link" onclick={() => (folderMode = 'delete')}>delete</button>
+        {/if}
+      </div>
+    {/if}
+    {#if !closed[f.id]}
+      {#each node.children as child (child.kind === 'folder' ? child.folder.id : child.playlist.id)}
+        {@render treeNode(child, depth + 1)}
+      {/each}
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet playlistItem(p: (typeof playlists)[number])}
   <button
@@ -196,20 +287,20 @@
   </div>
 
   <div class="section">
-    <div class="label">Playlists</div>
-    {#each plainPlaylists as p (p.id)}
-      {@render playlistItem(p)}
+    <div class="label" role="listitem" ondragover={(e) => { if (isMoveDrag(e)) e.preventDefault(); }} ondrop={(e) => onMoveDrop(e, null)}>Playlists</div>
+    {#each buildTree(folders, plainPlaylists.map((p) => ({ ...p, folderId: p.folderId ?? null })), true) as node (node.kind === 'folder' ? node.folder.id : node.playlist.id)}
+      {@render treeNode(node, 0)}
     {/each}
     {#if creating}
       <!-- svelte-ignore a11y_autofocus -->
       <input
         class="new-playlist"
         bind:value={newName}
-        placeholder={creatingSmart ? 'Smart playlist name…' : 'Playlist name…'}
+        placeholder={creatingFolder ? 'Folder name…' : creatingSmart ? 'Smart playlist name…' : 'Playlist name…'}
         autofocus
         onkeydown={(e) => {
           if (e.key === 'Enter') submitNewPlaylist();
-          else if (e.key === 'Escape') { e.stopPropagation(); newName = ''; creating = false; creatingSmart = false; }
+          else if (e.key === 'Escape') { e.stopPropagation(); newName = ''; creating = false; creatingSmart = false; creatingFolder = false; }
         }}
         onblur={submitNewPlaylist}
       />
@@ -218,15 +309,18 @@
       {#if onCreateSmartPlaylist}
         <button class="new-btn" onclick={() => { creatingSmart = true; creating = true; }}>＋ New smart playlist</button>
       {/if}
+      {#if onCreateFolder}
+        <button class="new-btn" onclick={() => { creatingFolder = true; creating = true; }}>＋ New folder</button>
+      {/if}
     {/if}
   </div>
 
   <!-- Gigs get their own section. Gig-ness is derived (a crate, a second
        section or a set length), so a playlist that gains one moves here. -->
   <div class="section">
-    <div class="label">Gigs</div>
-    {#each gigs as p (p.id)}
-      {@render playlistItem(p)}
+    <div class="label" role="listitem" ondragover={(e) => { if (isMoveDrag(e)) e.preventDefault(); }} ondrop={(e) => onMoveDrop(e, null)}>Gigs</div>
+    {#each buildTree(folders, gigs.map((p) => ({ ...p, folderId: p.folderId ?? null })), false) as node (node.kind === 'folder' ? node.folder.id : node.playlist.id)}
+      {@render treeNode(node, 0)}
     {/each}
     {#if creatingGig}
       <!-- Blur only submits when focus leaves the whole form, so tabbing from
@@ -285,6 +379,14 @@
 
 <style>
   .smart { color: var(--accent); margin-right: 5px; font-size: 10px; }
+  .tree-row { display: block; }
+  .folder-row { display: flex; align-items: center; }
+  .folder-row .item { flex: 1; min-width: 0; }
+  .tri { color: var(--text-subtle); font-size: 10px; width: 10px; }
+  .folder-more { background: none; border: 0; color: var(--text-subtle); cursor: pointer; padding: 0 12px 0 4px; font-size: 13px; opacity: 0; }
+  .folder-row:hover .folder-more, .folder-more:focus-visible { opacity: 1; }
+  .folder-menu { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); padding: 2px 16px 6px; }
+  .link { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
   .rail {
     border-right: 1px solid var(--border);
     padding: 14px 0;

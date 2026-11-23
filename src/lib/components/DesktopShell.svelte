@@ -158,6 +158,12 @@ import RecordingPill from './RecordingPill.svelte';
       const created = await playlists.createGig(name, minutes);
       if (created) explorerState.setNav({ section: 'playlist', item: created.id });
     }}
+    folders={playlists.folders}
+    onCreateFolder={(name) => playlists.createFolder(name)}
+    onRenameFolder={(id, name) => playlists.renameFolder(id, name)}
+    onDeleteFolder={(id) => playlists.deleteFolder(id)}
+    onMovePlaylist={(playlistId, folderId) => playlists.setPlaylistFolder(playlistId, folderId)}
+    onMoveFolder={(folderId, parentId) => playlists.moveFolder(folderId, parentId)}
     onCreateSmartPlaylist={async (name) => {
       const created = await playlists.createSmart(name, {});
       if (created) explorerState.setNav({ section: 'playlist', item: created.id });

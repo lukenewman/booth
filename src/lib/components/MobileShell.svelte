@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { buildTree, type TreeNode } from '$lib/playlistTree';
+  import type { PlaylistSummary } from '$lib/stores/playlists.svelte';
   import ReleaseGrid from './ReleaseGrid.svelte';
   import TrackList from './TrackList.svelte';
   import ArtistList from './ArtistList.svelte';
@@ -116,7 +118,30 @@
 
   const showBack = $derived(detailOpen || playlistOpen);
   const entities: Array<'releases' | 'tracks' | 'artists'> = ['releases', 'tracks', 'artists'];
+  // Playlist folders on the phone: open unless closed here.
+  let plClosed = $state<Record<string, boolean>>({});
 </script>
+
+{#snippet plNode(node: TreeNode<PlaylistSummary>, depth: number)}
+  {#if node.kind === 'playlist'}
+    {@const p = node.playlist}
+    <button class="pl-row" style:padding-left="{12 + depth * 16}px" onclick={() => explorerState.setNav({ section: 'playlist', item: p.id })}>
+      <PlaylistCover coverUrl={p.coverUrl} mosaic={p.mosaic} size={44} />
+      <span class="pl-name">{p.name}</span>
+      <span class="pl-count">{p.trackCount}</span>
+    </button>
+  {:else}
+    <button class="pl-folder" style:padding-left="{12 + depth * 16}px" aria-expanded={!plClosed[node.folder.id]}
+      onclick={() => (plClosed = { ...plClosed, [node.folder.id]: !plClosed[node.folder.id] })}>
+      <span aria-hidden="true">{plClosed[node.folder.id] ? '▸' : '▾'}</span> {node.folder.name}
+    </button>
+    {#if !plClosed[node.folder.id]}
+      {#each node.children as child (child.kind === 'folder' ? child.folder.id : child.playlist.id)}
+        {@render plNode(child, depth + 1)}
+      {/each}
+    {/if}
+  {/if}
+{/snippet}
 
 <!-- The cloud has no music files: no player there. -->
 {#if !CLOUD}<Player />{/if}
@@ -281,12 +306,8 @@
           {#if group.items.length}
             <div class="pl-group">{group.label}</div>
             <div class="pl-list">
-              {#each group.items as p (p.id)}
-                <button class="pl-row" onclick={() => explorerState.setNav({ section: 'playlist', item: p.id })}>
-                  <PlaylistCover coverUrl={p.coverUrl} mosaic={p.mosaic} size={44} />
-                  <span class="pl-name">{p.name}</span>
-                  <span class="pl-count">{p.trackCount}</span>
-                </button>
+              {#each buildTree(playlists.folders, group.items, group.label === 'Playlists') as node (node.kind === 'folder' ? node.folder.id : node.playlist.id)}
+                {@render plNode(node, 0)}
               {/each}
             </div>
           {/if}
@@ -335,6 +356,7 @@
 </div>
 
 <style>
+  .pl-folder { display: flex; gap: 6px; align-items: center; width: 100%; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 600; padding-top: 10px; padding-bottom: 4px; text-align: left; cursor: pointer; }
   .drill-back {
     display: block;
     width: 100%;

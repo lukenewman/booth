@@ -1,6 +1,7 @@
 <script lang="ts">
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import { folderLabel } from '$lib/playlistTree';
   import { dropMessage } from '$lib/dropMessage';
 
   let {
@@ -30,7 +31,7 @@
 
   const matches = $derived(
     // A smart playlist's tracks come from its rule, so it can't be added to.
-    playlists.items.filter((p) => !p.rule && p.name.toLowerCase().includes(filter.trim().toLowerCase())),
+    playlists.items.filter((p) => !p.rule && `${folderLabel(playlists.folders, p.folderId)} ${p.name}`.toLowerCase().includes(filter.trim().toLowerCase())),
   );
   // Row 0 is always the "create" row; playlist rows follow.
   const rowCount = $derived(matches.length + 1);
@@ -82,7 +83,7 @@
       </button>
       {#each matches as p, i (p.id)}
         <button class="opt" class:active={highlight === i + 1} onclick={() => choose(i + 1)}>
-          <span>{p.name}</span>
+          <span>{#if p.folderId}<span class="folder">{folderLabel(playlists.folders, p.folderId)} › </span>{/if}{p.name}</span>
           <span class="count">{p.trackCount}</span>
         </button>
       {/each}
@@ -91,6 +92,7 @@
 </div>
 
 <style>
+  .folder { color: var(--text-subtle); }
   .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 150; }
   .panel { background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 14px; min-width: 320px; max-width: 420px; }
   .title { font-size: 12px; color: var(--text-subtle); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px; font-weight: 600; }
