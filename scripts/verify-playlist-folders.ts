@@ -10,7 +10,7 @@ import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { createPlaylist, listPlaylists } from '../src/lib/server/library/playlists';
 import {
-  createFolder, deleteFolder, ensureFolderPath, folderPath, isWithin, listFolders, moveFolder, playlistsUnder, renameFolder, setPlaylistFolder,
+  createFolder, deleteFolder, ensureFolderPath, restorePlaylistFolder, folderPath, isWithin, listFolders, moveFolder, playlistsUnder, renameFolder, setPlaylistFolder,
 } from '../src/lib/server/library/playlistFolders';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
@@ -57,5 +57,16 @@ assert(id && JSON.stringify(folderPath(db, id)) === JSON.stringify(['crates', 'o
 assert(ensureFolderPath(db, ['crates', 'old usb']) === id, 'finds it the second time');
 assert(ensureFolderPath(db, []) === null, 'an empty path is the top level');
 console.log('ok ensureFolderPath');
+
+// --- restore puts a playlist back in its folder, by names, and leaves a placed one alone ---
+{
+  const p = createPlaylist(db, 'restored');
+  assert(restorePlaylistFolder(db, p.id, ['crates', 'old usb', 'new']) === true, 'placed');
+  const placed = byId().get(p.id)!.folderId!;
+  assert(JSON.stringify(folderPath(db, placed)) === JSON.stringify(['crates', 'old usb', 'new']), 'into the named chain, reusing what exists');
+  assert(restorePlaylistFolder(db, p.id, ['elsewhere']) === false && byId().get(p.id)!.folderId === placed, 'a playlist already in a folder is left alone');
+  assert(restorePlaylistFolder(db, createPlaylist(db, 'top').id, []) === false, 'an empty path changes nothing');
+  console.log('ok restore');
+}
 
 console.log('PASS verify-playlist-folders');

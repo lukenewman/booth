@@ -93,3 +93,11 @@ export function ensureFolderPath(db: Database, path: string[]): string | null {
   }
   return parent;
 }
+/** Restore: put a playlist that sits nowhere into the folder chain these names describe. Additive, like every restore. */
+export function restorePlaylistFolder(db: Database, playlistId: string, path: string[] | undefined): boolean {
+  if (!path?.length) return false;
+  const row = db.prepare(`SELECT folder_id FROM playlist WHERE id = ?`).get(playlistId) as { folder_id: string | null } | null;
+  if (!row || row.folder_id) return false;
+  setPlaylistFolder(db, playlistId, ensureFolderPath(db, path));
+  return true;
+}

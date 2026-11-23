@@ -13,6 +13,7 @@ import { Database } from 'bun:sqlite';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readPlaylistEvents, replayPlaylistEvents } from '../src/lib/server/backup/playlistJournal';
+import { restorePlaylistFolder } from '../src/lib/server/library/playlistFolders';
 import { matchKey as k } from '../src/lib/server/library/relink';
 
 const args = process.argv.slice(2);
@@ -49,6 +50,10 @@ const tx = db.transaction(() => {
     } else if (p.rule && !(db.prepare(`SELECT rule FROM playlist WHERE id = ?`).get(p.id) as { rule: string | null }).rule) {
       plan.push(`restore rule on "${p.name}"`);
       db.prepare(`UPDATE playlist SET rule = ? WHERE id = ?`).run(JSON.stringify(p.rule), p.id);
+    }
+    if (p.folderPath?.length && !(db.prepare(`SELECT folder_id FROM playlist WHERE id = ?`).get(p.id) as { folder_id: string | null } | null)?.folder_id) {
+      plan.push(`  "${p.name}": into folder ${p.folderPath.join(' › ')}`);
+      restorePlaylistFolder(db, p.id, p.folderPath);
     }
     p.sections.forEach((s, si) => {
       if (exists('playlist_section', s.id)) return;
