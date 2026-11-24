@@ -246,7 +246,7 @@
     <span class="caption">Sync history</span>
   </div>
 
-  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><PlaylistImportPanel /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{:catch}<p class="cloud-panel-failed" role="alert">The Booth Cloud panel didn’t load. Reload the page to try again.</p>{/await}<TakeoverPanel />{/if}
+  {#if sourceId === 'local'}<BandcampPanel /><RekordboxPanel onConnected={() => void load()} /><FolderSourcesPanel onChanged={() => void load()} /><PlaylistImportPanel /><PlaylistImportPanel source="rekordbox" app="rekordbox" /><BackupPanel />{#await cloudPanel then m}{#if m}<m.default />{/if}{:catch}<p class="cloud-panel-failed" role="alert">The Booth Cloud panel didn’t load. Reload the page to try again.</p>{/await}<TakeoverPanel />{/if}
 
   {#snippet runRow(run: SyncRun)}
     {@const stale = staleLabel(run)}

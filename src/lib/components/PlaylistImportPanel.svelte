@@ -1,10 +1,21 @@
 <script lang="ts">
   /**
-   * Importing playlists from Apple Music, in Sources → Local: the library's
-   * playlists and folders with checkboxes (plain ones ticked, smart ones and
-   * ones imported before unticked), then a one-time import into Booth.
+   * Importing playlists from Apple Music or rekordbox, in Sources → Local: the
+   * app's playlists and folders with checkboxes (plain ones ticked, smart ones
+   * and ones imported before unticked), then a one-time import into Booth.
+   * The rekordbox panel shows only when rekordbox is connected.
    */
+  import { onMount } from 'svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
+
+  let { source = 'music', app = 'Apple Music' }: { source?: 'music' | 'rekordbox'; app?: string } = $props();
+  const api = $derived(`/api/playlists/import/${source}`);
+  // Apple Music is always offered; rekordbox only once it's connected.
+  let probed = $state<boolean | null>(null);
+  const shown = $derived(source === 'music' || probed === true);
+  onMount(() => {
+    if (source !== 'music') fetch(`${api}?probe=1`).then((r) => r.json()).then((b) => (probed = !!b.connected)).catch(() => {});
+  });
 
   interface Item { sourceId: string; name: string; parentId: string | null; kind: 'folder' | 'plain' | 'smart'; count: number; importedAt: string | null; stillInBooth: boolean }
   interface Summary { playlists: number; folders: number; tracks: number; missing: number; duplicates: number }
@@ -18,9 +29,9 @@
   async function open() {
     problem = null; summary = null; busy = true;
     try {
-      const res = await fetch('/api/playlists/import/music');
+      const res = await fetch(api);
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) { problem = body.message ?? 'Booth couldn’t read your Apple Music playlists.'; return; }
+      if (!res.ok) { problem = body.message ?? `Booth couldn’t read your ${app} playlists.`; return; }
       items = body.items as Item[];
       picked = Object.fromEntries(items.filter((i) => i.kind === 'plain' && !i.importedAt).map((i) => [i.sourceId, true]));
     } finally { busy = false; }
@@ -40,7 +51,7 @@
   async function runImport() {
     busy = true; problem = null;
     try {
-      const res = await fetch('/api/playlists/import/music', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pick: chosen }) });
+      const res = await fetch(api, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pick: chosen }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { problem = body.message ?? 'The import didn’t work, and nothing was added.'; return; }
       summary = body as Summary;
@@ -66,10 +77,11 @@
   {/if}
 {/snippet}
 
+{#if shown}
 <section class="import">
-  <div class="line"><span class="label">playlists from apple music</span></div>
+  <div class="line"><span class="label">playlists from {app}</span></div>
   {#if items}
-    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; Apple Music isn’t changed.</p>
+    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.</p>
     <div class="tree">
       {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
     </div>
@@ -83,10 +95,11 @@
         {#if summary.missing}{summary.missing} track{summary.missing === 1 ? '' : 's'} Booth doesn’t have {summary.missing === 1 ? 'is' : 'are'} kept as missing; add {summary.missing === 1 ? 'its' : 'their'} folder in Sources to connect {summary.missing === 1 ? 'it' : 'them'}.{/if}
         {#if summary.duplicates}{summary.duplicates} duplicate entr{summary.duplicates === 1 ? 'y' : 'ies'} left out.{/if}</p>
     {/if}
-    <button class="link" disabled={busy} onclick={open}>{busy ? 'Reading your Apple Music library…' : 'Import playlists…'}</button>
+    <button class="link" disabled={busy} onclick={open}>{busy ? `Reading your ${app} library…` : 'Import playlists…'}</button>
   {/if}
   {#if problem}<p class="problem">{problem}</p>{/if}
 </section>
+{/if}
 
 <style>
   .import { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); font-size: 12px; display: grid; gap: 6px; }
