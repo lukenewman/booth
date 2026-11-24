@@ -17,7 +17,7 @@ const unescape = (s: string) =>
 		e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : (ENTITIES[e] ?? m)
 	);
 
-function attrs(tag: string): Record<string, string> {
+export function attrs(tag: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	for (const m of tag.matchAll(/(\w+)="([^"]*)"/g)) out[m[1]] = unescape(m[2]);
 	return out;
@@ -81,7 +81,7 @@ export interface RekordboxTrack {
 	dateAdded: string | null;
 }
 
-function decodedPath(location: string): string | null {
+export function decodedPath(location: string): string | null {
 	const m = /^file:\/\/(?:localhost)?(\/.*)$/.exec(location);
 	if (!m) return null;
 	try {
