@@ -87,7 +87,7 @@ From the collection export Booth already imports:
 
 1. **Playlist folders:** storage, the playlist log and restore, the server routes, the sidebar, phone and picker, the stick writer's tree.
 2. **Reading Music.app playlists, and the import:** the reader, the record of imports, the import screen on the Apple Music panel, the summary.
-3. **Reading rekordbox playlists:** the reader and the import screen on the rekordbox panel.
+3. **Reading rekordbox playlists:** the reader and the import screen on the rekordbox panel. *Done 2026-11-24*, with steps 1 and 2 (2026-11-22).
 
 Each step ships usable on its own.
 
