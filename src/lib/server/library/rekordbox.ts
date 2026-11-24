@@ -41,27 +41,41 @@ function factsOf(t: RekordboxTrack): Record<string, unknown> {
   return facts;
 }
 
-export function importRekordbox(db: Database, xmlPath: string, tracks: RekordboxTrack[]): RekordboxImportSummary {
-  const trackByPath = new Map<string, string>();
+/**
+ * File path (NFC) → Booth track, the way rekordbox names files: a file read in
+ * place, Booth's copy, the original of a copy, and a handed-over original's old
+ * path. Shared by the rekordbox import (cues, grids) and its playlist import.
+ * A link to a track that's gone doesn't match (links have no foreign key).
+ */
+export function trackIdsByPath(db: Database): Map<string, string> {
+  const out = new Map<string, string>();
   for (const r of db
     .prepare(
       `SELECT f.path, sl.entity_id FROM audio_file f
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id
+         JOIN track t ON t.id = sl.entity_id
         WHERE f.excluded = 0
        UNION ALL
        -- rekordbox still names the original of a release Booth took over.
        SELECT o.path, sl.entity_id FROM audio_file o
          JOIN audio_file c ON c.copy_of = o.id AND c.excluded = 0
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
+         JOIN track t ON t.id = sl.entity_id
        UNION ALL
        -- rekordbox still names a handed-over original's old path until it is relocated.
        SELECT h.from_path, sl.entity_id FROM handover_file h
          JOIN audio_file c ON c.copy_of = h.original_id AND c.excluded = 0
-         JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id`,
+         JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
+         JOIN track t ON t.id = sl.entity_id`,
     )
     .all() as { path: string; entity_id: string }[]) {
-    trackByPath.set(r.path.normalize('NFC'), r.entity_id);
+    out.set(r.path.normalize('NFC'), r.entity_id);
   }
+  return out;
+}
+
+export function importRekordbox(db: Database, xmlPath: string, tracks: RekordboxTrack[]): RekordboxImportSummary {
+  const trackByPath = trackIdsByPath(db);
 
   const summary: RekordboxImportSummary = {
     path: xmlPath, entries: 0, matched: 0, withGrid: 0, withCues: 0, unmatchedCount: 0, unmatched: [],

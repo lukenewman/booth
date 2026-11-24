@@ -63,4 +63,31 @@ try { readRekordboxPlaylists(xml.slice(0, xml.indexOf('</PLAYLISTS>'))); } catch
 assert(err instanceof IncompleteExportError, `a cut-off export is refused, got ${err}`);
 console.log('ok cut off');
 
+// --- matching by location: files read in place, managed copies' originals, handed-over old paths; never a dead link ---
+{
+  const { Database } = await import('bun:sqlite');
+  const { runMigrations } = await import('../src/lib/server/db/migrate');
+  const { trackIdsByPath } = await import('../src/lib/server/library/rekordbox');
+  const db = new Database(':memory:');
+  runMigrations(db);
+  db.exec(`INSERT INTO artist (id, name) VALUES ('ar', 'A')`);
+  db.exec(`INSERT INTO track (id, title, artist_id) VALUES ('tInPlace', 'x', 'ar'), ('tCopy', 'y', 'ar'), ('tHanded', 'z', 'ar')`);
+  db.exec(`INSERT INTO audio_file (id, path, ownership, present) VALUES
+    ('f1', '/m/in place.mp3', 'in_place', 1),
+    ('o2', '/m/orig.mp3', 'in_place', 1), ('c2', '/B/orig.mp3', 'booth', 1),
+    ('o3', '/K/kept.mp3', 'in_place', 1), ('c3', '/B/kept.mp3', 'booth', 1),
+    ('f4', '/m/dead.mp3', 'in_place', 1)`);
+  db.exec(`UPDATE audio_file SET copy_of = 'o2' WHERE id = 'c2'`);
+  db.exec(`UPDATE audio_file SET copy_of = 'o3' WHERE id = 'c3'`);
+  for (const [t, f] of [['tInPlace', 'f1'], ['tCopy', 'c2'], ['tHanded', 'c3'], ['gone', 'f4']]) {
+    db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'file_path')`).run(t, f);
+  }
+  db.exec(`INSERT INTO handover_file (original_id, unit, from_path, kept_path, place, complete) VALUES ('o3', 'u', '/m/handed.mp3', '/K/kept.mp3', 'kept', 1)`);
+  const m = trackIdsByPath(db);
+  assert(m.get('/m/in place.mp3') === 'tInPlace' && m.get('/m/orig.mp3') === 'tCopy' && m.get('/B/orig.mp3') === 'tCopy', 'in place, and a copy by either path');
+  assert(m.get('/m/handed.mp3') === 'tHanded', 'a handed-over original by its old path');
+  assert(!m.has('/m/dead.mp3'), 'a link to a deleted track doesn\'t match');
+  console.log('ok matching');
+}
+
 console.log('PASS verify-rekordbox-playlists');
