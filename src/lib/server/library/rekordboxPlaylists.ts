@@ -37,10 +37,12 @@ export function readRekordboxPlaylists(xml: string): SourcePlaylist[] {
     }
   }
 
-  type Open = { item: SourcePlaylist | null; keyType: string; names: string[]; used: Map<string, number> };
+  // Each open NODE remembers its own id; a child's id is built from its
+  // parent's, so children of two same-named folders stay apart.
+  type Open = { item: SourcePlaylist | null; keyType: string; id: string };
   const out: SourcePlaylist[] = [];
   const stack: Open[] = [];
-  const rootUsed = new Map<string, number>();
+  const ids = new Set<string>();
   const entryFor = (key: string, keyType: string): SourceEntry => {
     if (keyType === '1') {
       const p = path(key) ?? '';
@@ -53,17 +55,18 @@ export function readRekordboxPlaylists(xml: string): SourcePlaylist[] {
   const open = (a: Record<string, string>): Open => {
     const parent = stack.at(-1);
     // The top ROOT folder is rekordbox's, not the person's.
-    if (!parent && a.Type === '0' && a.Name === 'ROOT') return { item: null, keyType: '', names: [], used: rootUsed };
+    if (!parent && a.Type === '0' && a.Name === 'ROOT') return { item: null, keyType: '', id: '' };
     const kind = a.Type === '0' ? 'folder' : a.Type === '1' ? 'plain' : null;
-    const names = [...(parent?.names ?? []), a.Name ?? ''];
-    if (!kind) return { item: null, keyType: '', names, used: new Map() };
-    const used = parent?.used ?? rootUsed;
-    const base = `${kind === 'folder' ? 'f' : 'p'}:${names.join(SEP)}`;
-    const n = (used.get(base) ?? 0) + 1;
-    used.set(base, n);
-    const item: SourcePlaylist = { sourceId: n === 1 ? base : `${base}#${n}`, name: a.Name ?? '', parentId: parent?.item?.kind === 'folder' ? parent.item.sourceId : null, kind, entries: [] };
+    const base = `${kind === 'folder' ? 'f' : kind === 'plain' ? 'p' : 'x'}:${parent?.id ? parent.id + SEP : ''}${a.Name ?? ''}`;
+    // A second sibling of the same name gets #2, and so on; the separator
+    // can't appear in a name, so "Mix#2" never collides with the second "Mix".
+    let id = base;
+    for (let n = 2; ids.has(id); n++) id = `${base}${SEP}#${n}`;
+    ids.add(id);
+    if (!kind) return { item: null, keyType: '', id };
+    const item: SourcePlaylist = { sourceId: id, name: a.Name ?? '', parentId: parent?.item?.kind === 'folder' ? parent.item.sourceId : null, kind, entries: [] };
     out.push(item);
-    return { item, keyType: a.KeyType ?? '0', names, used: new Map() };
+    return { item, keyType: a.KeyType ?? '0', id };
   };
 
   for (const m of xml.slice(start, end).matchAll(/<(\/?)NODE\b([^>]*?)(\/?)>|<TRACK\s([^>]*?)\/?>/g)) {

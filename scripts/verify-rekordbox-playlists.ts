@@ -44,10 +44,24 @@ assert(gigs && gigs.parentId === null, 'a top-level folder has no parent');
 const sats = lists.filter((l) => l.kind === 'plain' && l.name === 'Sat');
 assert(sats.length === 3 && new Set(sats.map((s) => s.sourceId)).size === 3, `three distinct "Sat" playlists, got ${JSON.stringify(names)}`);
 const satInGigs = sats.filter((s) => s.parentId === gigs.sourceId);
-assert(satInGigs.length === 2 && satInGigs[1].sourceId.endsWith('#2'), `the second sibling of a name gets #2, got ${satInGigs.map((s) => s.sourceId)}`);
+assert(satInGigs.length === 2 && satInGigs[1].sourceId.endsWith('\u241F#2'), `the second sibling of a name gets #2, got ${satInGigs.map((s) => s.sourceId)}`);
 const satFolder = lists.find((l) => l.kind === 'folder' && l.name === 'Sat')!;
 assert(satFolder && satFolder.sourceId !== sats.find((s) => s.parentId === null)!.sourceId, 'a folder and a playlist of the same name are distinct');
 assert(JSON.stringify(readRekordboxPlaylists(xml).map((l) => l.sourceId)) === JSON.stringify(lists.map((l) => l.sourceId)), 'identities are stable across reads');
+// Children of two same-named folders, and a name that looks like a suffix, still get distinct ids (review).
+{
+  const twin = `<?xml version="1.0"?><DJ_PLAYLISTS><COLLECTION Entries="0"></COLLECTION><PLAYLISTS><NODE Type="0" Name="ROOT" Count="5">
+<NODE Type="0" Name="Gigs" Count="1"><NODE Name="Sat" Type="1" KeyType="0" Entries="0"/></NODE>
+<NODE Type="0" Name="Gigs" Count="1"><NODE Name="Sat" Type="1" KeyType="0" Entries="0"/></NODE>
+<NODE Name="Mix" Type="1" KeyType="0" Entries="0"/><NODE Name="Mix" Type="1" KeyType="0" Entries="0"/><NODE Name="Mix#2" Type="1" KeyType="0" Entries="0"/>
+</NODE></PLAYLISTS></DJ_PLAYLISTS>`;
+  const t = readRekordboxPlaylists(twin);
+  const ids = t.map((x) => x.sourceId);
+  assert(new Set(ids).size === ids.length, `every id distinct, got ${JSON.stringify(ids)}`);
+  const sats = t.filter((x) => x.name === 'Sat');
+  assert(sats[0].parentId !== sats[1].parentId, 'each Sat sits in its own Gigs');
+  assert(JSON.stringify(readRekordboxPlaylists(twin).map((x) => x.sourceId)) === JSON.stringify(ids), 'and stable');
+}
 console.log('ok tree and identity');
 
 const first = satInGigs[0];

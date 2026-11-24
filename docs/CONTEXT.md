@@ -490,7 +490,7 @@ docs/
     - Sources → Local, "Playlists from Apple Music": plain playlists ticked, smart ones and ones imported before unticked.
     - `scripts/probe-playlist-import.ts` imports into a scratch copy with a fake log; on Luke's library: 5 playlists, 2 folders, 152 tracks, 0 missing (2026-11-22).
   - **rekordbox** (`rekordboxPlaylists.ts`, 2026-11-24): the collection export's `<PLAYLISTS>` tree (`NODE Type="0"` folder, `Type="1"` playlist; the top ROOT isn't shown) becomes the same source tree, imported by the same engine and screen ("Playlists from rekordbox", shown only when rekordbox is connected).
-    - The export has no playlist ids, so identity is kind + folder path + name (#2 for a sibling sharing a name); renaming in rekordbox reads as new.
+    - The export has no playlist ids, so identity is kind + the parent folder's id + name, with ␟#2 for a sibling sharing a name (the separator can't appear in a name); renaming or reordering same-named siblings in rekordbox reads as new.
     - Entries reference collection TrackIDs or locations. They are matched by `trackIdsByPath`, now shared with the cues-and-grids import: files read in place, copies, originals of copies and handed-over old paths, never a link to a deleted track.
     - An entry for a track not in the collection is a missing row.
   - **Not yet:** the folder tree on a stick (Sync to stick project); rekordbox intelligent playlists (unseen in an export so far).
