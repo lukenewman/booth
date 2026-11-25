@@ -27,6 +27,8 @@ What success looks like:
 - **A gig becomes a folder:** one playlist per section in order, plus a playlist of the whole set. Unsorted appears only when it has tracks. Only sketched tracks with a playable file go on; crated records are not copied as such.
 - **Booth keeps a record of what it wrote, on the stick** (approach chosen over re-reading the stick from scratch, which can't tell analysis versions or stale conversions, and over building the stick image on the laptop, which costs the stick's size in disk). Booth also keeps its own note of each stick so it can say a stick is behind while unplugged.
 - **Sticks are laptop-only.** Their settings aren't edits and don't reach the phone or Booth Cloud.
+- **The beat model is downloaded once,** on first analysis, from a Booth GitHub release, checked by hash, kept in Booth's data folder, so the app and its updates stay small.
+- **Intel Macs get waveforms and the old tempo estimate, no beat grids:** the model runtime has no Intel build here. The Intel zip leaves it out, and the Analysis panel says grids need an Apple Silicon Mac.
 
 ## Milestone 1: Booth's analysis
 
@@ -85,4 +87,4 @@ Tracks with no steady pulse get waveforms and no grid or BPM, matching today's r
 
 ## Later
 
-To file as Linear tickets once the spec is approved: key detection (score candidates against rekordbox's keys; check licences — common detectors are GPL/AGPL and many trained key models are non-commercial); cues; a track view with waveform, scrubbing, and grid and cue editing; per-track rekordbox/Booth choice; pulling deck history into Booth; plain folders for non-Pioneer players.
+Filed as Linear tickets: key detection (BOO-143) (score candidates against rekordbox's keys; check licences — common detectors are GPL/AGPL and many trained key models are non-commercial); cues (BOO-144); a track view with waveform, scrubbing, and grid and cue editing (BOO-145); per-track rekordbox/Booth choice (BOO-146); pulling deck history into Booth (BOO-147); plain folders for non-Pioneer players (BOO-148).
