@@ -100,25 +100,48 @@ export interface GridBeat {
 	timeMs: number;
 }
 
+export interface StoredGrid {
+	/** Folded into rekordbox's 70–180 BPM range. */
+	periodMs: number;
+	offsetMs: number;
+	/** Which beat of four (mod 4, on the folded grid) starts a bar. */
+	barPhase: number;
+	/** Moves the grid onto rekordbox's time base for this file (see rekordboxShiftMs). */
+	shiftMs: number;
+}
+
+/** A fitted grid reduced to what storage needs: folded, phased, and on rekordbox's time base. */
+export function storedGrid(fitted: Grid, downbeatsMs: number[], shiftMs: number): StoredGrid {
+	const grid = foldGrid(fitted, downbeatsMs);
+	return { periodMs: grid.periodMs, offsetMs: grid.offsetMs, barPhase: barPhase(grid, downbeatsMs), shiftMs };
+}
+
+/** The tempo written to a stick: hundredths of a BPM. */
+export function storedBpm(g: StoredGrid): number {
+	return Math.round(6_000_000 / g.periodMs) / 100;
+}
+
 /**
  * The grid as rekordbox writes it: every beat from the first at or after zero
  * to the end of the track, tempo in hundredths of a BPM, times in whole ms.
- * `shiftMs` moves the grid onto rekordbox's time base (see rekordboxShiftMs).
  */
-export function gridBeats(fitted: Grid, downbeatsMs: number[], durationMs: number, shiftMs = 0): GridBeat[] {
-	const grid = foldGrid(fitted, downbeatsMs);
-	const tempoCenti = Math.round(6_000_000 / grid.periodMs);
+export function beatsFromStored(g: StoredGrid, durationMs: number): GridBeat[] {
+	const tempoCenti = Math.round(6_000_000 / g.periodMs);
 	const period = 6_000_000 / tempoCenti;
-	const phase = barPhase(grid, downbeatsMs);
 	// Pin the rounded tempo at mid-track, so rounding to 0.01 BPM drifts half as far at either end.
-	const mid = Math.round((durationMs / 2 - grid.offsetMs) / grid.periodMs);
-	const anchor = grid.offsetMs + mid * grid.periodMs + shiftMs;
+	const mid = Math.round((durationMs / 2 - g.offsetMs) / g.periodMs);
+	const anchor = g.offsetMs + mid * g.periodMs + g.shiftMs;
 	const out: GridBeat[] = [];
 	for (let k = Math.ceil(-anchor / period); anchor + k * period < durationMs; k++) {
 		const n = k + mid;
-		out.push({ beatInBar: ((((n - phase) % 4) + 4) % 4) + 1, tempoCenti, timeMs: Math.round(anchor + k * period) });
+		out.push({ beatInBar: ((((n - g.barPhase) % 4) + 4) % 4) + 1, tempoCenti, timeMs: Math.round(anchor + k * period) });
 	}
 	return out;
+}
+
+/** `shiftMs` moves the grid onto rekordbox's time base (see rekordboxShiftMs). */
+export function gridBeats(fitted: Grid, downbeatsMs: number[], durationMs: number, shiftMs = 0): GridBeat[] {
+	return beatsFromStored(storedGrid(fitted, downbeatsMs, shiftMs), durationMs);
 }
 
 /**
