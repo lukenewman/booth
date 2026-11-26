@@ -82,6 +82,8 @@ export const player = {
   get nowPlaying() { return nowPlaying; },
   get isPlaying() { return isPlaying; },
   get currentTime() { return currentTime; },
+  /** The element's own clock, for drawing; `currentTime` only moves on timeupdate (~4 Hz). */
+  preciseTime() { return audioEl ? audioEl.currentTime : currentTime; },
   get duration() { return duration; },
   get error() { return error; },
   get queue() { return queue; },

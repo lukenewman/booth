@@ -4,6 +4,9 @@
   import { PREV_RESTART_THRESHOLD_S } from '$lib/queue';
   import { formatPitch } from '$lib/pitch';
   import { formatBpm, formatBpmRange, pitchedBpm } from '$lib/bpm';
+  import { untrack } from 'svelte';
+  import { deck } from '$lib/stores/deck.svelte';
+  import WaveCanvas from './deck/WaveCanvas.svelte';
 
   let { onOpenRelease }: { onOpenRelease?: (releaseId: string) => void } = $props();
 
@@ -40,6 +43,15 @@
   // readout below is gated on it rather than rendering a dash.
   const baseBpm = $derived(player.nowPlaying?.bpm?.value ?? null);
   const liveBpm = $derived(baseBpm === null ? null : pitchedBpm(baseBpm, player.pitchPercent));
+
+  // Deck data follows what's loaded. A chosen file plays via /api/stream/file/<id>.
+  $effect(() => {
+    const np = player.nowPlaying;
+    if (!np || !deck.available) return;
+    const fileId = np.streamUrl?.match(/^\/api\/stream\/file\/([^/?]+)/)?.[1];
+    // Untracked: load reads and writes deck state, which would re-run this effect.
+    untrack(() => deck.load(np.trackId, fileId ? decodeURIComponent(fileId) : undefined));
+  });
 </script>
 
 {#if player.nowPlaying}
@@ -103,18 +115,24 @@
 
       <div class="seek-row">
         <span class="time">{formatTime(player.currentTime)}</span>
-        <input
-          class="scrubber"
-          type="range"
-          min="0"
-          max={player.duration || 1}
-          step="0.5"
-          value={scrubbing ? scrubValue : player.currentTime}
-          onmousedown={onScrubStart}
-          oninput={onScrubMove}
-          onchange={onScrubEnd}
-          aria-label="Seek"
-        />
+        {#if deck.available && deck.wave}
+          <div class="wave-seek">
+            <WaveCanvas mode="overview" wave={deck.wave} track={deck.track} heightPx={22} onSeek={(ms) => player.seekTo(ms / 1000)} />
+          </div>
+        {:else}
+          <input
+            class="scrubber"
+            type="range"
+            min="0"
+            max={player.duration || 1}
+            step="0.5"
+            value={scrubbing ? scrubValue : player.currentTime}
+            onmousedown={onScrubStart}
+            oninput={onScrubMove}
+            onchange={onScrubEnd}
+            aria-label="Seek"
+          />
+        {/if}
         <span class="time">{formatTime(player.duration)}</span>
       </div>
     </div>
@@ -283,6 +301,8 @@
     text-align: right;
   }
   .time:last-of-type { text-align: left; }
+
+  .wave-seek { width: 260px; }
 
   .scrubber {
     width: 260px;

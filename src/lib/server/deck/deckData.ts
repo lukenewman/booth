@@ -65,7 +65,8 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	if (!file) return base;
 
 	const a = loadAnalysis(db, file.id, { waveforms: false });
-	const shift = shiftFor(file, a?.grid?.shiftMs);
+	// Only rekordbox's grid and cues need this; ffprobe when there's no stored shift, so not for every open.
+	const shift = () => shiftFor(file, a?.grid?.shiftMs);
 	const out: DeckTrack = {
 		...base,
 		durationMs: a?.durationMs ?? track.duration_ms,
@@ -77,16 +78,17 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	const rbGrid = facet<GridSection[]>(db, trackId, 'grid');
 	if (bpmSource() === 'rekordbox' && rbGrid?.length) {
 		const s = rbGrid[0];
-		out.grid = gridFrom(s.start * 1000 - shift, s.beat, 60000 / s.bpm, Math.round(s.bpm * 100) / 100, 'rekordbox');
+		out.grid = gridFrom(s.start * 1000 - shift(), s.beat, 60000 / s.bpm, Math.round(s.bpm * 100) / 100, 'rekordbox');
 	} else if (a?.grid && out.durationMs) {
 		const beats = beatsFromStored(a.grid, out.durationMs);
-		if (beats.length) out.grid = gridFrom(beats[0].timeMs - shift, beats[0].beatInBar, 6_000_000 / beats[0].tempoCenti, beats[0].tempoCenti / 100, 'booth');
+		if (beats.length) out.grid = gridFrom(beats[0].timeMs - a.grid.shiftMs, beats[0].beatInBar, 6_000_000 / beats[0].tempoCenti, beats[0].tempoCenti / 100, 'booth');
 	}
 
 	const cues = facet<Cue[]>(db, trackId, 'cues');
 	if (cues?.length) {
 		out.cueSource = 'rekordbox';
-		out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - shift, num: c.num, name: c.name ?? '', rgb: c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
+		const sh = shift();
+		out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - sh, num: c.num, name: c.name ?? '', rgb: c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
 	}
 	return out;
 }
