@@ -1,0 +1,35 @@
+/**
+ * Everything Booth makes for one audio file, from one decode: the beat
+ * tracker's grid (when this machine can run it) and the waveforms. No database:
+ * this runs in the analysis worker.
+ */
+import { decodeWhole } from './decode';
+import { BEAT_RATE, logMelSpectrogram, pickBeats, trackLogits, type BeatModel } from './beats';
+import { fitGrid, rekordboxShiftMs, storedBpm, storedGrid, type StoredGrid } from './grid';
+import { waveforms, type Waveforms } from './waveform';
+
+/** Bump when the analysis changes enough that stored results should be redone. */
+export const ANALYSIS_VERSION = 1;
+
+/** Below this share of beats on the fitted grid there's no steady pulse to grid. */
+const MIN_INLIERS = 0.5;
+
+export interface FileAnalysis {
+	status: 'ok' | 'no_pulse' | 'no_grid';
+	durationMs: number;
+	grid: StoredGrid | null;
+	bpm: number | null;
+	waveforms: Waveforms;
+}
+
+export async function analyzeFile(path: string, model: BeatModel | null): Promise<FileAnalysis> {
+	const samples = await decodeWhole(path, BEAT_RATE);
+	const durationMs = Math.round((samples.length / BEAT_RATE) * 1000);
+	const w = waveforms(samples, BEAT_RATE);
+	if (!model) return { status: 'no_grid', durationMs, grid: null, bpm: null, waveforms: w };
+	const { beats, downbeats } = pickBeats(await trackLogits(logMelSpectrogram(samples), model));
+	const fitted = fitGrid(beats.map((b) => b * 1000));
+	if (!fitted || fitted.inliers < MIN_INLIERS) return { status: 'no_pulse', durationMs, grid: null, bpm: null, waveforms: w };
+	const grid = storedGrid(fitted, downbeats.map((d) => d * 1000), rekordboxShiftMs(path));
+	return { status: 'ok', durationMs, grid, bpm: storedBpm(grid), waveforms: w };
+}

@@ -1,3 +1,4 @@
+import { quietChanges } from '../db/quietWrites';
 import type { Database } from 'bun:sqlite';
 import type { ApplyResult } from '$lib/server/edits/result';
 import type { EditEntry } from '$lib/server/edits/types';
@@ -184,7 +185,8 @@ export function createCloudSync(deps: CloudSyncDeps) {
   }
 
   function markerParts(): [number, string] {
-    const changes = (deps.db.prepare(`SELECT total_changes() AS n`).get() as { n: number }).n;
+    // Background analysis writes don't count: they'd make a whole-database upload due every minute.
+    const changes = (deps.db.prepare(`SELECT total_changes() AS n`).get() as { n: number }).n - quietChanges();
     const lastRun = (deps.db.prepare(`SELECT MAX(finished_at) AS f FROM sync_run`).get() as { f: string | null }).f ?? '';
     return [changes, lastRun];
   }

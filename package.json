@@ -5,7 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "bunx --bun vite dev",
-		"build": "bunx --bun vite build",
+		"build": "bunx --bun vite build && bun build src/lib/server/analysis/worker.ts --target bun --outfile build/analysis-worker.js --external onnxruntime-node",
 		"build:cloud": "BOOTH_BUILD=cloud bunx --bun vite build",
 		"preview": "bunx --bun vite preview",
 		"start": "bun ./build/index.js",
