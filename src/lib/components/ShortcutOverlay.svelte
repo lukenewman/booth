@@ -21,6 +21,8 @@
     { key: 'a', label: 'Add focused track to a playlist' },
     { key: 'c', label: "Add focused release to a gig's crate" },
     { key: 'del', label: 'Remove focused track (in a playlist)' },
+    { key: 'd', label: 'Open / close the track deck' },
+    { key: '+  −', label: 'Zoom the deck in / out' },
     { key: '?', label: 'Toggle this overlay' },
   ];
 </script>

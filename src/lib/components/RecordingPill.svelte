@@ -61,7 +61,7 @@
   /* Lift above the PlayerBar when a track is loaded. Derived from the bar's
      own height token so growing the bar can't leave the pill overlapping it. */
   .pill.with-player {
-    bottom: calc(var(--player-bar-h) + 16px);
+    bottom: calc(var(--player-bar-h) + var(--deck-h, 0px) + 16px);
   }
   .pill:hover {
     border-color: #c0392b;

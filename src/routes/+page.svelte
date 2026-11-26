@@ -4,6 +4,7 @@
   import MobileShell from '$lib/components/MobileShell.svelte';
   import ShortcutOverlay from '$lib/components/ShortcutOverlay.svelte';
   import { installKeyboard } from '$lib/keyboard.svelte';
+  import { deck } from '$lib/stores/deck.svelte';
   import { session } from '$lib/stores/session.svelte';
   import { collection } from '$lib/stores/collection.svelte';
   import { toast } from '$lib/stores/toast.svelte';
@@ -279,6 +280,10 @@
           if (!releaseId || explorerState.entity !== 'releases' || explorerState.nav.section !== 'library') return;
           pickerTarget = { kind: 'release', id: releaseId };
         },
+        toggleDeck: () => deck.toggle(),
+        // Zoom only means something while the deck is showing.
+        zoomIn: () => { if (deck.open) deck.zoomIn(); },
+        zoomOut: () => { if (deck.open) deck.zoomOut(); },
         removeFromPlaylist: () => {
           if (explorerState.nav.section !== 'playlist') return;
           const active = document.activeElement;

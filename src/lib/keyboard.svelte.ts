@@ -12,6 +12,8 @@
  *   a          add focused track to a playlist
  *   c          add focused release to a gig's crate
  *   ?          toggle shortcut overlay
+ *   d          open / close the track deck
+ *   + −        zoom the deck (while it's open)
  */
 
 export interface KeyboardActions {
@@ -33,6 +35,9 @@ export interface KeyboardActions {
   addToPlaylist: () => void;
   addToCrate: () => void;
   removeFromPlaylist: () => void;
+  toggleDeck: () => void;
+  zoomIn: () => void;
+  zoomOut: () => void;
 }
 
 export interface KeyboardGuards {
@@ -132,6 +137,9 @@ export function installKeyboard(actions: KeyboardActions, guards: KeyboardGuards
     if (e.key === 'a' || e.key === 'A')                     { e.preventDefault(); actions.addToPlaylist();      return; }
     if (e.key === 'c' || e.key === 'C')                     { e.preventDefault(); actions.addToCrate();         return; }
     if (e.key === 'Delete' || e.key === 'Backspace')        { e.preventDefault(); actions.removeFromPlaylist(); return; }
+    if (e.key === 'd' || e.key === 'D')                     { e.preventDefault(); actions.toggleDeck();     return; }
+    if (e.key === '+' || e.key === '=')                     { e.preventDefault(); actions.zoomIn();         return; }
+    if (e.key === '-')                                      { e.preventDefault(); actions.zoomOut();        return; }
     if (e.key === '?')                                      { e.preventDefault(); actions.toggleShortcuts(); return; }
   }
 

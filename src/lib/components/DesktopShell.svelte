@@ -19,6 +19,7 @@
   import CratePanel from './CratePanel.svelte';
   import Player from './Player.svelte';
   import PlayerBar from './PlayerBar.svelte';
+  import Deck from './deck/Deck.svelte';
   import RecordSession from './RecordSession.svelte';
   import RunoutFilter from './RunoutFilter.svelte';
   import AttentionView from './AttentionView.svelte';
@@ -434,7 +435,8 @@ import RecordingPill from './RecordingPill.svelte';
   </section>
   {/if}
   </div>
-  <PlayerBar onOpenRelease={(id) => (isAttention ? openAttentionRelease(id) : openReleaseFromPlayer(id))} />
+  <Deck />
+  <PlayerBar deckToggle onOpenRelease={(id) => (isAttention ? openAttentionRelease(id) : openReleaseFromPlayer(id))} />
 </div>
 
 {#if recordingRelease && !recordingMinimized}

@@ -8,7 +8,7 @@
   import { deck } from '$lib/stores/deck.svelte';
   import WaveCanvas from './deck/WaveCanvas.svelte';
 
-  let { onOpenRelease }: { onOpenRelease?: (releaseId: string) => void } = $props();
+  let { onOpenRelease, deckToggle = false }: { onOpenRelease?: (releaseId: string) => void; /** Desktop only: the button that opens the deck. */ deckToggle?: boolean } = $props();
 
   function formatTime(s: number): string {
     if (!isFinite(s) || s < 0) return '0:00';
@@ -147,6 +147,16 @@
             {formatBpm(baseBpm)} · {formatBpmRange(baseBpm, player.pitchRange)}
           </span>
         </div>
+      {/if}
+      {#if deckToggle && deck.available}
+        <button
+          class="deck-toggle"
+          type="button"
+          onclick={() => deck.toggle()}
+          aria-label={deck.open ? 'Close deck' : 'Open deck'}
+          aria-expanded={deck.open}
+          title={deck.open ? 'Close deck (D)' : 'Open deck (D)'}
+        >{deck.open ? '⌄' : '⌃'}</button>
       {/if}
       <div class="pitch">
         <span class="pitch-value" class:active={player.pitchPercent !== 0}>{pitchLabel}</span>
@@ -371,6 +381,19 @@
     cursor: pointer;
     accent-color: var(--accent);
   }
+
+  .deck-toggle {
+    background: transparent;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+  }
+  .deck-toggle:hover { color: var(--text); border-color: var(--text-subtle); }
 
   .pitch-range {
     background: transparent;

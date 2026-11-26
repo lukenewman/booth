@@ -8,7 +8,8 @@
   import { player } from '$lib/stores/player.svelte';
   import { columnHeight, columnWhiteness, type DeckWave } from '$lib/deck/waveform';
   import type { DeckTrack } from '$lib/deck/types';
-  import { msToX, xToMs, type Viewport } from '$lib/deck/geometry';
+  import { beatsIn, columnRange, cuesIn, msToX, scrollViewport, xToMs, type Viewport } from '$lib/deck/geometry';
+  import { deck } from '$lib/stores/deck.svelte';
 
   let {
     mode,
@@ -60,7 +61,18 @@
     const ro = new ResizeObserver(() => (width = box.clientWidth));
     ro.observe(box);
     width = box.clientWidth;
-    return () => ro.disconnect();
+    // ⌘/ctrl + wheel zooms the scroll view. Added by hand: it must not be passive to stop the page zooming.
+    const onWheel = (e: WheelEvent) => {
+      if (mode !== 'scroll' || !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      if (e.deltaY < 0) deck.zoomIn();
+      else deck.zoomOut();
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      ro.disconnect();
+      canvas.removeEventListener('wheel', onWheel);
+    };
   });
 
   const durationMs = () => track?.durationMs ?? (player.duration ? player.duration * 1000 : 0);
@@ -98,6 +110,55 @@
     ctx.fillRect(px - 1, 0, 2, h);
   }
 
+  const CUE_LETTERS = 'ABCDEFGH';
+  const PLAYHEAD_FRAC = 0.4;
+  const FLAG_H = 14;
+  /** Cue flags drawn last frame, for click hit tests. */
+  let flags: { x: number; ms: number }[] = [];
+
+  function drawScroll(ctx: CanvasRenderingContext2D, w: number, h: number) {
+    const v = scrollViewport(player.preciseTime() * 1000, spanMs, w, PLAYHEAD_FRAC);
+    const top = FLAG_H;
+    const wh = h - top;
+    // Each pixel shows the tallest stored column under it, so zooming out never drops a peak.
+    if (wave && wave.detail.length) {
+      const cols = wave.detail;
+      for (let x = 0; x < w; x++) {
+        const [a, b] = columnRange({ startMs: xToMs(v, x), endMs: xToMs(v, x + 1), widthPx: 1 }, cols.length);
+        if (a >= cols.length || b <= 0) continue;
+        let best = cols[a];
+        for (let i = a + 1; i < b; i++) if (columnHeight(cols[i]) > columnHeight(best)) best = cols[i];
+        const bh = (columnHeight(best) / 31) * wh;
+        if (bh <= 0) continue;
+        ctx.fillStyle = columnColours[columnWhiteness(best)];
+        ctx.fillRect(x, top + (wh - bh) / 2, 1, bh);
+      }
+    }
+    if (track?.grid) {
+      for (const b of beatsIn(track.grid, v.startMs, v.endMs)) {
+        const x = Math.round(msToX(v, b.ms));
+        ctx.fillStyle = b.bar ? colours.bar : colours.beat;
+        ctx.fillRect(b.bar ? x - 1 : x, top, b.bar ? 2 : 1, wh);
+      }
+    }
+    flags = [];
+    ctx.font = '600 10px ui-monospace, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    for (const c of cuesIn(track?.cues ?? [], v.startMs, v.endMs)) {
+      const x = msToX(v, c.ms);
+      const col = cueColour(c);
+      ctx.fillStyle = col;
+      ctx.fillRect(x, top, 1, wh);
+      ctx.fillRect(x, 0, 14, FLAG_H - 2);
+      ctx.fillStyle = '#000';
+      ctx.fillText(c.num >= 0 ? CUE_LETTERS[c.num] ?? '?' : '▼', x + 7, (FLAG_H - 2) / 2 + 0.5);
+      flags.push({ x: x + 7, ms: c.ms });
+    }
+    ctx.fillStyle = colours.playhead;
+    ctx.fillRect(Math.round(w * PLAYHEAD_FRAC) - 1, 0, 2, h);
+  }
+
   function draw() {
     if (!canvas || !width) return;
     const dpr = window.devicePixelRatio || 1;
@@ -110,6 +171,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, heightPx);
     if (mode === 'overview') drawOverview(ctx, width, heightPx);
+    else drawScroll(ctx, width, heightPx);
   }
 
   // Animate only while something moves; otherwise redraw once per change.
@@ -136,7 +198,13 @@
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (mode !== 'overview') return;
+    if (mode === 'scroll') {
+      // A cue flag jumps there; anywhere else does nothing yet (dragging nudges the grid in milestone 2).
+      const x = e.clientX - canvas.getBoundingClientRect().left;
+      const hit = flags.find((f) => Math.abs(f.x - x) <= 7);
+      if (hit) onSeek?.(hit.ms);
+      return;
+    }
     canvas.setPointerCapture(e.pointerId);
     dragging = true;
     seekAt(e);
