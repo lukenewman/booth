@@ -1,0 +1,112 @@
+/**
+ * One background sync per stick. The job first gets the stick's unanalysed
+ * tracks analysed (the queue already does stick files first; the job waits for
+ * them), then syncs, then records the result. The screen polls the job's state.
+ */
+import type { Database } from 'bun:sqlite';
+import { existsSync } from 'node:fs';
+import { analysisStatus, kickAnalysisQueue } from '../analysis/queue';
+import { desiredState } from './desired';
+import { syncStick, type SyncProblem, type SyncProgress, type SyncResult } from './engine';
+import { getStick, recordSync } from './sticks';
+
+export type JobProblem = SyncProblem | { kind: 'unplugged' } | { kind: 'error'; message: string };
+export type JobState =
+	| { state: 'analysing'; waiting: number }
+	| { state: 'syncing'; progress: SyncProgress }
+	| { state: 'done'; result: Omit<SyncResult, 'playlistKeys'>; at: string }
+	| { state: 'problem'; problem: JobProblem; at: string };
+
+interface Job {
+	state: JobState;
+	abort: AbortController;
+	running: boolean;
+}
+const jobs = new Map<string, Job>();
+
+/** Files with no analysis yet. A decode failure is final; a worker that died once gets another go. */
+export function unanalysed(db: Database, fileIds: string[]): string[] {
+	if (!fileIds.length) return [];
+	const done = new Set(
+		(db.prepare(`SELECT file_id FROM file_analysis WHERE file_id IN (${fileIds.map(() => '?').join(',')}) AND NOT (status = 'failed' AND attempts = 1)`).all(...fileIds) as { file_id: string }[]).map((r) => r.file_id),
+	);
+	return fileIds.filter((f) => !done.has(f));
+}
+
+/** Waits until the files are analysed, or the queue has stopped working on anything (analysis off, model missing). */
+async function waitForQueue(db: Database, fileIds: string[], onWaiting: (n: number) => void, signal: AbortSignal): Promise<void> {
+	kickAnalysisQueue();
+	let idle = 0;
+	const started = Date.now();
+	while (!signal.aborted && Date.now() - started < 60 * 60_000) {
+		const left = unanalysed(db, fileIds);
+		onWaiting(left.length);
+		if (!left.length) return;
+		idle = analysisStatus().running === 0 ? idle + 1 : 0;
+		if (idle >= 3) return;
+		await Bun.sleep(2000);
+	}
+}
+
+export function jobFor(stickId: string): JobState | null {
+	return jobs.get(stickId)?.state ?? null;
+}
+
+export function cancelSync(stickId: string): void {
+	jobs.get(stickId)?.abort.abort();
+}
+
+export function startSync(
+	db: Database,
+	stickId: string,
+	root: string,
+	opts: {
+		confirmTakeover?: boolean;
+		sync?: typeof syncStick;
+		files?: () => string[];
+		waitForAnalysis?: (fileIds: string[], onWaiting: (n: number) => void, signal: AbortSignal) => Promise<void>;
+	} = {},
+): JobState {
+	const running = jobs.get(stickId);
+	if (running?.running) return running.state;
+	const stick = getStick(db, stickId);
+	const job: Job = { state: { state: 'analysing', waiting: 0 }, abort: new AbortController(), running: true };
+	jobs.set(stickId, job);
+	const finish = (state: JobState) => {
+		job.state = state;
+		job.running = false;
+	};
+	void (async () => {
+		try {
+			if (!stick) throw new Error('unknown stick');
+			const files = opts.files ? opts.files() : [...desiredState(db, stick.selection).tracks.keys()];
+			const missing = unanalysed(db, files);
+			if (missing.length) {
+				job.state = { state: 'analysing', waiting: missing.length };
+				await (opts.waitForAnalysis ?? ((ids, onWaiting, signal) => waitForQueue(db, ids, onWaiting, signal)))(
+					missing,
+					(n) => (job.state = { state: 'analysing', waiting: n }),
+					job.abort.signal,
+				);
+			}
+			if (job.abort.signal.aborted) return finish({ state: 'problem', problem: { kind: 'cancelled', copied: 0 }, at: new Date().toISOString() });
+			job.state = { state: 'syncing', progress: { phase: 'checking', done: 0, total: 0 } };
+			const result = await (opts.sync ?? syncStick)(db, root, stick.selection, {
+				confirmTakeover: opts.confirmTakeover,
+				signal: job.abort.signal,
+				onProgress: (progress) => (job.state = { state: 'syncing', progress }),
+			});
+			if (!result.ok) return finish({ state: 'problem', problem: existsSync(root) ? result.problem : { kind: 'unplugged' }, at: new Date().toISOString() });
+			recordSync(db, stickId, result);
+			const { playlistKeys: _, ...summary } = result;
+			finish({ state: 'done', result: summary, at: new Date().toISOString() });
+		} catch (e) {
+			finish({
+				state: 'problem',
+				problem: existsSync(root) ? { kind: 'error', message: (e as Error).message } : { kind: 'unplugged' },
+				at: new Date().toISOString(),
+			});
+		}
+	})();
+	return job.state;
+}
