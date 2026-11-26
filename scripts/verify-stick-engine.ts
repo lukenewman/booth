@@ -126,6 +126,16 @@ const take = await syncStick(db, foreign, both, quiet);
 assert(!take.ok && take.problem.kind === 'takeover-needed' && take.problem.reason === 'rekordbox-export', 'a rekordbox stick needs a takeover');
 const took = await syncStick(db, foreign, both, { ...quiet, confirmTakeover: true });
 assert(took.ok && readRecord(foreign) !== null, 'confirmed takeover syncs');
+// A drive set up (empty record) but never synced, holding a rekordbox export with history.
+const setUp = join(dir, 'setup');
+mkdirSync(join(setUp, 'PIONEER/rekordbox'), { recursive: true });
+writeFileSync(join(setUp, 'PIONEER/rekordbox/export.pdb'), readFileSync(pdbPath));
+const { writeRecord } = await import('../src/lib/server/stick/record');
+writeRecord(setUp, { version: 1, stickId: 'set-up', writtenAt: '', pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
+const fresh = await syncStick(db, setUp, both, quiet);
+assert(!fresh.ok && fresh.problem.kind === 'takeover-needed' && fresh.problem.reason === 'rekordbox-export', 'set up but never synced: the export is rekordbox\'s');
+const freshOk = await syncStick(db, setUp, both, { ...quiet, confirmTakeover: true });
+assert(freshOk.ok && readHistory(readFileSync(join(setUp, 'PIONEER/rekordbox/export.pdb'))).entries.length === 0, "rekordbox's history isn't carried into Booth's database");
 const full = await syncStick(db, join(dir, 'empty'), both, { ...quiet, freeBytes: () => 0 });
 assert(!full.ok && full.problem.kind === 'no-space', 'refuses without space');
 if (failures) process.exit(1);

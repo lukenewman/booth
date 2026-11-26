@@ -163,7 +163,8 @@ function prepare(db: Database, root: string, sel: StickSelection, record: StickR
 function rewrittenElsewhere(pdbPath: string, record: StickRecord | null): false | 'rekordbox-export' | 'rekordbox-changed' {
 	const sha = sha1File(pdbPath);
 	if (!sha) return false;
-	if (!record) return 'rekordbox-export';
+	// No record, or one set up but never synced: the export isn't Booth's.
+	if (!record || !record.pdbSha1) return 'rekordbox-export';
 	if (record.pdbSha1 === sha || record.contentSha1 === contentFingerprint(readFileSync(pdbPath))) return false;
 	return 'rekordbox-changed';
 }
@@ -184,6 +185,8 @@ export interface SyncPreview {
 	needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed';
 	rekordboxRunning: boolean;
 	tooBig: string[];
+	/** The library files the stick should hold. */
+	fileIds: string[];
 }
 
 /** The next sync, previewed: nothing is written. */
@@ -214,6 +217,7 @@ export function previewSync(db: Database, root: string, sel: StickSelection, opt
 		needsTakeover: rewrittenElsewhere(join(root, 'PIONEER/rekordbox/export.pdb'), record),
 		rekordboxRunning: (opts.rekordboxRunning ?? rekordboxIsRunning)(),
 		tooBig: fsType === 'msdos' ? plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`) : [],
+		fileIds: [...desired.tracks.keys()],
 	};
 }
 
@@ -397,8 +401,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		});
 	};
 	walk(desired.tree, 0);
-	// The player's history, for tracks still on the stick. Not after a takeover: those ids were rekordbox's.
-	const history = record && existsSync(pdbPath) ? readHistory(readFileSync(pdbPath)) : { playlists: [], entries: [] };
+	// The player's history, for tracks still on the stick. Not when Booth never wrote this database: those ids were rekordbox's.
+	const history = record?.pdbSha1 && existsSync(pdbPath) ? readHistory(readFileSync(pdbPath)) : { playlists: [], entries: [] };
 	const kept = new Set(onStick.map((t) => t.stickTrackId));
 	const albumArtist = new Map([...albums.keys()].map((k) => [k, Number(k.split('\u0000')[0])]));
 	const tableRows: Partial<Record<number, RowBuilder[]>> = {

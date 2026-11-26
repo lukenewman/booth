@@ -45,11 +45,11 @@ export function parseDiskutilInfo(xml: string, mountPoint: string): Omit<Volume,
 	};
 }
 
-const withStickFacts = (v: Omit<Volume, 'stickId' | 'hasRekordboxExport'>): Volume => ({
-	...v,
-	stickId: readRecord(v.mountPoint)?.stickId ?? null,
-	hasRekordboxExport: existsSync(join(v.mountPoint, 'PIONEER/rekordbox/export.pdb')),
-});
+const withStickFacts = (v: Omit<Volume, 'stickId' | 'hasRekordboxExport'>): Volume => {
+	const stickId = readRecord(v.mountPoint)?.stickId ?? null;
+	// An export Booth wrote (it left its record) isn't rekordbox's.
+	return { ...v, stickId, hasRekordboxExport: !stickId && existsSync(join(v.mountPoint, 'PIONEER/rekordbox/export.pdb')) };
+};
 
 let cache: { at: number; volumes: Volume[] } | null = null;
 

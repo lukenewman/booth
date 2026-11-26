@@ -7,7 +7,8 @@ import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { listFolders } from '../library/playlistFolders';
 import { previewSync } from './engine';
-import { jobFor } from './jobs';
+import { jobFor, unanalysed } from './jobs';
+import { analysisActive } from '../analysis/queue';
 import { readRecord, writeRecord } from './record';
 import { behindBy, createStick, getStick, isVolumeIgnored, listSticks, type Stick } from './sticks';
 import { forgetVolumeCache, listVolumes, type Volume } from './volumes';
@@ -49,11 +50,16 @@ export function stickPage(db: Database, id: string) {
 	const playlists = db
 		.prepare(`SELECT id, name, folder_id AS folderId, rule IS NOT NULL AS isSmart FROM playlist ORDER BY name COLLATE NOCASE`)
 		.all() as { id: string; name: string; folderId: string | null; isSmart: number }[];
+	let preview = null;
+	if (mounted && existsSync(mounted.mountPoint)) {
+		const { fileIds, ...rest } = previewSync(db, mounted.mountPoint, stick.selection);
+		preview = { ...rest, unanalysed: unanalysed(db, fileIds).length, analysisActive: analysisActive() };
+	}
 	return {
 		stick,
 		mounted,
 		library: { folders: listFolders(db), playlists: playlists.map((p) => ({ ...p, isSmart: !!p.isSmart })) },
-		preview: mounted && existsSync(mounted.mountPoint) ? previewSync(db, mounted.mountPoint, stick.selection) : null,
+		preview,
 		behind: behindBy(db, stick).playlists,
 		job: jobFor(id),
 	};

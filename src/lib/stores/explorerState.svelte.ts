@@ -11,7 +11,7 @@
 import { DEFAULT_SORT, type SortKey } from '$lib/types';
 import { parseGenreFilter, genreFilterToParams, type GenreFilter } from '$lib/genreFilter';
 
-export type NavSection = 'library' | 'sources' | 'add' | 'playlist';
+export type NavSection = 'library' | 'sources' | 'add' | 'playlist' | 'stick';
 export interface NavValue { section: NavSection; item: string; }
 
 export type EntityKind = 'releases' | 'tracks' | 'artists';
@@ -28,7 +28,7 @@ const DEFAULT_NAV: NavValue = { section: 'library', item: 'all' };
 export function parseNav(raw: string | null): { nav: NavValue; entityHint: EntityKind | null } {
   if (!raw) return { nav: { ...DEFAULT_NAV }, entityHint: null };
   const [section, item] = raw.split(':');
-  if (section !== 'library' && section !== 'sources' && section !== 'add' && section !== 'playlist') {
+  if (section !== 'library' && section !== 'sources' && section !== 'add' && section !== 'playlist' && section !== 'stick') {
     return { nav: { ...DEFAULT_NAV }, entityHint: null };
   }
   if (!item) return { nav: { ...DEFAULT_NAV }, entityHint: null };

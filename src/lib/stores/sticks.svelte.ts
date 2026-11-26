@@ -1,0 +1,46 @@
+/**
+ * The sticks the sidebar lists: remembered sticks with their status, and new
+ * drives that could become sticks. Polled every few seconds, since a stick can
+ * be plugged in at any time. `available` stays false where there's no sticks
+ * API (Booth Cloud, the phone), which hides the whole section.
+ */
+export interface StickVolume { mountPoint: string; name: string; uuid: string; fsType: string; totalBytes: number; freeBytes: number; stickId: string | null; hasRekordboxExport: boolean }
+export type StickJob =
+  | { state: 'analysing'; waiting: number }
+  | { state: 'syncing'; progress: { phase: string; done: number; total: number; current?: string } }
+  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[] }; at: string }
+  | { state: 'problem'; problem: { kind: string; reason?: string; needed?: number; free?: number; files?: string[]; message?: string; copied?: number }; at: string };
+export interface StickSummary { id: string; name: string; mounted: StickVolume | null; behind: number; lastSyncedAt: string | null; job: StickJob | null }
+
+class SticksStore {
+  available = $state(false);
+  sticks = $state<StickSummary[]>([]);
+  volumes = $state<StickVolume[]>([]);
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  async load() {
+    try {
+      const r = await fetch('/api/sticks');
+      if (!r.ok) {
+        this.available = false;
+        return;
+      }
+      const body = (await r.json()) as { sticks: StickSummary[]; volumes: StickVolume[] };
+      this.sticks = body.sticks;
+      this.volumes = body.volumes;
+      this.available = true;
+    } catch {
+      // Offline or no server: keep what we had.
+    }
+  }
+
+  start() {
+    if (this.timer) return;
+    void this.load();
+    this.timer = setInterval(() => void this.load(), 5000);
+  }
+}
+
+export const sticks = new SticksStore();
+
+export const isRunning = (j: StickJob | null) => j?.state === 'analysing' || j?.state === 'syncing';

@@ -22,6 +22,7 @@
   import RecordSession from './RecordSession.svelte';
   import RunoutFilter from './RunoutFilter.svelte';
   import AttentionView from './AttentionView.svelte';
+  import StickView from './StickView.svelte';
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
   import MusicLibraryBanner from './MusicLibraryBanner.svelte';
@@ -53,6 +54,7 @@ import RecordingPill from './RecordingPill.svelte';
   const isSourcesView = $derived(c.isSourcesView);
   const isPlaylistView = $derived(c.isPlaylistView);
   const isAttention = $derived(c.isAttentionView);
+  const isStick = $derived(c.isStickView);
   // A gig always has a right pane: the crate, or a crate record's tracklist.
   const isGig = $derived(isPlaylistView && !!playlists.openPlaylist?.isGig);
 
@@ -137,7 +139,7 @@ import RecordingPill from './RecordingPill.svelte';
 <Player />
 
 <div class="shell">
-  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail)}>
+  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail) || isStick}>
   <Rail
     nav={explorerState.nav}
     entity={currentEntity}
@@ -175,7 +177,9 @@ import RecordingPill from './RecordingPill.svelte';
   />
 
   <section class="middle">
-    {#if isPlaylistView && isGig}
+    {#if isStick}
+      <StickView item={explorerState.nav.item} onNavigate={(nav) => explorerState.setNav(nav)} />
+    {:else if isPlaylistView && isGig}
       <GigView
         selectedId={explorerState.id}
         onTrackSelect={(id) => explorerState.setEntity(id)}
@@ -364,6 +368,8 @@ import RecordingPill from './RecordingPill.svelte';
         <ReleasePane data={attnDetail.data} stylesFilter={false} />
       </section>
     {/if}
+  {:else if isStick}
+    <!-- The stick page spans the width; no detail pane. -->
   {:else}
   <section class="right">
     {#if !explorerState.id && isSourcesView && selectedSource}

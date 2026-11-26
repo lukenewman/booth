@@ -3,6 +3,18 @@
   import PlaylistCover from './PlaylistCover.svelte';
   import { parseLength } from '$lib/gig';
   import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
+  import { sticks, isRunning, type StickSummary } from '$lib/stores/sticks.svelte';
+  import { onMount } from 'svelte';
+
+  onMount(() => sticks.start());
+
+  /** One line saying where a stick stands. */
+  function stickStatus(s: StickSummary): string {
+    if (isRunning(s.job)) return 'Syncing…';
+    if (s.mounted) return s.behind > 0 || !s.lastSyncedAt ? 'Sync' : 'Up to date';
+    if (!s.lastSyncedAt) return 'Not synced yet';
+    return s.behind > 0 ? `${s.behind} playlist${s.behind === 1 ? '' : 's'} behind` : 'Up to date';
+  }
 
   interface SourceWithState {
     id: string;
@@ -346,6 +358,26 @@
     {/if}
   </div>
 
+  {#if sticks.available && (sticks.sticks.length || sticks.volumes.length)}
+    <div class="section">
+      <div class="label">Sticks</div>
+      {#each sticks.sticks as s (s.id)}
+        <button class="item stick" class:active={isActive('stick', s.id)} onclick={() => onSelect?.({ section: 'stick', item: s.id })}>
+          <span class="plug" class:on={!!s.mounted} title={s.mounted ? 'Plugged in' : 'Not plugged in'}></span>
+          <span class="stick-name">{s.name}</span>
+          <span class="stick-status" class:due={!!s.mounted && (s.behind > 0 || !s.lastSyncedAt) && !isRunning(s.job)}>{stickStatus(s)}</span>
+        </button>
+      {/each}
+      {#each sticks.volumes as v (v.uuid)}
+        <button class="item stick" class:active={isActive('stick', `v-${v.uuid}`)} onclick={() => onSelect?.({ section: 'stick', item: `v-${v.uuid}` })}>
+          <span class="plug on"></span>
+          <span class="stick-name">{v.name}</span>
+          <span class="stick-status due">Set up</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
   <div class="section">
     <div class="label">Sources</div>
     {#each sources as src}
@@ -378,6 +410,12 @@
 </aside>
 
 <style>
+  .stick { gap: 8px; }
+  .plug { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--text-subtle); flex: none; }
+  .plug.on { background: var(--success, #3fb950); border-color: transparent; }
+  .stick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stick-status { font-size: 11px; color: var(--text-subtle); white-space: nowrap; }
+  .stick-status.due { color: var(--accent); }
   .smart { color: var(--accent); margin-right: 5px; font-size: 10px; }
   .tree-row { display: block; }
   .folder-row { display: flex; align-items: center; }

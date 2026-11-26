@@ -197,7 +197,7 @@ export function createExplorerController() {
    * load it is dropped, since that load fetches the list anew.
    */
   async function reloadListInPlace() {
-    if (explorerState.nav.section === 'add' || explorerState.nav.section === 'playlist' || isAttentionView) return;
+    if (explorerState.nav.section === 'add' || explorerState.nav.section === 'playlist' || explorerState.nav.section === 'stick' || isAttentionView) return;
     if (listLoading) { if (!loadingFresh) reloadAfterPage = true; return; }
     if (reloadRunning) { reloadAgain = true; return; }
     reloadRunning = true;
@@ -251,6 +251,8 @@ export function createExplorerController() {
     // Playlist view owns its own data (PlaylistView reads playlists.openPlaylist);
     // never fire library fetches for the playlist section.
     if (explorerState.nav.section === 'playlist') return;
+    // So do the sticks pages.
+    if (explorerState.nav.section === 'stick') return;
     // So does the needs-attention view.
     if (isAttentionView) return;
     const gen = reset ? ++loadGen : loadGen;
@@ -355,7 +357,7 @@ export function createExplorerController() {
 
     // Playlist view has no detail pane — selecting a row only highlights it,
     // so skip the (now-invisible) detail fetch entirely.
-    if (explorerState.nav.section === 'playlist') {
+    if (explorerState.nav.section === 'playlist' || explorerState.nav.section === 'stick') {
       detailKind = null;
       detailData = null;
       return;
@@ -475,6 +477,7 @@ export function createExplorerController() {
   const isSourcesView = $derived(explorerState.nav.section === 'sources');
   const isPlaylistView = $derived(explorerState.nav.section === 'playlist');
   const isAttentionView = $derived(explorerState.nav.section === 'library' && explorerState.nav.item === 'attention');
+  const isStickView = $derived(explorerState.nav.section === 'stick');
 
   /**
    * The filters the library queue is built from. These MUST mirror exactly what
@@ -1141,6 +1144,7 @@ export function createExplorerController() {
     get isSourcesView() { return isSourcesView; },
     get isPlaylistView() { return isPlaylistView; },
     get isAttentionView() { return isAttentionView; },
+    get isStickView() { return isStickView; },
     get libraryQuery() { return libraryQuery; },
     get drilledMaster() { return drilledMaster; },
     get addItems() { return addItems; },

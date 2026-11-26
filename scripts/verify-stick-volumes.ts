@@ -1,6 +1,6 @@
 // Finding sticks: only removable or external FAT/exFAT drives, recognised by
 // the record Booth keeps on them rather than their name.
-import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -33,7 +33,12 @@ writeFileSync(join(fake, 'GIG/PIONEER/rekordbox/export.pdb'), 'x');
 mkdirSync(join(fake, 'EMPTY'));
 const vols = listVolumes();
 const gig = vols.find((v) => v.name === 'GIG');
-assert(vols.length === 2 && gig?.stickId === 'stick-9' && gig.hasRekordboxExport, 'fake volumes listed, the known one by its record');
+assert(vols.length === 2 && gig?.stickId === 'stick-9' && !gig.hasRekordboxExport, "fake volumes listed, the known one by its record (its export is Booth's)");
+mkdirSync(join(fake, 'EMPTY/PIONEER/rekordbox'), { recursive: true });
+writeFileSync(join(fake, 'EMPTY/PIONEER/rekordbox/export.pdb'), 'x');
+await Bun.sleep(3100);
+assert(listVolumes().find((v) => v.name === 'EMPTY')?.hasRekordboxExport === true, 'an export with no Booth record is rekordbox\'s');
+rmSync(join(fake, 'EMPTY/PIONEER'), { recursive: true });
 renameSync(join(fake, 'GIG'), join(fake, 'RENAMED'));
 await Bun.sleep(3100); // past the cache
 assert(listVolumes().find((v) => v.name === 'RENAMED')?.stickId === 'stick-9', 'a renamed stick is still recognised');

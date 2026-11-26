@@ -1,0 +1,377 @@
+<script lang="ts">
+  /**
+   * A stick's page: what's ticked for it, what the next sync will do, and the
+   * sync itself (progress, summary, Eject). For a drive that isn't a stick yet,
+   * the set-up form instead. Laptop only.
+   */
+  import type { NavValue } from '$lib/stores/explorerState.svelte';
+  import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
+  import { sticks, isRunning, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
+
+  let { item, onNavigate }: { item: string; onNavigate: (nav: NavValue) => void } = $props();
+
+  interface LibPlaylist { id: string; name: string; folderId: string | null; isSmart: boolean }
+  interface Preview {
+    add: number; remove: number; recopy: number; reanalyse: number; conversions: number;
+    bytesToCopy: number; bytesFreed: number; skipped: { label: string; reason: string }[]; tracks: number;
+    freeBytes: number; totalBytes: number; boothBytes: number;
+    needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed'; rekordboxRunning: boolean; tooBig: string[]; unanalysed: number; analysisActive: boolean;
+  }
+  interface Page {
+    stick: { id: string; name: string; selection: { folderIds: string[]; playlistIds: string[] }; lastSyncedAt: string | null };
+    mounted: StickVolume | null;
+    library: { folders: PlaylistFolder[]; playlists: LibPlaylist[] };
+    preview: Preview | null;
+    behind: number;
+    job: StickJob | null;
+  }
+
+  const TAKEOVER = 'This stick has a rekordbox export. Booth will replace its playlists on the player. Your other files stay. Don’t open this stick in rekordbox afterwards; it will rewrite it.';
+
+  const volumeUuid = $derived(item.startsWith('v-') ? item.slice(2) : null);
+  const volume = $derived(volumeUuid ? sticks.volumes.find((v) => v.uuid === volumeUuid) ?? null : null);
+
+  let page = $state<Page | null>(null);
+  let missing = $state(false);
+  let busy = $state(false);
+  let editingName = $state(false);
+  let nameDraft = $state('');
+  let confirming = $state(false);
+  let ejectNote = $state<string | null>(null);
+  let setupName = $state('');
+
+  async function load(id: string) {
+    const r = await fetch(`/api/sticks/${id}`);
+    if (r.status === 404) {
+      missing = true;
+      page = null;
+      return;
+    }
+    missing = false;
+    if (r.ok && item === id) page = await r.json();
+  }
+
+  $effect(() => {
+    const id = item;
+    ejectNote = null;
+    confirming = false;
+    if (id.startsWith('v-')) {
+      page = null;
+      return;
+    }
+    void load(id);
+    // Self-scheduling, so reading the job here doesn't make the effect depend on it.
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      timer = setTimeout(async () => {
+        await load(id);
+        tick();
+      }, isRunning(page?.job ?? null) ? 1500 : 5000);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (volume && !setupName) setupName = volume.name;
+  });
+
+  async function patch(body: object) {
+    if (!page) return;
+    const r = await fetch(`/api/sticks/${page.stick.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.ok) page = await r.json();
+    void sticks.load();
+  }
+
+  // Ticking. A ticked folder covers everything under it.
+  const ticked = $derived(new Set([...(page?.stick.selection.folderIds ?? []), ...(page?.stick.selection.playlistIds ?? [])]));
+  const parentOf = $derived(new Map((page?.library.folders ?? []).map((f) => [f.id, f.parentId])));
+  function coveredBy(folderId: string | null): boolean {
+    for (let f = folderId; f; f = parentOf.get(f) ?? null) if (ticked.has(f)) return true;
+    return false;
+  }
+  function toggle(kind: 'folder' | 'playlist', id: string) {
+    if (!page) return;
+    const sel = { folderIds: [...page.stick.selection.folderIds], playlistIds: [...page.stick.selection.playlistIds] };
+    const list = kind === 'folder' ? sel.folderIds : sel.playlistIds;
+    const at = list.indexOf(id);
+    if (at >= 0) list.splice(at, 1);
+    else list.push(id);
+    void patch({ selection: sel });
+  }
+  const tree = $derived(page ? buildTree(page.library.folders, page.library.playlists, false) : []);
+
+  async function sync(confirmTakeover = false) {
+    if (!page) return;
+    if (page.preview?.needsTakeover && !confirmTakeover) {
+      confirming = true;
+      return;
+    }
+    confirming = false;
+    busy = true;
+    try {
+      await fetch(`/api/sticks/${page.stick.id}/sync`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirmTakeover }) });
+      await load(page.stick.id);
+      void sticks.load();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function cancel() {
+    if (page) await fetch(`/api/sticks/${page.stick.id}/sync`, { method: 'DELETE' });
+  }
+
+  async function eject() {
+    if (!page) return;
+    busy = true;
+    try {
+      const r = await (await fetch(`/api/sticks/${page.stick.id}/eject`, { method: 'POST' })).json();
+      ejectNote = r.ok ? 'Ejected. Safe to unplug.' : `Couldn’t eject: ${r.reason ?? 'the stick is in use'}.`;
+      void sticks.load();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function forget() {
+    if (!page) return;
+    await fetch(`/api/sticks/${page.stick.id}`, { method: 'DELETE' });
+    await sticks.load();
+    onNavigate({ section: 'library', item: 'all' });
+  }
+
+  async function setUp() {
+    if (!volume) return;
+    busy = true;
+    try {
+      const r = await fetch('/api/sticks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uuid: volume.uuid, name: setupName.trim() || volume.name }) });
+      if (r.ok) {
+        const { id } = await r.json();
+        await sticks.load();
+        onNavigate({ section: 'stick', item: id });
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function notAStick() {
+    if (!volume) return;
+    await fetch(`/api/sticks/volumes/${encodeURIComponent(volume.uuid)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ignore: true }) });
+    await sticks.load();
+    onNavigate({ section: 'library', item: 'all' });
+  }
+
+  const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(b / 1e6))} MB`);
+  const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString()} ${x === 1 ? one : many}`;
+  const plural = (x: number, word: string) => `${x} ${word}${x === 1 ? '' : 's'}`;
+
+  function phaseText(j: Extract<StickJob, { state: 'syncing' }>): string {
+    const p = j.progress;
+    if (p.phase === 'copying') return `Copying ${p.done + (p.done < p.total ? 1 : 0)} of ${p.total}${p.current ? ` · ${p.current}` : ''}`;
+    if (p.phase === 'analysis') return `Writing analysis ${p.done} of ${p.total}`;
+    if (p.phase === 'database') return 'Writing the playlists';
+    if (p.phase === 'cleaning') return 'Tidying up';
+    return 'Checking the stick';
+  }
+
+  function problemText(j: Extract<StickJob, { state: 'problem' }>): string {
+    const p = j.problem;
+    switch (p.kind) {
+      case 'rekordbox-running': return 'rekordbox is open. Quit it, then sync again: rekordbox rewrites any stick it has open.';
+      case 'no-space': return `Not enough space: the sync needs ${gb(p.needed ?? 0)} and the stick has ${gb(p.free ?? 0)} free.`;
+      case 'too-big': return `Some files are over the 4 GB this stick’s format allows: ${(p.files ?? []).join(', ')}.`;
+      case 'not-writable': return 'Booth can’t write to this stick. Is it locked?';
+      case 'unplugged': return 'The stick was unplugged before the sync finished. The player still has the previous set; sync again to finish.';
+      case 'cancelled': return 'Sync stopped. The stick still has the previous set.';
+      case 'takeover-needed': return 'The stick changed since Booth last synced it.';
+      default: return `The sync didn’t finish: ${p.message ?? 'something went wrong'}.`;
+    }
+  }
+</script>
+
+{#snippet node(n: TreeNode<LibPlaylist>, depth: number)}
+  {#if n.kind === 'folder'}
+    {@const covered = coveredBy(n.folder.parentId)}
+    <label class="row" style:padding-left="{12 + depth * 18}px">
+      <input type="checkbox" checked={covered || ticked.has(n.folder.id)} disabled={covered} onchange={() => toggle('folder', n.folder.id)} />
+      <span class="folder">▾ {n.folder.name}</span>
+      {#if ticked.has(n.folder.id)}<span class="hint">everything in it, now and later</span>{/if}
+    </label>
+    {#each n.children as c (c.kind === 'folder' ? c.folder.id : c.playlist.id)}
+      {@render node(c, depth + 1)}
+    {/each}
+  {:else}
+    {@const covered = coveredBy(n.playlist.folderId)}
+    <label class="row" style:padding-left="{12 + depth * 18}px">
+      <input type="checkbox" checked={covered || ticked.has(n.playlist.id)} disabled={covered} onchange={() => toggle('playlist', n.playlist.id)} />
+      <span>{#if n.playlist.isSmart}<span class="smart">✦</span>{/if}{n.playlist.name}</span>
+    </label>
+  {/if}
+{/snippet}
+
+<div class="stick-view">
+  {#if volumeUuid}
+    {#if volume}
+      <header>
+        <h2>New drive: {volume.name}</h2>
+        <p class="muted">{gb(volume.freeBytes)} free of {gb(volume.totalBytes)}</p>
+      </header>
+      <p>Set this drive up as a stick and Booth will keep the playlists you choose on it, with Booth’s analysis, ready for the player.</p>
+      {#if volume.hasRekordboxExport}<p class="warn">{TAKEOVER}</p>{/if}
+      <form class="setup" onsubmit={(e) => { e.preventDefault(); void setUp(); }}>
+        <label class="visually-hidden" for="stick-name">Stick name</label>
+        <input id="stick-name" bind:value={setupName} placeholder="Stick name" disabled={busy} />
+        <button class="button primary" type="submit" disabled={busy}>Set up</button>
+        <button class="button link" type="button" onclick={notAStick}>Not a DJ stick</button>
+      </form>
+    {:else}
+      <p class="muted">That drive isn’t plugged in any more.</p>
+    {/if}
+  {:else if missing}
+    <p class="muted">Booth doesn’t know that stick any more.</p>
+  {:else if page}
+    {@const p = page.preview}
+    {@const job = page.job}
+    <header>
+      {#if editingName}
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="name-input" bind:value={nameDraft} autofocus
+          onkeydown={(e) => { if (e.key === 'Enter') { editingName = false; void patch({ name: nameDraft }); } else if (e.key === 'Escape') editingName = false; }}
+          onblur={() => { editingName = false; if (nameDraft.trim() && nameDraft !== page?.stick.name) void patch({ name: nameDraft }); }} />
+      {:else}
+        <h2><button class="name" title="Rename" onclick={() => { nameDraft = page?.stick.name ?? ''; editingName = true; }}>{page.stick.name}</button></h2>
+      {/if}
+      <p class="muted">
+        {#if page.mounted}Plugged in{:else}Not plugged in{/if}
+        {#if page.stick.lastSyncedAt} · last synced {new Date(page.stick.lastSyncedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}{/if}
+        {#if !page.mounted && page.stick.lastSyncedAt} · {page.behind > 0 ? `${plural(page.behind, 'playlist')} behind` : 'up to date'}{/if}
+      </p>
+    </header>
+
+    {#if page.mounted && p && p.totalBytes > 0}
+      {@const other = Math.max(0, p.totalBytes - p.freeBytes - p.boothBytes)}
+      {@const after = p.freeBytes - p.bytesToCopy + p.bytesFreed}
+      <div class="space" role="img" aria-label="{gb(p.boothBytes)} of Booth’s files, {gb(other)} other, {gb(p.freeBytes)} free">
+        <span class="booth" style:width="{(p.boothBytes / p.totalBytes) * 100}%"></span>
+        <span class="other" style:width="{(other / p.totalBytes) * 100}%"></span>
+      </div>
+      <p class="legend"><span class="sw booth"></span>Booth {gb(p.boothBytes)} <span class="sw other"></span>Other {gb(other)} <span class="sw free"></span>Free {gb(p.freeBytes)}{#if p.bytesToCopy || p.bytesFreed} · {gb(Math.max(0, after))} free after the sync{/if}</p>
+    {/if}
+
+    <section class="sync">
+      {#if job && isRunning(job)}
+        {#if job.state === 'analysing'}
+          <p>Analysing {plural(job.waiting, 'track')} first…</p>
+        {:else if job.state === 'syncing'}
+          <p>{phaseText(job)}</p>
+          {#if job.progress.total}<progress max={job.progress.total} value={job.progress.done}></progress>{/if}
+        {/if}
+        <p class="warn">Don’t unplug.</p>
+        <button class="button link" onclick={cancel}>Stop</button>
+      {:else}
+        {#if job?.state === 'done' && !ejectNote}
+          {@const r = job.result}
+          <p class="ok">Synced: {n(r.copied, 'track')} copied{#if r.removed}, {r.removed} removed{/if}{#if r.reanalysed}, {r.reanalysed} with new analysis{/if}{#if r.conversions}, {r.conversions} converted{/if}.{#if r.failed.length} {plural(r.failed.length, 'track')} couldn’t go: {r.failed.map((f) => f.label).join(', ')}.{/if}</p>
+        {:else if job?.state === 'problem' && job.problem.kind !== 'takeover-needed'}
+          <p class="problem">{problemText(job)}</p>
+        {/if}
+        {#if ejectNote}<p class="ok">{ejectNote}</p>{/if}
+
+        {#if !page.mounted}
+          <p class="muted">Plug the stick in to sync it.</p>
+        {:else if p}
+          {#if p.add || p.remove || p.recopy || p.reanalyse}
+            <p>Next sync: {[p.add && `add ${n(p.add, 'track')}`, p.remove && `remove ${p.remove}`, p.recopy && `copy ${p.recopy} again`, p.reanalyse && `update analysis for ${p.reanalyse}`].filter(Boolean).join(', ')}{#if p.conversions} ({p.conversions} converted for the player){/if}.</p>
+          {:else if p.tracks}
+            <p class="muted">Up to date: {n(p.tracks, 'track')} on the stick.</p>
+          {:else}
+            <p class="muted">Tick playlists below to put them on this stick.</p>
+          {/if}
+          {#if p.unanalysed && p.analysisActive}<p class="muted">{plural(p.unanalysed, 'track')} still being analysed; the next sync waits for them.</p>
+          {:else if p.unanalysed}<p class="muted">{plural(p.unanalysed, 'track')} have no analysis yet and analysis is off; they go on without it, and the player analyses them itself.</p>{/if}
+          {#if p.skipped.length}
+            <details><summary>{plural(p.skipped.length, 'track')} can’t go on the stick</summary>
+              <ul>{#each p.skipped as s, i (i)}<li>{s.label} <span class="muted">— {s.reason === 'no file' ? 'no file to copy (a record only)' : 'file missing'}</span></li>{/each}</ul>
+            </details>
+          {/if}
+          {#if p.rekordboxRunning}
+            <p class="problem">rekordbox is open. Quit it to sync: rekordbox rewrites any stick it has open.</p>
+          {:else if p.tooBig.length}
+            <p class="problem">Too big for this stick’s format (4 GB a file): {p.tooBig.join(', ')}.</p>
+          {:else if p.bytesToCopy > p.freeBytes}
+            <p class="problem">Not enough space: the sync needs {gb(p.bytesToCopy)} and the stick has {gb(p.freeBytes)} free.</p>
+          {/if}
+          <div class="actions">
+            <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || p.bytesToCopy > p.freeBytes || (!p.add && !p.remove && !p.recopy && !p.reanalyse && page.behind === 0)} onclick={() => sync()}>Sync</button>
+            <button class="button secondary" disabled={busy} onclick={eject}>Eject</button>
+          </div>
+        {/if}
+      {/if}
+    </section>
+
+    {#if confirming}
+      <div class="confirm" role="alertdialog" aria-labelledby="takeover-title">
+        <p id="takeover-title"><strong>{p?.needsTakeover === 'rekordbox-changed' ? 'Something else rewrote this stick since Booth synced it.' : 'This stick has a rekordbox export.'}</strong></p>
+        <p>{TAKEOVER}</p>
+        <div class="actions">
+          <button class="button primary" onclick={() => sync(true)}>Replace and sync</button>
+          <button class="button secondary" onclick={() => (confirming = false)}>Cancel</button>
+        </div>
+      </div>
+    {/if}
+
+    <section class="choose">
+      <h3>On this stick</h3>
+      {#if tree.length}
+        {#each tree as t (t.kind === 'folder' ? t.folder.id : t.playlist.id)}{@render node(t, 0)}{/each}
+      {:else}
+        <p class="muted">No playlists yet.</p>
+      {/if}
+    </section>
+
+    <p class="forget"><button class="button link" onclick={forget}>Forget this stick</button> <span class="muted">Its files stay on it.</span></p>
+  {/if}
+</div>
+
+<style>
+  .stick-view { padding: 20px 28px 40px; overflow-y: auto; height: 100%; max-width: 760px; }
+  header { margin-bottom: 14px; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-subtle); margin: 22px 0 8px; }
+  .name { background: none; border: 0; padding: 0; font: inherit; color: var(--text); cursor: text; }
+  .name-input { font-size: 20px; font-weight: 600; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 2px 6px; }
+  p { margin: 0 0 8px; line-height: 1.5; }
+  .muted { color: var(--text-subtle); }
+  .warn { color: var(--warning, #d29922); }
+  .ok { color: var(--success, #3fb950); }
+  .problem { color: var(--danger); }
+  .space { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--bg-input); border: 1px solid var(--border); margin: 6px 0 4px; }
+  .space .booth, .sw.booth { background: var(--accent); }
+  .space .other, .sw.other { background: var(--text-subtle); }
+  .sw.free { background: var(--bg-input); border: 1px solid var(--border-strong); }
+  .legend { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-left: 6px; }
+  .sync { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+  progress { width: 100%; margin: 4px 0 8px; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  .button { display: inline-flex; align-items: center; height: 28px; padding: 0 14px; border-radius: var(--radius); font-weight: 500; border: 1px solid transparent; cursor: pointer; font: inherit; }
+  .button.primary { background: var(--accent); color: var(--bg); }
+  .button.secondary { background: var(--bg-input); border-color: var(--border-strong); color: var(--text); }
+  .button.link { background: none; padding: 0; color: var(--text-subtle); text-decoration: underline; height: auto; }
+  .button:disabled { opacity: 0.45; cursor: default; }
+  .button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .confirm { border: 1px solid var(--warning, #d29922); border-radius: var(--radius); padding: 12px 14px; margin: 12px 0; }
+  .choose .row { display: flex; align-items: center; gap: 8px; padding-top: 3px; padding-bottom: 3px; cursor: pointer; }
+  .folder { color: var(--text-muted); }
+  .hint { font-size: 11px; color: var(--text-subtle); }
+  .smart { color: var(--accent); margin-right: 5px; font-size: 10px; }
+  details { font-size: 12px; margin: 4px 0 8px; }
+  summary { cursor: pointer; color: var(--text-muted); }
+  ul { margin: 4px 0 0; padding-left: 16px; max-height: 160px; overflow-y: auto; }
+  .setup { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .setup input { height: 28px; padding: 0 10px; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: var(--radius); }
+  .forget { margin-top: 24px; font-size: 12px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+</style>

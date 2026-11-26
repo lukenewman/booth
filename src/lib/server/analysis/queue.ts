@@ -182,6 +182,11 @@ export function analysisStatus(): QueueStatus {
 	};
 }
 
+/** Whether background analysis is on at all (off under BOOTH_NO_ANALYSIS, or before it starts). */
+export function analysisActive(): boolean {
+	return db !== null;
+}
+
 export function setQueueMode(m: 'normal' | 'fast', override: boolean): void {
 	mode = m;
 	batteryOverride = override;
