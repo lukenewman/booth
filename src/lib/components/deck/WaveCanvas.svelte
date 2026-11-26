@@ -8,7 +8,8 @@
   import { player } from '$lib/stores/player.svelte';
   import { columnHeight, columnWhiteness, type DeckWave } from '$lib/deck/waveform';
   import type { DeckTrack } from '$lib/deck/types';
-  import { beatsIn, columnRange, cuesIn, msToX, scrollViewport, xToMs, type Viewport } from '$lib/deck/geometry';
+  import { beatsIn, columnRange, cuesIn, msToX, needsDecoded, scrollViewport, xToMs, type Viewport } from '$lib/deck/geometry';
+  import { envelope } from '$lib/deck/decoded';
   import { deck } from '$lib/stores/deck.svelte';
 
   let {
@@ -120,8 +121,19 @@
     const v = scrollViewport(player.preciseTime() * 1000, spanMs, w, PLAYHEAD_FRAC);
     const top = FLAG_H;
     const wh = h - top;
-    // Each pixel shows the tallest stored column under it, so zooming out never drops a peak.
-    if (wave && wave.detail.length) {
+    // Past the stored detail (a column wider than a pixel), draw the decoded audio once it's ready.
+    const deep = needsDecoded(v);
+    if (deep) deck.ensureDecoded();
+    if (deep && deck.decoded) {
+      const e = envelope(deck.decoded, v.startMs, v.endMs, w);
+      const mid = top + wh / 2;
+      ctx.fillStyle = colours.blue;
+      for (let x = 0; x < w; x++) {
+        const y0 = mid - e.max[x] * (wh / 2);
+        ctx.fillRect(x, y0, 1, Math.max(1, (e.max[x] - e.min[x]) * (wh / 2)));
+      }
+    } else if (wave && wave.detail.length) {
+      // Each pixel shows the tallest stored column under it, so zooming out never drops a peak.
       const cols = wave.detail;
       for (let x = 0; x < w; x++) {
         const [a, b] = columnRange({ startMs: xToMs(v, x), endMs: xToMs(v, x + 1), widthPx: 1 }, cols.length);
@@ -140,6 +152,13 @@
         ctx.fillStyle = b.bar ? colours.bar : colours.beat;
         ctx.fillRect(b.bar ? x - 1 : x, top, b.bar ? 2 : 1, wh);
       }
+    }
+    if (deep && deck.decodeState === 'loading') {
+      ctx.font = '10px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = colours.white;
+      ctx.fillText('loading detail…', w - 4, top + 2);
     }
     flags = [];
     ctx.font = '600 10px ui-monospace, Menlo, monospace';

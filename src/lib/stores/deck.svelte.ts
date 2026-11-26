@@ -2,6 +2,8 @@ import { DEFAULT_SPAN_INDEX, ZOOM_SPANS_MS } from '$lib/deck/geometry';
 import { decodeDeckWave, type DeckWave } from '$lib/deck/waveform';
 import type { DeckTrack } from '$lib/deck/types';
 import { latest } from '$lib/deck/latest';
+import { decodeForDeck, type DecodedAudio } from '$lib/deck/decoded';
+import { player } from '$lib/stores/player.svelte';
 
 const OPEN_KEY = 'booth.deck.open';
 const readOpen = () => { try { return localStorage.getItem(OPEN_KEY) === '1'; } catch { return false; } };
@@ -13,10 +15,42 @@ class DeckStore {
 	track = $state<DeckTrack | null>(null);
 	wave = $state<DeckWave | null>(null);
 	spanIndex = $state(DEFAULT_SPAN_INDEX);
+	/** The track's audio decoded in the browser, for zoom past the stored waveform. */
+	decoded = $state<DecodedAudio | null>(null);
+	decodeState = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+	private decodeAbort: AbortController | null = null;
 	private guard = latest();
 	private poll: ReturnType<typeof setTimeout> | null = null;
 
 	get spanMs() { return ZOOM_SPANS_MS[this.spanIndex]; }
+
+	/** Start decoding the playing track once, the first time a view needs it. A failure isn't retried for this track. */
+	ensureDecoded() {
+		if (this.decodeState !== 'idle') return;
+		const np = player.nowPlaying;
+		if (!np) return;
+		const url = np.streamUrl ?? `/api/stream/${encodeURIComponent(np.trackId)}`;
+		const ctrl = new AbortController();
+		this.decodeAbort = ctrl;
+		this.decodeState = 'loading';
+		decodeForDeck(url, ctrl.signal).then(
+			(d) => {
+				if (ctrl.signal.aborted) return;
+				this.decoded = d;
+				this.decodeState = 'ready';
+			},
+			() => {
+				if (!ctrl.signal.aborted) this.decodeState = 'failed';
+			},
+		);
+	}
+
+	private dropDecoded() {
+		this.decodeAbort?.abort();
+		this.decodeAbort = null;
+		this.decoded = null;
+		this.decodeState = 'idle';
+	}
 
 	toggle() {
 		this.open = !this.open;
@@ -28,7 +62,11 @@ class DeckStore {
 	async load(trackId: string, fileId?: string) {
 		const mine = this.guard.begin();
 		if (this.poll) { clearTimeout(this.poll); this.poll = null; }
-		if (this.track?.trackId !== trackId) { this.track = null; this.wave = null; }
+		if (this.track?.trackId !== trackId || this.track?.fileId !== (fileId ?? this.track?.fileId)) {
+			this.track = null;
+			this.wave = null;
+			this.dropDecoded();
+		}
 		try {
 			const q = fileId ? `?file=${encodeURIComponent(fileId)}` : '';
 			const r = await fetch(`/api/deck/track/${encodeURIComponent(trackId)}${q}`);
