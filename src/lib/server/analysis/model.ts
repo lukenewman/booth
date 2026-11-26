@@ -6,6 +6,7 @@
  * because the analysis worker runs outside SvelteKit.
  */
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { createReadStream, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -33,7 +34,8 @@ export function modelPath(): string {
 export function gridsSupported(): boolean {
 	if (process.arch !== 'arm64') return false;
 	try {
-		import.meta.resolve('onnxruntime-node');
+		// createRequire, not import.meta.resolve: Vite's SSR runtime lacks the latter.
+		createRequire(import.meta.url).resolve('onnxruntime-node');
 		return true;
 	} catch {
 		return false;

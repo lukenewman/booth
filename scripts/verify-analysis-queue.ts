@@ -1,0 +1,118 @@
+// The background analysis queue: what's pending, priorities, worker deaths,
+// battery and fast mode. Workers are faked in-process; the real worker is
+// smoke-tested separately (see the plan, Task 7/8).
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const dir = mkdtempSync(join(tmpdir(), 'booth-queue-'));
+process.env.BOOTH_ANALYSIS_PATH = join(dir, 'analysis');
+const { runMigrations } = await import('../src/lib/server/db/migrate');
+const q = await import('../src/lib/server/analysis/queue');
+const { loadAnalysis } = await import('../src/lib/server/analysis/store');
+const { waveforms, encodeWaveforms } = await import('../src/lib/server/analysis/waveform');
+
+let failures = 0;
+const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
+const settle = async (until: () => boolean, ms = 3000) => {
+	const t = Date.now();
+	while (!until() && Date.now() - t < ms) await Bun.sleep(10);
+};
+
+const db = new Database(':memory:');
+db.exec('PRAGMA foreign_keys = ON');
+runMigrations(db);
+const files = ['a', 'b', 'c'].map((k, i) => {
+	const path = join(dir, `${k}.mp3`);
+	writeFileSync(path, `audio ${k}`);
+	db.prepare(`INSERT INTO audio_file (id, path, size, mtime_ms, first_seen_at) VALUES (?, ?, 1, 1, ?)`).run(`f${k}`, path, `2026-01-0${i + 1}`);
+	db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'test')`).run(`t${k}`, `f${k}`);
+	return { id: `f${k}`, path };
+});
+// A file no track uses (a hand-over copy, say) is never analysed.
+writeFileSync(join(dir, 'orphan.mp3'), 'x');
+db.prepare(`INSERT INTO audio_file (id, path) VALUES ('forphan', ?)`).run(join(dir, 'orphan.mp3'));
+
+const fakeWave = encodeWaveforms(waveforms(new Float32Array(22050), 22050));
+let dieOn: string | null = null;
+let spawned = 0;
+const seen: string[] = [];
+const spawner: q.WorkerSpawner = () => {
+	spawned++;
+	let onLine: (m: any) => void = () => {};
+	let onExit: (code: number) => void = () => {};
+	let dead = false;
+	return {
+		send(job: { fileId: string; path: string; wavePath: string }) {
+			queueMicrotask(() => {
+				if (dead) return;
+				seen.push(job.fileId);
+				if (job.fileId === dieOn) {
+					dead = true;
+					onExit(1);
+					return;
+				}
+				writeFileSync(`${job.wavePath}.tmp`, fakeWave);
+				onLine({ fileId: job.fileId, ok: true, analysis: { status: 'ok', durationMs: 1000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120 } });
+			});
+		},
+		onLine(cb) { onLine = cb; queueMicrotask(() => cb({ ready: true, grids: true })); },
+		onExit(cb) { onExit = cb; },
+		kill() { dead = true; },
+	};
+};
+q.__setEnvironmentForTests({ cores: 10, memGb: 32, onBattery: false, gridsSupported: true, modelReady: true });
+
+// Priority first, then newest first.
+assert(JSON.stringify(q.pendingFiles(db).map((f) => f.fileId)) === '["fc","fb","fa"]', 'newest files first; orphan copies skipped');
+assert(q.pendingFiles(db, { priority: ['fa'] })[0].fileId === 'fa', 'priority files first');
+
+q.startAnalysisQueue(db, spawner);
+await settle(() => q.analysisStatus().done === 3);
+assert(q.analysisStatus().done === 3 && q.analysisStatus().total === 3, 'all three analysed');
+assert(loadAnalysis(db, 'fa')?.bpm === 120 && existsSync(join(dir, 'analysis', 'fa.wave')), 'results stored with waveforms');
+await settle(() => q.analysisStatus().running === 0);
+assert(q.analysisStatus().running === 0, 'workers are stopped when nothing is left (frees their memory)');
+
+// A file that changes is analysed again; one that vanished isn't, until it's back.
+utimesSync(files[0].path, new Date(), new Date(Date.now() + 5000));
+rmSync(files[1].path);
+assert(JSON.stringify(q.pendingFiles(db).map((f) => f.fileId)) === '["fa"]', 'changed file pending again; missing file not pending');
+writeFileSync(files[1].path, 'audio b, edited and back');
+assert(q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'a file back on disk with new contents is pending again');
+
+// A worker that dies mid-file: counted, replaced, the rest carry on.
+dieOn = 'fa';
+const before = spawned;
+q.kickAnalysisQueue();
+await settle(() => loadAnalysis(db, 'fb')?.fileSize !== 1 && loadAnalysis(db, 'fa')?.attempts === 1);
+assert(loadAnalysis(db, 'fa')?.attempts === 1 && loadAnalysis(db, 'fa')?.status === 'failed', 'a worker death is counted against its file');
+assert(spawned > before, 'a replacement worker is spawned');
+await settle(() => q.analysisStatus().running === 0);
+assert(loadAnalysis(db, 'fb')?.status === 'ok', 'the other file still finished');
+q.kickAnalysisQueue();
+await settle(() => loadAnalysis(db, 'fa')?.attempts === 2);
+await settle(() => q.analysisStatus().running === 0);
+assert(!q.pendingFiles(db).some((f) => f.fileId === 'fa'), 'after two deaths an unchanged file is left alone');
+
+// Workers: one normally; fast mode sized to the machine; one on battery unless allowed.
+assert(q.workerTarget() === 1, 'normal mode runs one worker');
+q.setQueueMode('fast', false);
+assert(q.workerTarget() === 5, 'fast mode: within memory, ~5 GB a worker (10 cores, 32 GB → 5)');
+q.__setEnvironmentForTests({ cores: 6, memGb: 64 });
+assert(q.workerTarget() === 4, 'fast mode: capped at cores − 2 (6 cores → 4)');
+q.__setEnvironmentForTests({ cores: 10, memGb: 16 });
+assert(q.workerTarget() === 2, 'a 16 GB Mac runs two');
+q.__setEnvironmentForTests({ onBattery: true });
+assert(q.workerTarget() === 1, 'on battery fast mode drops to one worker');
+q.setQueueMode('fast', true);
+assert(q.workerTarget() === 2, 'unless allowed on battery');
+q.setQueueMode('normal', false);
+
+// Restart: a leftover temp waveform with no row is ignored, and the file is analysed.
+db.prepare(`DELETE FROM file_analysis WHERE file_id = 'fc'`).run();
+writeFileSync(join(dir, 'analysis', 'fc.wave.tmp'), 'half written');
+assert(q.pendingFiles(db).some((f) => f.fileId === 'fc'), 'a file with only a leftover temp waveform is pending');
+q.stopAnalysisQueue();
+if (failures) process.exit(1);

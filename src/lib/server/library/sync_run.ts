@@ -27,6 +27,7 @@ import {
   startBackgroundAnalysis,
   type AnalysisCounts,
 } from '../analysis/run';
+import { kickAnalysisQueue } from '../analysis/queue';
 
 export { listSyncRuns } from './sync_history';
 
@@ -242,6 +243,9 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
               summary     = ?
         WHERE id = ?`,
     ).run(JSON.stringify(summary), id);
+
+    // New and changed files join Booth's analysis queue (a no-op until it's started).
+    kickAnalysisQueue();
 
     // Started after the row is written, so the completion callback cannot race
     // the initial write and lose its own result. Nothing has awaited since the

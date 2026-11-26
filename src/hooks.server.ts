@@ -12,6 +12,7 @@ import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
+import { startAnalysisQueue } from '$lib/server/analysis/queue';
 
 // SvelteKit imports this module (and renders pages through `handle`) while
 // building. Everything below that reads settings, opens the library or starts
@@ -136,6 +137,9 @@ export const handle: Handle = async ({ event, resolve }) => {
   resumeOwnedWritesOnce(getDb());
   // A hand-over interrupted between recording a move and making it is resolved.
   recoverHandoverOnce(getDb());
+  // Booth's own analysis of every library file, in the background.
+  // BOOTH_NO_ANALYSIS=1 turns it off (demo libraries, throwaway servers).
+  if (env.BOOTH_NO_ANALYSIS !== '1') startAnalysisQueue(getDb());
   // With a Booth Cloud configured, keep it in step. Nothing at all runs without one.
   if (cloudConfig()) startCloudSyncOnce();
   // Inside the desktop app, mark the page before any script runs so its own
