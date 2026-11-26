@@ -7,6 +7,13 @@
 export interface DecodedAudio { rate: number; samples: Float32Array }
 
 const RATE = 22050;
+/**
+ * Decoding holds the whole file in memory, briefly at its own rate and channels:
+ * ~2.5 GB for a 2-hour mix, enough to crash the page. Past this, deep zoom stays
+ * on the stored waveform.
+ */
+const MAX_DECODE_MS = 20 * 60_000;
+export const canDecode = (durationMs: number | null | undefined) => !!durationMs && durationMs <= MAX_DECODE_MS;
 
 export async function decodeForDeck(url: string, signal?: AbortSignal): Promise<DecodedAudio> {
 	const bytes = await (await fetch(url, { signal })).arrayBuffer();

@@ -1,8 +1,8 @@
 import { DEFAULT_SPAN_INDEX, ZOOM_SPANS_MS } from '$lib/deck/geometry';
 import { decodeDeckWave, type DeckWave } from '$lib/deck/waveform';
 import type { DeckTrack } from '$lib/deck/types';
-import { latest } from '$lib/deck/latest';
-import { decodeForDeck, type DecodedAudio } from '$lib/deck/decoded';
+import { deckKey, latest, pollDelay } from '$lib/deck/latest';
+import { canDecode, decodeForDeck, type DecodedAudio } from '$lib/deck/decoded';
 import { player } from '$lib/stores/player.svelte';
 
 const OPEN_KEY = 'booth.deck.open';
@@ -21,6 +21,8 @@ class DeckStore {
 	private decodeAbort: AbortController | null = null;
 	private guard = latest();
 	private poll: ReturnType<typeof setTimeout> | null = null;
+	private key = '';
+	private pollAttempt = 0;
 
 	get spanMs() { return ZOOM_SPANS_MS[this.spanIndex]; }
 
@@ -29,6 +31,11 @@ class DeckStore {
 		if (this.decodeState !== 'idle') return;
 		const np = player.nowPlaying;
 		if (!np) return;
+		// A long mix would take gigabytes to decode; it stays on the stored waveform.
+		if (!canDecode(this.track?.durationMs)) {
+			this.decodeState = 'failed';
+			return;
+		}
 		const url = np.streamUrl ?? `/api/stream/${encodeURIComponent(np.trackId)}`;
 		const ctrl = new AbortController();
 		this.decodeAbort = ctrl;
@@ -62,7 +69,10 @@ class DeckStore {
 	async load(trackId: string, fileId?: string) {
 		const mine = this.guard.begin();
 		if (this.poll) { clearTimeout(this.poll); this.poll = null; }
-		if (this.track?.trackId !== trackId || this.track?.fileId !== (fileId ?? this.track?.fileId)) {
+		const key = deckKey(trackId, fileId);
+		if (key !== this.key) {
+			this.key = key;
+			this.pollAttempt = 0;
 			this.track = null;
 			this.wave = null;
 			this.dropDecoded();
@@ -76,7 +86,8 @@ class DeckStore {
 			const t = (await r.json()) as DeckTrack;
 			if (!this.guard.isCurrent(mine)) return;
 			this.track = t;
-			if (t.waveformUrl) {
+			if (!t.waveformUrl) this.wave = null;
+			else {
 				let w = waveCache.get(t.waveformUrl);
 				if (!w) {
 					const wr = await fetch(t.waveformUrl);
@@ -86,8 +97,8 @@ class DeckStore {
 				}
 				if (this.guard.isCurrent(mine)) this.wave = w;
 			}
-			// Waiting on analysis: look again until it lands.
-			if (t.status === 'pending') this.poll = setTimeout(() => this.load(trackId, fileId), 3000);
+			// Waiting on analysis: look again until it lands, less often the longer it takes.
+			if (t.status === 'pending') this.poll = setTimeout(() => this.load(trackId, fileId), pollDelay(this.pollAttempt++));
 		} catch {
 			/* offline: keep what we had */
 		}

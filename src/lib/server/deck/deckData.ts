@@ -6,6 +6,7 @@
  * browser's (rekordbox keeps the encoder delay browsers drop).
  */
 import type { Database } from 'bun:sqlite';
+import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, rekordboxShiftMs } from '../analysis/grid';
 import { bpmSource } from '../library/bpm';
@@ -15,9 +16,20 @@ import type { GridSection } from '../cdj/rekordbox-xml';
 
 interface FileRow { id: string; path: string; present: number }
 
-/** The file a track plays: the chosen one, else its local file (a present one first). */
+/**
+ * The file a track plays: the chosen one, else the file at the path playback
+ * streams (its file_path match key, which a takeover points at the managed copy),
+ * else its linked local file.
+ */
 function fileFor(db: Database, trackId: string, fileId?: string): FileRow | null {
 	if (fileId) return db.prepare(`SELECT id, path, present FROM audio_file WHERE id = ?`).get(fileId) as FileRow | null;
+	const streamed = db
+		.prepare(
+			`SELECT f.id, f.path, f.present FROM match_key mk JOIN audio_file f ON f.path = mk.key_value
+			  WHERE mk.entity_kind = 'track' AND mk.entity_id = ? AND mk.key_type = 'file_path'`,
+		)
+		.get(trackId) as FileRow | null;
+	if (streamed) return streamed;
 	return db
 		.prepare(
 			`SELECT f.id, f.path, f.present FROM source_link sl JOIN audio_file f ON f.id = sl.external_id
@@ -70,7 +82,8 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	const out: DeckTrack = {
 		...base,
 		durationMs: a?.durationMs ?? track.duration_ms,
-		status: !file.present ? 'missing' : a ? a.status : 'pending',
+		// `present` only changes on a library sync; an unplugged drive shows up here first.
+		status: !file.present || !existsSync(file.path) ? 'missing' : a ? a.status : 'pending',
 	};
 	const analysedAt = a ? (db.prepare(`SELECT analysed_at, has_waveform FROM file_analysis WHERE file_id = ?`).get(file.id) as { analysed_at: string; has_waveform: number }) : null;
 	if (analysedAt?.has_waveform) out.waveformUrl = `/api/deck/waveform/${encodeURIComponent(file.id)}?v=${encodeURIComponent(analysedAt.analysed_at)}`;

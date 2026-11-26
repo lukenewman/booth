@@ -32,6 +32,8 @@
   let canvas: HTMLCanvasElement;
   let width = $state(0);
   let dragging = $state(false);
+  /** Where an overview drag would seek to; shown as the playhead, sought on release (each seek is a new range request). */
+  let dragMs = $state<number | null>(null);
 
   // Read once from the CSS custom properties in app.css.
   let colours = { blue: '#2f7cf6', white: '#cfe3ff', shade: 'rgba(0,0,0,.45)', beat: 'rgba(255,255,255,.18)', bar: 'rgba(255,80,80,.8)', playhead: '#fff' };
@@ -95,7 +97,7 @@
     const dur = durationMs();
     if (!dur) return;
     const v: Viewport = { startMs: 0, endMs: dur, widthPx: w };
-    const px = msToX(v, player.preciseTime() * 1000);
+    const px = msToX(v, dragMs ?? player.preciseTime() * 1000);
     ctx.fillStyle = colours.shade;
     ctx.fillRect(0, 0, px, h);
     for (const c of track?.cues ?? []) {
@@ -195,7 +197,7 @@
 
   // Animate only while something moves; otherwise redraw once per change.
   $effect(() => {
-    void [wave, track, width, heightPx, spanMs, mode, player.currentTime];
+    void [wave, track, width, heightPx, spanMs, mode, player.currentTime, dragMs];
     if (!player.isPlaying && !dragging) {
       draw();
       return;
@@ -209,11 +211,11 @@
     return () => cancelAnimationFrame(id);
   });
 
-  function seekAt(e: PointerEvent) {
+  function msAt(e: PointerEvent): number | null {
     const dur = durationMs();
-    if (!dur || !onSeek) return;
+    if (!dur) return null;
     const x = e.clientX - canvas.getBoundingClientRect().left;
-    onSeek(Math.max(0, Math.min(dur, xToMs({ startMs: 0, endMs: dur, widthPx: width }, x))));
+    return Math.max(0, Math.min(dur, xToMs({ startMs: 0, endMs: dur, widthPx: width }, x)));
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -224,17 +226,20 @@
       if (hit) onSeek?.(hit.ms);
       return;
     }
+    if (!onSeek) return;
     canvas.setPointerCapture(e.pointerId);
     dragging = true;
-    seekAt(e);
+    dragMs = msAt(e);
   }
   function onPointerMove(e: PointerEvent) {
-    if (dragging) seekAt(e);
+    if (dragging) dragMs = msAt(e);
   }
   function onPointerUp(e: PointerEvent) {
     if (!dragging) return;
-    seekAt(e);
+    const ms = msAt(e);
+    if (ms !== null) onSeek?.(ms);
     dragging = false;
+    dragMs = null;
   }
 </script>
 
@@ -247,7 +252,7 @@
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
-    onpointercancel={() => (dragging = false)}
+    onpointercancel={() => { dragging = false; dragMs = null; }}
     aria-label={mode === 'overview' ? 'Track overview, click to seek' : 'Track waveform'}
   ></canvas>
 </div>

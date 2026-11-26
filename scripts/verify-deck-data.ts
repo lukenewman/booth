@@ -87,4 +87,17 @@ db.prepare(`INSERT INTO audio_file (id, path) VALUES ('f-alt', ?)`).run(join(dir
 writeFileSync(join(dir, 'alt.mp3'), 'alt');
 assert(deckTrack(db, id.one, 'f-alt')!.fileId === 'f-alt', 'chosen file wins');
 assert(deckTrack(db, 'nope') === null, 'unknown track: null');
+
+// An unplugged drive before the next sync: present is still 1 but the file is gone.
+const { rmSync } = await import('node:fs');
+db.prepare(`UPDATE audio_file SET present = 1 WHERE id = 'f-three'`).run();
+rmSync(join(dir, 'three.mp3'));
+assert(deckTrack(db, id.three)!.status === 'missing', 'file gone from disk: missing, not analysing');
+db.prepare(`UPDATE audio_file SET present = 1 WHERE id = 'f-two'`).run();
+
+// The link names one file, playback's path another (a managed copy after a takeover): the deck shows what plays.
+db.prepare(`UPDATE match_key SET key_value = ? WHERE entity_kind = 'track' AND entity_id = ? AND key_type = 'file_path'`).run(join(dir, 'alt.mp3'), id.two);
+assert(deckTrack(db, id.two)!.fileId === 'f-alt', 'default file is the one playback streams');
+db.prepare(`UPDATE match_key SET key_value = ? WHERE entity_kind = 'track' AND entity_id = ? AND key_type = 'file_path'`).run(join(dir, 'two.mp3'), id.two);
+assert(deckTrack(db, id.two)!.fileId === 'f-two', 'and follows it back');
 if (failures) process.exit(1);
