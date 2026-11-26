@@ -22,6 +22,10 @@ cp -R src/lib/server/db/migrations "$STAGE/app/migrations"
 cp desktop/settings.env.example "$STAGE/app/"
 (cd "$STAGE/app" && bun install --production --frozen-lockfile --ignore-scripts)
 rm "$STAGE/app/package.json" "$STAGE/app/bun.lock"
+# The beat tracker's runtime is native and ships no Intel Mac build, so the zips
+# leave it out: they get waveforms and the old tempo estimate, no beat grids
+# (the Analysis panel says so). The Apple Silicon DMG carries it.
+rm -rf "$STAGE/app/node_modules/onnxruntime-node" "$STAGE/app/node_modules/onnxruntime-common"
 if find "$STAGE/app/node_modules" -name '*.node' | grep -q .; then
   echo "native module in node_modules — zips would not be arch-independent" >&2
   exit 1

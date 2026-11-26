@@ -354,13 +354,31 @@ function workerFile(): string {
 	return join(process.cwd(), 'build', 'analysis-worker.js');
 }
 
+const liveProcs = new Set<ReturnType<typeof Bun.spawn>>();
+let exitHooked = false;
+function hookExit(): void {
+	if (exitHooked) return;
+	exitHooked = true;
+	const killAll = () => {
+		for (const p of liveProcs) p.kill();
+	};
+	process.once('exit', killAll);
+	for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { killAll(); });
+}
+
 function realSpawner({ noGrid }: { noGrid: boolean }): WorkerHandle {
+	hookExit();
 	const proc = Bun.spawn(['nice', '-n', '10', process.execPath, workerFile()], {
 		stdin: 'pipe',
 		stdout: 'pipe',
 		stderr: 'inherit',
 		env: { ...process.env, ...(noGrid ? { BOOTH_ANALYSIS_NO_GRID: '1' } : {}) },
 	});
+	// A worker must never keep the server alive: adapter-node's graceful shutdown
+	// waits for the event loop to drain, and a busy worker would hold it open.
+	proc.unref();
+	liveProcs.add(proc);
+	void proc.exited.then(() => liveProcs.delete(proc));
 	let onLine: (msg: any) => void = () => {};
 	let onExit: (code: number) => void = () => {};
 	void (async () => {

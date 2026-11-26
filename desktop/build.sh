@@ -20,6 +20,8 @@ cp "$DESKTOP/settings.env.example" "$STAGE/"
 cp "$ROOT/package.json" "$ROOT/bun.lock" "$STAGE/"
 (cd "$STAGE" && bun install --production --frozen-lockfile --ignore-scripts)
 rm "$STAGE/package.json" "$STAGE/bun.lock"
+# The beat tracker's runtime carries Linux and Windows binaries too (~200 MB); the Mac app needs only its own.
+rm -rf "$STAGE"/node_modules/onnxruntime-node/bin/napi-v*/{linux,win32}
 
 # 2. Dock icon, drawn by the same script as the web icons.
 rm -rf "$DESKTOP/icon.iconset"
