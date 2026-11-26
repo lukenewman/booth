@@ -21,6 +21,11 @@ export interface StickTrack {
 	analysisKey: string;
 	anlz: { folder: string; stem: string };
 	artworkId: number;
+	/** Facts for the database row, kept so an unchanged track needn't be probed again. */
+	sampleRate?: number;
+	bitrate?: number;
+	tempoCenti?: number;
+	dateAdded?: string;
 }
 
 export interface StickRecord {
@@ -29,6 +34,8 @@ export interface StickRecord {
 	writtenAt: string;
 	/** sha1 of export.pdb as Booth last wrote it; anything else there means rekordbox (or something) rewrote it. */
 	pdbSha1: string | null;
+	/** contentFingerprint of the database Booth wrote: still equal after a player adds history. */
+	contentSha1?: string;
 	nextTrackId: number;
 	tracks: StickTrack[];
 	artwork: { id: number; hash: string }[];

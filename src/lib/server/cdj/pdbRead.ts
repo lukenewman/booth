@@ -89,3 +89,22 @@ export function historyEntryRow(e: { trackId: number; playlistId: number; entryI
 		return out;
 	};
 }
+
+/**
+ * A hash of everything in a stick's database except the history: the tables a
+ * player never writes. Players append history in place, rekordbox rewrites the
+ * lot, so a matching fingerprint with a different file means "the player wrote
+ * history", not "something else rewrote the stick".
+ */
+export function contentFingerprint(pdb: Uint8Array): string {
+	const h = new Bun.CryptoHasher('sha1');
+	for (const type of [Table.tracks, Table.artists, Table.albums, Table.artwork, Table.playlistTree, Table.playlistEntries]) {
+		const rows = readTableRows(pdb, type);
+		h.update(`${type}:${rows.length};`);
+		for (const r of rows) {
+			h.update(`${r.length}:`);
+			h.update(r);
+		}
+	}
+	return h.digest('hex');
+}

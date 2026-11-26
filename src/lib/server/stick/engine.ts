@@ -1,0 +1,392 @@
+/**
+ * Syncing a stick. In this order, so a stick pulled at any moment still works:
+ *  1. checks (rekordbox not running, writable, space, file sizes, takeover);
+ *  2. copy new and changed audio (each through a .part file);
+ *  3. write analysis files where players look for them;
+ *  4. rebuild the database with the player's history carried over, written
+ *     beside the old one and swapped in last, after checking rekordbox again;
+ *  5. remove what's no longer wanted;
+ *  6. update Booth's record of what's on the stick.
+ * Until step 4's swap the player sees the previous set. Only files the record
+ * names are ever removed.
+ */
+import type { Database } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
+import { ulid } from 'ulid';
+import { anlzFolder, indexLocalAnalysis, type LocalAnalysis } from '../cdj/anlz';
+import { artworkPath, thumbnailsFor } from '../cdj/artwork';
+import {
+	EXPORT_EXT_TABLES, FileType, STATIC_ROWS, Table, albumRow, artistRow, artworkRow, buildDatabase, hex,
+	playlistEntryRow, playlistTreeRow, rawRow, trackRow, type RowBuilder, type TrackRow,
+} from '../cdj/pdb';
+import { contentFingerprint, historyEntryRow, readHistory } from '../cdj/pdbRead';
+import { bpmSource } from '../library/bpm';
+import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
+import { planSync, type PlannedTrack } from './plan';
+import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack } from './record';
+import { analysisFiles, analysisKeyFor, copyAudio } from './trackFiles';
+
+export type SyncProblem =
+	| { kind: 'rekordbox-running' }
+	| { kind: 'not-writable' }
+	| { kind: 'no-space'; needed: number; free: number }
+	| { kind: 'too-big'; files: string[] }
+	| { kind: 'takeover-needed'; reason: 'rekordbox-export' | 'rekordbox-changed' }
+	| { kind: 'cancelled'; copied: number };
+
+export interface SyncProgress {
+	phase: 'checking' | 'copying' | 'analysis' | 'database' | 'cleaning' | 'done';
+	done: number;
+	total: number;
+	current?: string;
+}
+
+export interface SyncResult {
+	ok: true;
+	stickId: string;
+	copied: number;
+	reanalysed: number;
+	removed: number;
+	kept: number;
+	conversions: number;
+	skipped: DesiredState['skipped'];
+	failed: { label: string; reason: string }[];
+	playlistKeys: Record<string, string>;
+}
+
+export interface SyncOptions {
+	confirmTakeover?: boolean;
+	onProgress?: (p: SyncProgress) => void;
+	signal?: AbortSignal;
+	rekordboxRunning?: () => boolean;
+	freeBytes?: (root: string) => number;
+}
+
+const FAT_MAX = 4 * 1024 ** 3 - 1;
+/** Room kept free beyond the audio: analysis files, artwork and the database. */
+const MARGIN = 20 * 1024 ** 2;
+
+export function rekordboxIsRunning(): boolean {
+	return Bun.spawnSync(['pgrep', '-x', 'rekordbox']).exitCode === 0;
+}
+
+function freeBytesOf(root: string): number {
+	const s = statfsSync(root);
+	return Number(s.bavail) * Number(s.bsize);
+}
+
+/** The file system holding `root`, from mount(8): 'msdos' for FAT, 'exfat', 'apfs', … */
+function fsTypeOf(root: string): string | null {
+	const out = Bun.spawnSync(['mount']).stdout.toString();
+	let best: { point: string; type: string } | null = null;
+	for (const line of out.split('\n')) {
+		const m = line.match(/ on (.+) \(([^,)]+)/);
+		if (m && (root === m[1] || root.startsWith(m[1].endsWith('/') ? m[1] : `${m[1]}/`)) && (!best || m[1].length > best.point.length)) best = { point: m[1], type: m[2] };
+	}
+	return best?.type ?? null;
+}
+
+const probe = (path: string) => {
+	const out = Bun.spawnSync(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bit_rate:format=bit_rate', '-of', 'json', path]).stdout.toString();
+	try {
+		const j = JSON.parse(out);
+		const s = j.streams?.[0] ?? {};
+		return { codec: (s.codec_name as string) ?? null, sampleRate: Number(s.sample_rate) || 44100, bitrate: Math.round((Number(s.bit_rate) || Number(j.format?.bit_rate) || 0) / 1000) };
+	} catch {
+		return { codec: null, sampleRate: 44100, bitrate: 0 };
+	}
+};
+
+const fileTypeOf = (usbPath: string) => {
+	const ext = extname(usbPath).toLowerCase().slice(1);
+	return (FileType as Record<string, number>)[ext === 'aif' ? 'aiff' : ext] ?? 0;
+};
+
+const writeAtomic = (path: string, bytes: Uint8Array) => {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(`${path}.tmp`, bytes);
+	renameSync(`${path}.tmp`, path);
+};
+
+function removeEmptyDirs(root: string, from: string) {
+	for (let d = from; d.startsWith(join(root, 'Contents')) && d !== join(root, 'Contents'); d = dirname(d)) {
+		try {
+			if (readdirSync(d).length) break;
+			rmdirSync(d);
+		} catch {
+			break;
+		}
+	}
+}
+
+export async function syncStick(db: Database, root: string, sel: StickSelection, opts: SyncOptions = {}): Promise<SyncResult | { ok: false; problem: SyncProblem }> {
+	const progress = (p: SyncProgress) => opts.onProgress?.(p);
+	const rekordboxRunning = opts.rekordboxRunning ?? rekordboxIsRunning;
+	progress({ phase: 'checking', done: 0, total: 0 });
+
+	// 1. Checks.
+	if (rekordboxRunning()) return { ok: false, problem: { kind: 'rekordbox-running' } };
+	try {
+		mkdirSync(join(root, 'PIONEER/booth'), { recursive: true });
+		writeFileSync(join(root, 'PIONEER/booth/.probe'), '');
+		rmSync(join(root, 'PIONEER/booth/.probe'));
+	} catch {
+		return { ok: false, problem: { kind: 'not-writable' } };
+	}
+	const pdbPath = join(root, 'PIONEER/rekordbox/export.pdb');
+	const extPdbPath = join(root, 'PIONEER/rekordbox/exportExt.pdb');
+	const record = readRecord(root);
+	const currentSha = sha1File(pdbPath);
+	// The player writes history into the database; only a change elsewhere means something else rewrote it.
+	const rewritten = currentSha && (!record || (record.pdbSha1 !== currentSha && record.contentSha1 !== contentFingerprint(readFileSync(pdbPath))));
+	if (rewritten && !opts.confirmTakeover) {
+		return { ok: false, problem: { kind: 'takeover-needed', reason: record ? 'rekordbox-changed' : 'rekordbox-export' } };
+	}
+
+	const desired = desiredState(db, sel);
+	const rbIndex: Map<string, LocalAnalysis[]> = bpmSource() === 'rekordbox' ? indexLocalAnalysis() : new Map();
+	const codecs = new Map<string, string | null>();
+	const plan = planSync(record, desired, {
+		analysisKeyFor: (fileId) => {
+			const d = desired.tracks.get(fileId)!;
+			return analysisKeyFor(db, fileId, d.path, d.durationMs, rbIndex);
+		},
+		codecOf: (path) => {
+			if (!codecs.has(path)) codecs.set(path, /\.(mp3|wav|aiff?)$/i.test(path) ? null : probe(path).codec);
+			return codecs.get(path)!;
+		},
+		stickSize: (usbPath) => {
+			try {
+				return statSync(join(root, usbPath)).size;
+			} catch {
+				return null;
+			}
+		},
+		sourceStat: (path) => {
+			const s = statSync(path);
+			return { size: s.size, mtimeMs: Math.round(s.mtimeMs) };
+		},
+	});
+	const free = (opts.freeBytes ?? freeBytesOf)(root);
+	if (plan.bytesToCopy + MARGIN > free) return { ok: false, problem: { kind: 'no-space', needed: plan.bytesToCopy + MARGIN, free } };
+	if (fsTypeOf(root) === 'msdos') {
+		const big = plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`);
+		if (big.length) return { ok: false, problem: { kind: 'too-big', files: big } };
+	}
+
+	const byFile = new Map((record?.tracks ?? []).map((t) => [t.fileId, t]));
+	const failed: SyncResult['failed'] = [];
+	const today = new Date().toISOString().slice(0, 10);
+	const label = (p: PlannedTrack) => `${p.desired.artist} — ${p.desired.title}`;
+
+	// 2. Copy.
+	const copied: PlannedTrack[] = [];
+	const facts = new Map<string, { size: number; sampleRate: number; bitrate: number }>();
+	for (const [i, p] of plan.copy.entries()) {
+		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: copied.length } };
+		progress({ phase: 'copying', done: i, total: plan.copy.length, current: label(p) });
+		try {
+			await copyAudio(p.desired.path, join(root, p.usbPath), p.convert);
+			const pr = probe(join(root, p.usbPath));
+			facts.set(p.fileId, { size: statSync(join(root, p.usbPath)).size, sampleRate: pr.sampleRate, bitrate: pr.bitrate });
+			copied.push(p);
+		} catch (e) {
+			failed.push({ label: label(p), reason: (e as Error).message });
+		}
+		progress({ phase: 'copying', done: i + 1, total: plan.copy.length, current: label(p) });
+	}
+	if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: copied.length } };
+	const copiedIds = new Set(copied.map((p) => p.fileId));
+	// A failed re-copy of a track already on the stick leaves its old copy in place: keep it.
+	const stillOn = plan.copy.filter((p) => !copiedIds.has(p.fileId) && byFile.has(p.fileId));
+
+	// 3. Analysis.
+	const usedStems = new Map<string, Set<string>>();
+	const slotOf = new Map<string, { folder: string; stem: string }>();
+	for (const t of record?.tracks ?? []) {
+		if (!desired.tracks.has(t.fileId)) continue;
+		slotOf.set(t.fileId, t.anlz);
+		usedStems.set(t.anlz.folder, (usedStems.get(t.anlz.folder) ?? new Set()).add(t.anlz.stem));
+	}
+	const slotFor = (p: PlannedTrack) => {
+		const had = slotOf.get(p.fileId);
+		if (had && had.folder === anlzFolder(p.usbPath)) return had;
+		const folder = anlzFolder(p.usbPath);
+		const used = usedStems.get(folder) ?? new Set<string>();
+		let n = 0;
+		while (used.has(`ANLZ${String(n).padStart(4, '0')}`)) n++;
+		const slot = { folder, stem: `ANLZ${String(n).padStart(4, '0')}` };
+		usedStems.set(folder, used.add(slot.stem));
+		slotOf.set(p.fileId, slot);
+		return slot;
+	};
+	const tempo = new Map<string, number>();
+	const toAnalyse = [...copied, ...plan.reanalyse];
+	for (const [i, p] of toAnalyse.entries()) {
+		progress({ phase: 'analysis', done: i, total: toAnalyse.length, current: label(p) });
+		const slot = slotFor(p);
+		const at = join(root, slot.folder, slot.stem);
+		const files = analysisFiles(db, p, join(root, p.usbPath), rbIndex);
+		if (files) {
+			writeAtomic(`${at}.DAT`, files.dat);
+			writeAtomic(`${at}.EXT`, files.ext);
+			rmSync(`${at}.2EX`, { force: true });
+			tempo.set(p.fileId, files.tempoCenti);
+		} else {
+			// No analysis: clear any stale files so the player analyses the track itself.
+			for (const ext of ['DAT', 'EXT', '2EX']) rmSync(`${at}.${ext}`, { force: true });
+			tempo.set(p.fileId, 0);
+		}
+	}
+
+	// Artwork: thumbnails of each copied track's picture, shared by hash.
+	const artwork = new Map((record?.artwork ?? []).map((a) => [a.hash, a.id]));
+	let nextArt = Math.max(0, ...artwork.values()) + 1;
+	const artOf = new Map<string, number>();
+	for (const p of copied) {
+		const thumbs = thumbnailsFor(join(root, p.usbPath)) ?? thumbnailsFor(p.desired.path);
+		if (!thumbs) {
+			artOf.set(p.fileId, 0);
+			continue;
+		}
+		const hash = createHash('sha1').update(thumbs.small).digest('hex');
+		let artId = artwork.get(hash);
+		if (!artId) {
+			artId = nextArt++;
+			artwork.set(hash, artId);
+		}
+		for (const [medium, bytes] of [[false, thumbs.small], [true, thumbs.medium]] as const) {
+			const path = join(root, artworkPath(artId, medium));
+			if (!existsSync(path)) writeAtomic(path, bytes);
+		}
+		artOf.set(p.fileId, artId);
+	}
+
+	// The tracks the stick will hold, as the record will describe them.
+	const onStick: StickTrack[] = [];
+	for (const p of [...copied, ...plan.reanalyse, ...plan.keep, ...stillOn]) {
+		const was = byFile.get(p.fileId);
+		const f = facts.get(p.fileId);
+		const src = statSync(p.desired.path);
+		const isCopied = copiedIds.has(p.fileId);
+		onStick.push({
+			fileId: p.fileId,
+			stickTrackId: p.stickTrackId,
+			usbPath: p.usbPath,
+			size: f?.size ?? was?.size ?? 0,
+			source: isCopied || !was ? { path: p.desired.path, size: src.size, mtimeMs: Math.round(src.mtimeMs) } : was.source,
+			converted: p.convert,
+			analysisKey: stillOn.includes(p) ? (was?.analysisKey ?? 'none') : p.analysisKey,
+			anlz: slotOf.get(p.fileId) ?? was?.anlz ?? { folder: anlzFolder(p.usbPath), stem: 'ANLZ0000' },
+			artworkId: artOf.get(p.fileId) ?? was?.artworkId ?? 0,
+			sampleRate: f?.sampleRate ?? was?.sampleRate ?? 44100,
+			bitrate: f?.bitrate ?? was?.bitrate ?? 0,
+			tempoCenti: tempo.get(p.fileId) ?? was?.tempoCenti ?? 0,
+			dateAdded: was?.dateAdded ?? today,
+		});
+	}
+	const stickIdOfFile = new Map(onStick.map((t) => [t.fileId, t.stickTrackId]));
+
+	// 4. Database.
+	progress({ phase: 'database', done: 0, total: 1 });
+	const artists = new Map<string, number>();
+	const albums = new Map<string, number>();
+	const idFor = (m: Map<string, number>, k: string) => {
+		let v = m.get(k);
+		if (!v) m.set(k, (v = m.size + 1));
+		return v;
+	};
+	const rows: TrackRow[] = onStick.map((t) => {
+		const d = desired.tracks.get(t.fileId)!;
+		const artistId = idFor(artists, d.artist);
+		return {
+			id: t.stickTrackId, title: d.title, artistId, albumId: d.album ? idFor(albums, `${artistId}\u0000${d.album}`) : 0,
+			genreId: 0, labelId: 0, keyId: 0, artworkId: t.artworkId, sampleRate: t.sampleRate ?? 44100, sampleDepth: 16,
+			bitrate: t.bitrate ?? 0, fileSize: t.size, fileType: fileTypeOf(t.usbPath), durationSec: Math.round((d.durationMs ?? 0) / 1000),
+			tempoCenti: t.tempoCenti ?? 0, trackNumber: d.trackNumber ?? 0, discNumber: 0, year: d.year ?? 0, rating: 0, colorId: 0,
+			dateAdded: t.dateAdded ?? today, analyzePath: `${t.anlz.folder}/${t.anlz.stem}.DAT`, analyzeDate: today,
+			comment: '', mixName: '', releaseDate: '', filename: t.usbPath.split('/').pop()!, filePath: t.usbPath,
+		};
+	});
+	const tree: RowBuilder[] = [];
+	const entries: RowBuilder[] = [];
+	let nextList = 1;
+	const walk = (nodes: DesiredNode[], parentId: number) => {
+		nodes.forEach((n, sortOrder) => {
+			const listId = nextList++;
+			tree.push(playlistTreeRow({ id: listId, parentId, sortOrder, isFolder: n.kind === 'folder', name: n.name }));
+			if (n.kind === 'folder') walk(n.children, listId);
+			else {
+				let k = 1;
+				for (const f of n.fileIds) {
+					const tid = stickIdOfFile.get(f);
+					if (tid) entries.push(playlistEntryRow(k++, tid, listId));
+				}
+			}
+		});
+	};
+	walk(desired.tree, 0);
+	// The player's history, for tracks still on the stick. Not after a takeover: those ids were rekordbox's.
+	const history = record && existsSync(pdbPath) ? readHistory(readFileSync(pdbPath)) : { playlists: [], entries: [] };
+	const kept = new Set(onStick.map((t) => t.stickTrackId));
+	const albumArtist = new Map([...albums.keys()].map((k) => [k, Number(k.split('\u0000')[0])]));
+	const tableRows: Partial<Record<number, RowBuilder[]>> = {
+		[Table.tracks]: rows.map(trackRow),
+		[Table.artists]: [...artists].map(([name, aid]) => artistRow(aid, name)),
+		[Table.albums]: [...albums].map(([k, aid]) => albumRow(aid, albumArtist.get(k)!, k.split('\u0000')[1])),
+		[Table.artwork]: [...new Set(onStick.map((t) => t.artworkId).filter(Boolean))].map((aid) => artworkRow(aid, artworkPath(aid, false))),
+		[Table.playlistTree]: tree,
+		[Table.playlistEntries]: entries,
+		[Table.historyPlaylists]: history.playlists.map(rawRow),
+		[Table.historyEntries]: history.entries.filter((e) => kept.has(e.trackId)).map(historyEntryRow),
+	};
+	for (const [type, hexRows] of Object.entries(STATIC_ROWS)) tableRows[Number(type)] = hexRows!.map((h) => rawRow(hex(h)));
+	const pdb = buildDatabase(Object.values(Table).map((type) => ({ type, rows: tableRows[type] ?? [] })));
+	const extPdb = buildDatabase(EXPORT_EXT_TABLES.map((t) => ({ type: t.type, rows: t.rows.map((h) => rawRow(hex(h))) })));
+	mkdirSync(dirname(pdbPath), { recursive: true });
+	writeFileSync(`${pdbPath}.tmp`, pdb);
+	writeFileSync(`${extPdbPath}.tmp`, extPdb);
+	if (rekordboxRunning()) {
+		rmSync(`${pdbPath}.tmp`, { force: true });
+		rmSync(`${extPdbPath}.tmp`, { force: true });
+		return { ok: false, problem: { kind: 'rekordbox-running' } };
+	}
+	renameSync(`${extPdbPath}.tmp`, extPdbPath);
+	renameSync(`${pdbPath}.tmp`, pdbPath);
+
+	// 5. Remove what's gone (only what Booth's record says it wrote).
+	for (const [i, t] of plan.remove.entries()) {
+		progress({ phase: 'cleaning', done: i, total: plan.remove.length });
+		rmSync(join(root, t.usbPath), { force: true });
+		for (const ext of ['DAT', 'EXT', '2EX']) rmSync(join(root, t.anlz.folder, `${t.anlz.stem}.${ext}`), { force: true });
+		removeEmptyDirs(root, dirname(join(root, t.usbPath)));
+	}
+
+	// 6. Record.
+	const next: StickRecord = {
+		version: 1,
+		stickId: record?.stickId ?? ulid(),
+		writtenAt: new Date().toISOString(),
+		pdbSha1: createHash('sha1').update(pdb).digest('hex'),
+		contentSha1: contentFingerprint(pdb),
+		nextTrackId: plan.nextTrackId,
+		tracks: onStick,
+		artwork: [...artwork].map(([hash, aid]) => ({ id: aid, hash })),
+	};
+	writeRecord(root, next);
+	progress({ phase: 'done', done: 1, total: 1 });
+	return {
+		ok: true,
+		stickId: next.stickId,
+		copied: copied.length,
+		reanalysed: plan.reanalyse.length,
+		removed: plan.remove.length,
+		kept: plan.keep.length,
+		conversions: copied.filter((p) => p.convert).length,
+		skipped: desired.skipped,
+		failed,
+		playlistKeys: desired.playlistKeys,
+	};
+}
