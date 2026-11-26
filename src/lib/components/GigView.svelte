@@ -231,6 +231,7 @@
                   class:playing={player.nowPlaying?.trackId === t.id}
                   class:drop-over={overEntry === entry.entryId}
                   data-id={t.id}
+                  data-track-id={t.canPlay ? t.id : undefined}
                   data-entry-id={entry.entryId}
                   draggable={!compact}
                   ondragstart={(e) => onRowDragStart(e, entry)}

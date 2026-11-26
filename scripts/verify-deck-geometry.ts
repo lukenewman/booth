@@ -22,6 +22,8 @@ assert(cuesIn(cues, 0, 1000).length === 1, 'cues in window');
 
 assert(!needsDecoded(scrollViewport(0, 8000, 800)), '8 s over 800 px: stored columns');
 assert(needsDecoded(scrollViewport(0, 1000, 800)), '1 s over 800 px: decoded audio');
+assert(!needsDecoded(scrollViewport(0, 8000, 1400)), '8 s over a wide deck: still stored columns, no decode at the default zoom');
+assert(!needsDecoded(scrollViewport(0, 2000, 800)), '2 s over 800 px: stored columns, a little stretched');
 
 const [a, b] = columnRange(scrollViewport(1000, 2000, 800), 150 * 300);
 assert(a === Math.floor(0.2 * 150) && b === Math.ceil(2.2 * 150), 'column range covers the window');

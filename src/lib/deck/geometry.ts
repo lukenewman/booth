@@ -28,7 +28,13 @@ export function beatsIn(grid: DeckGrid, startMs: number, endMs: number): { ms: n
 
 export const cuesIn = (cues: DeckCue[], startMs: number, endMs: number) => cues.filter((c) => c.ms >= startMs && c.ms <= endMs);
 
-export const needsDecoded = (v: Viewport) => (v.endMs - v.startMs) / v.widthPx < COLUMN_MS;
+/**
+ * True once a stored column (1/150 s) spans more than a few pixels: draw from the
+ * decoded audio instead. A column a pixel or two wide still reads fine, and
+ * decoding means fetching the whole file, so it waits until you really zoom in.
+ */
+const DECODE_AT_COLUMN_PX = 4;
+export const needsDecoded = (v: Viewport) => (v.endMs - v.startMs) / v.widthPx < COLUMN_MS / DECODE_AT_COLUMN_PX;
 
 export function columnRange(v: Viewport, columns: number): [number, number] {
 	const a = Math.max(0, Math.floor(v.startMs / COLUMN_MS));

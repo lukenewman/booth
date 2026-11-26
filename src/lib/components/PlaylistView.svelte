@@ -354,6 +354,7 @@
             class:playing={isPlaying}
             class:drop-over={overId === t.id}
             data-id={t.id}
+            data-track-id={t.canPlay ? t.id : undefined}
             type="button"
             draggable={smart ? 'false' : 'true'}
             ondragstart={(e) => { if (!smart) onDragStart(e, t.id); }}

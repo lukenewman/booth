@@ -38,6 +38,28 @@
     }
   });
 
+  // Walking a list with ↑/↓ moves focus between rows; the open deck loads the
+  // focused row's track, paused, once focus settles. One rule for every list.
+  const FOLLOW_MS = 250;
+  $effect(() => {
+    if (!shown) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onFocus = (e: FocusEvent) => {
+      const id = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId;
+      if (timer) clearTimeout(timer);
+      if (!id || id === player.nowPlaying?.trackId) return;
+      // Checked again when it fires: a double-click plays the row in the meantime, and that must not be paused.
+      timer = setTimeout(() => {
+        if (id !== player.nowPlaying?.trackId) player.loadById(id, { paused: true });
+      }, FOLLOW_MS);
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      if (timer) clearTimeout(timer);
+    };
+  });
+
   const zoomLabel = $derived(deck.spanMs >= 1000 ? `${deck.spanMs / 1000} s` : `${deck.spanMs} ms`);
   const seek = (ms: number) => player.seekTo(ms / 1000);
 </script>

@@ -53,6 +53,8 @@ let metaCache = new Map<string, NowPlaying>();
 let audioEl: HTMLAudioElement | null = null;
 // Prevents ontimeupdate from snapping currentTime back during an in-progress seek.
 let _seeking = false;
+// Latest loadById wins when several are in flight (walking a list fast).
+let loadSeq = 0;
 
 /** Metadata for a queued id, from cache or a single-track fetch. Null if it's gone. */
 async function resolveMeta(trackId: string): Promise<NowPlaying | null> {
@@ -96,9 +98,10 @@ export const player = {
   get hasNext() { return nextIndex(queueIndex, queue.length) !== null; },
   get hasPrev() { return queueIndex > 0; },
 
-  play(track: NowPlaying) {
+  /** `paused` loads the track without starting it (the deck following a list). */
+  play(track: NowPlaying, opts: { paused?: boolean } = {}) {
     nowPlaying = track;
-    isPlaying = true;
+    isPlaying = !opts.paused;
     currentTime = 0;
     error = null;
     // Every entry into a new track goes through here — playFrom, and the
@@ -114,6 +117,7 @@ export const player = {
    * on a fetch. Release/playlist contexts carry their ids already.
    */
   async playFrom(ctx: PlaybackContext, trackId: string, meta: NowPlaying, seed?: NowPlaying[]) {
+    loadSeq++; // a pending loadById must not land over this
     this.play(meta);
     context = ctx;
     metaCache = new Map();
@@ -182,6 +186,16 @@ export const player = {
       return;
     }
     await this._goTo(action.index, -1);
+  },
+
+  /**
+   * Load a track by id, leaving the queue and its context alone, so ⏭ still
+   * follows where playback started.
+   */
+  async loadById(trackId: string, opts: { paused?: boolean } = {}) {
+    const mine = ++loadSeq;
+    const meta = await resolveMeta(trackId);
+    if (meta && mine === loadSeq) this.play(meta, opts);
   },
 
   pause() { isPlaying = false; },

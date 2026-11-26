@@ -22,6 +22,7 @@
     row,
     empty,
     dragMime,
+    trackRow,
   }: {
     items: T[];
     total: number;
@@ -34,6 +35,8 @@
     empty?: Snippet;
     /** When set, rows drag out carrying their id under this mime type. */
     dragMime?: string;
+    /** Rows that are playable tracks carry data-track-id, which the open deck follows. */
+    trackRow?: (item: T) => boolean;
   } = $props();
 
   let sentinel: HTMLElement | undefined = $state();
@@ -70,6 +73,7 @@
           class="row-btn"
           class:selected={item.id === selectedId}
           data-id={item.id}
+          data-track-id={trackRow?.(item) ? item.id : undefined}
           onclick={() => onSelect?.(item.id)}
           draggable={!!dragMime}
           ondragstart={(e) => { if (!dragMime || !e.dataTransfer) return; e.dataTransfer.setData(dragMime, item.id); e.dataTransfer.effectAllowed = 'copy'; if (e.currentTarget instanceof HTMLElement) translucentDragImage(e, e.currentTarget); }}

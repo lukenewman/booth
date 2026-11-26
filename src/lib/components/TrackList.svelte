@@ -118,6 +118,7 @@
   {selectedId}
   {onSelect}
   {loadMore}
+  trackRow={(t) => t.canPlay && !CLOUD}
 >
   {#snippet headers()}
     <div class="cols" class:has-notes={anyNotes} style="grid-template-columns: {gridTemplate}">
