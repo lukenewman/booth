@@ -1,0 +1,90 @@
+/**
+ * The sticks Booth remembers: a name, what's ticked for it, and what was on it
+ * at the last sync, so it can say a stick is behind while it's unplugged.
+ */
+import type { Database } from 'bun:sqlite';
+import { ulid } from 'ulid';
+import { desiredState, type StickSelection } from './desired';
+import type { SyncResult } from './engine';
+
+export interface Stick {
+	id: string;
+	name: string;
+	selection: StickSelection;
+	lastSyncedAt: string | null;
+	lastPlaylistKeys: Record<string, string> | null;
+	lastResult: Omit<SyncResult, 'playlistKeys'> | null;
+}
+
+interface Row { id: string; name: string; selection: string; last_synced_at: string | null; last_playlist_keys: string | null; last_result: string | null }
+
+const parse = <T>(s: string | null, fallback: T): T => {
+	try {
+		return s ? (JSON.parse(s) as T) : fallback;
+	} catch {
+		return fallback;
+	}
+};
+
+const toStick = (r: Row): Stick => ({
+	id: r.id,
+	name: r.name,
+	selection: parse(r.selection, { folderIds: [], playlistIds: [] }),
+	lastSyncedAt: r.last_synced_at,
+	lastPlaylistKeys: parse(r.last_playlist_keys, null),
+	lastResult: parse(r.last_result, null),
+});
+
+export function listSticks(db: Database): Stick[] {
+	return (db.prepare(`SELECT * FROM stick ORDER BY name COLLATE NOCASE`).all() as Row[]).map(toStick);
+}
+
+export function getStick(db: Database, id: string): Stick | null {
+	const r = db.prepare(`SELECT * FROM stick WHERE id = ?`).get(id) as Row | null;
+	return r ? toStick(r) : null;
+}
+
+export function createStick(db: Database, name: string, id = ulid()): Stick {
+	db.prepare(`INSERT INTO stick (id, name) VALUES (?, ?)`).run(id, name.trim() || 'Untitled stick');
+	return getStick(db, id)!;
+}
+
+export function renameStick(db: Database, id: string, name: string): void {
+	db.prepare(`UPDATE stick SET name = ? WHERE id = ?`).run(name.trim() || 'Untitled stick', id);
+}
+
+export function setSelection(db: Database, id: string, sel: StickSelection): void {
+	db.prepare(`UPDATE stick SET selection = ? WHERE id = ?`).run(JSON.stringify({ folderIds: [...new Set(sel.folderIds)], playlistIds: [...new Set(sel.playlistIds)] }), id);
+}
+
+export function deleteStick(db: Database, id: string): void {
+	db.prepare(`DELETE FROM stick WHERE id = ?`).run(id);
+}
+
+export function recordSync(db: Database, id: string, result: SyncResult): void {
+	const { playlistKeys, ...rest } = result;
+	db.prepare(`UPDATE stick SET last_synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_playlist_keys = ?, last_result = ? WHERE id = ?`).run(JSON.stringify(playlistKeys), JSON.stringify(rest), id);
+}
+
+/** Playlists whose stick contents changed since the last sync, including ones added or dropped. */
+export function behindBy(db: Database, s: Stick): { playlists: number; changed: string[] } {
+	const now = desiredState(db, s.selection).playlistKeys;
+	const was = s.lastPlaylistKeys ?? {};
+	const changed = [...new Set([...Object.keys(now), ...Object.keys(was)])].filter((k) => now[k] !== was[k]);
+	return { playlists: changed.length, changed };
+}
+
+/** Every remembered stick's files, for the analysis queue to do first. */
+export function stickPriorityFiles(db: Database): string[] {
+	const out = new Set<string>();
+	for (const s of listSticks(db)) for (const f of desiredState(db, s.selection).tracks.keys()) out.add(f);
+	return [...out];
+}
+
+export function isVolumeIgnored(db: Database, uuid: string): boolean {
+	return !!db.prepare(`SELECT 1 FROM ignored_volume WHERE volume_uuid = ?`).get(uuid);
+}
+
+export function ignoreVolume(db: Database, uuid: string): void {
+	db.prepare(`INSERT OR IGNORE INTO ignored_volume (volume_uuid) VALUES (?)`).run(uuid);
+}

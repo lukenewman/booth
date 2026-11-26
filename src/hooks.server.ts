@@ -12,7 +12,8 @@ import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
-import { startAnalysisQueue } from '$lib/server/analysis/queue';
+import { setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
+import { stickPriorityFiles } from '$lib/server/stick/sticks';
 import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
 
 // SvelteKit imports this module (and renders pages through `handle`) while
@@ -140,7 +141,10 @@ export const handle: Handle = async ({ event, resolve }) => {
   recoverHandoverOnce(getDb());
   // Booth's own analysis of every library file, in the background.
   // BOOTH_NO_ANALYSIS=1 turns it off (demo libraries, throwaway servers).
-  if (env.BOOTH_NO_ANALYSIS !== '1') startAnalysisQueue(getDb());
+  if (env.BOOTH_NO_ANALYSIS !== '1') {
+    setPriorityProvider(stickPriorityFiles); // tracks headed to a stick are analysed first
+    startAnalysisQueue(getDb());
+  }
   setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: env.BOOTH_ANALYSIS_SOURCE, REKORDBOX_XML_PATH: env.REKORDBOX_XML_PATH }));
   // With a Booth Cloud configured, keep it in step. Nothing at all runs without one.
   if (cloudConfig()) startCloudSyncOnce();
