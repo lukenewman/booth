@@ -13,6 +13,7 @@ import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
 import { setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
+import { deckPriorityFiles } from '$lib/server/deck/priority';
 import { stickPriorityFiles } from '$lib/server/stick/sticks';
 import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
 
@@ -142,7 +143,8 @@ export const handle: Handle = async ({ event, resolve }) => {
   // Booth's own analysis of every library file, in the background.
   // BOOTH_NO_ANALYSIS=1 turns it off (demo libraries, throwaway servers).
   if (env.BOOTH_NO_ANALYSIS !== '1') {
-    setPriorityProvider(stickPriorityFiles); // tracks headed to a stick are analysed first
+    // The deck's open track first, then tracks headed to a stick.
+    setPriorityProvider((db) => [...deckPriorityFiles(), ...stickPriorityFiles(db)]);
     startAnalysisQueue(getDb());
   }
   setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: env.BOOTH_ANALYSIS_SOURCE, REKORDBOX_XML_PATH: env.REKORDBOX_XML_PATH }));
