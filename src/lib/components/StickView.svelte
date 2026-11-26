@@ -4,6 +4,7 @@
    * sync itself (progress, summary, Eject). For a drive that isn't a stick yet,
    * the set-up form instead. Laptop only.
    */
+  import { untrack } from 'svelte';
   import type { NavValue } from '$lib/stores/explorerState.svelte';
   import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
   import { sticks, isRunning, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
@@ -16,6 +17,7 @@
     bytesToCopy: number; bytesFreed: number; skipped: { label: string; reason: string }[]; tracks: number;
     freeBytes: number; totalBytes: number; boothBytes: number;
     needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed'; rekordboxRunning: boolean; tooBig: string[]; unanalysed: number; analysisActive: boolean;
+    rekordboxLeftovers: { tracks: number; bytes: number } | null;
   }
   interface Page {
     stick: { id: string; name: string; selection: { folderIds: string[]; playlistIds: string[] }; lastSyncedAt: string | null };
@@ -37,6 +39,7 @@
   let editingName = $state(false);
   let nameDraft = $state('');
   let confirming = $state(false);
+  let clearRekordbox = $state(false);
   let ejectNote = $state<string | null>(null);
   let setupName = $state('');
 
@@ -60,13 +63,14 @@
       return;
     }
     void load(id);
-    // Self-scheduling, so reading the job here doesn't make the effect depend on it.
+    // Self-scheduling. The delay is read untracked: the first tick runs inside the effect,
+    // and depending on the page would re-run it (and reset the takeover question) on every load.
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       timer = setTimeout(async () => {
         await load(id);
         tick();
-      }, isRunning(page?.job ?? null) ? 1500 : 5000);
+      }, untrack(() => isRunning(page?.job ?? null)) ? 1500 : 5000);
     };
     tick();
     return () => clearTimeout(timer);
@@ -105,12 +109,13 @@
     if (!page) return;
     if (page.preview?.needsTakeover && !confirmTakeover) {
       confirming = true;
+      clearRekordbox = false;
       return;
     }
     confirming = false;
     busy = true;
     try {
-      await fetch(`/api/sticks/${page.stick.id}/sync`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirmTakeover }) });
+      await fetch(`/api/sticks/${page.stick.id}/sync`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirmTakeover, clearRekordbox: confirmTakeover && clearRekordbox }) });
       await load(page.stick.id);
       void sticks.load();
     } finally {
@@ -273,7 +278,7 @@
       {:else}
         {#if job?.state === 'done' && !ejectNote}
           {@const r = job.result}
-          <p class="ok">Synced: {n(r.copied, 'track')} copied{#if r.removed}, {r.removed} removed{/if}{#if r.reanalysed}, {r.reanalysed} with new analysis{/if}{#if r.conversions}, {r.conversions} converted{/if}.{#if r.failed.length} {plural(r.failed.length, 'track')} couldn’t go: {r.failed.map((f) => f.label).join(', ')}.{/if}</p>
+          <p class="ok">Synced: {n(r.copied, 'track')} copied{#if r.removed}, {r.removed} removed{/if}{#if r.reanalysed}, {r.reanalysed} with new analysis{/if}{#if r.conversions}, {r.conversions} converted{/if}{#if r.rekordboxRemoved}, {plural(r.rekordboxRemoved, 'old rekordbox track')} removed{/if}.{#if r.failed.length} {plural(r.failed.length, 'track')} couldn’t go: {r.failed.map((f) => f.label).join(', ')}.{/if}</p>
         {:else if job?.state === 'problem' && job.problem.kind !== 'takeover-needed'}
           <p class="problem">{problemText(job)}</p>
         {/if}
@@ -315,6 +320,13 @@
       <div class="confirm" role="alertdialog" aria-labelledby="takeover-title">
         <p id="takeover-title"><strong>{p?.needsTakeover === 'rekordbox-changed' ? 'Something else rewrote this stick since Booth synced it.' : 'This stick has a rekordbox export.'}</strong></p>
         <p>{TAKEOVER}</p>
+        {#if p?.rekordboxLeftovers?.tracks}
+          <label class="clear">
+            <input type="checkbox" bind:checked={clearRekordbox} />
+            <span>Also remove rekordbox’s old music and analysis from this stick ({p.rekordboxLeftovers.tracks} {p.rekordboxLeftovers.tracks === 1 ? 'track' : 'tracks'}, {gb(p.rekordboxLeftovers.bytes)}).
+              <span class="hint">Only what rekordbox exported. Booth’s tracks and your other files stay.</span></span>
+          </label>
+        {/if}
         <div class="actions">
           <button class="button primary" onclick={() => sync(true)}>Replace and sync</button>
           <button class="button secondary" onclick={() => (confirming = false)}>Cancel</button>
@@ -362,6 +374,8 @@
   .button.link { background: none; padding: 0; color: var(--text-subtle); text-decoration: underline; height: auto; }
   .button:disabled { opacity: 0.45; cursor: default; }
   .button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .clear { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; cursor: pointer; }
+  .clear .hint { display: block; }
   .confirm { border: 1px solid var(--warning, #d29922); border-radius: var(--radius); padding: 12px 14px; margin: 12px 0; }
   .choose .row { display: flex; align-items: center; gap: 8px; padding-top: 3px; padding-bottom: 3px; cursor: pointer; }
   .folder { color: var(--text-muted); }

@@ -4,7 +4,7 @@
 // Needs ffmpeg; also runs scripts/cdj-validate.sh on the result.
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const dir = mkdtempSync(join(tmpdir(), 'booth-engine-'));
@@ -145,6 +145,63 @@ const fresh = await syncStick(db, setUp, both, quiet);
 assert(!fresh.ok && fresh.problem.kind === 'takeover-needed' && fresh.problem.reason === 'rekordbox-export', 'set up but never synced: the export is rekordbox\'s');
 const freshOk = await syncStick(db, setUp, both, { ...quiet, confirmTakeover: true });
 assert(freshOk.ok && readHistory(readFileSync(join(setUp, 'PIONEER/rekordbox/export.pdb'))).entries.length === 0, "rekordbox's history isn't carried into Booth's database");
+// 7. A takeover that clears rekordbox's leftovers, and one that keeps them.
+const { trackRow } = await import('../src/lib/server/cdj/pdb');
+const { anlzFolder, withPath } = await import('../src/lib/server/cdj/anlz');
+const { previewSync } = await import('../src/lib/server/stick/engine');
+const { cpSync, readdirSync } = await import('node:fs');
+const boothAlpha = readRecord(foreign)!.tracks.find((t) => t.usbPath.includes('alpha'))!.usbPath;
+const OLD = '/Contents/Old Artist/Old Album/old.mp3';
+const oldSlot = `${anlzFolder(OLD)}/ANLZ0000`;
+const rbRow = (tid: number, filePath: string, analyzePath: string) => trackRow({
+	id: tid, title: 't', artistId: 0, albumId: 0, genreId: 0, labelId: 0, keyId: 0, artworkId: 0, sampleRate: 44100, sampleDepth: 16,
+	bitrate: 128, fileSize: 1, fileType: 1, durationSec: 8, tempoCenti: 12000, trackNumber: 0, discNumber: 0, year: 0, rating: 0, colorId: 0,
+	dateAdded: '2024-01-01', analyzePath, analyzeDate: '2024-01-01', comment: '', mixName: '', releaseDate: '', filename: filePath.split('/').pop()!, filePath,
+});
+const rbTables: Partial<Record<number, ReturnType<typeof rawRow>[]>> = {
+	[Table.tracks]: [
+		rbRow(1, OLD, `${oldSlot}.DAT`),
+		rbRow(2, boothAlpha, `${anlzFolder(boothAlpha)}/ANLZ0000.DAT`),
+		rbRow(3, '/Music/mine.mp3', ''),
+		rbRow(4, '/Contents/Old Artist/Old Album/../../../escape.mp3', ''),
+	],
+};
+for (const [type, hexRows] of Object.entries(STATIC_ROWS)) rbTables[Number(type)] = hexRows!.map((h) => rawRow(hex(h)));
+const rbPdb = buildDatabase(Object.values(Table).map((type) => ({ type, rows: rbTables[type] ?? [] })));
+const template = readFileSync(join(stick, readRecord(stick)!.tracks[0].anlz.folder, `${readRecord(stick)!.tracks[0].anlz.stem}.DAT`));
+const rbStick = join(dir, 'rb-clean');
+mkdirSync(join(rbStick, 'PIONEER/rekordbox'), { recursive: true });
+writeFileSync(join(rbStick, 'PIONEER/rekordbox/export.pdb'), rbPdb);
+mkdirSync(join(rbStick, 'Contents/Old Artist/Old Album'), { recursive: true });
+writeFileSync(join(rbStick, OLD), 'rekordbox audio');
+mkdirSync(join(rbStick, dirname(boothAlpha)), { recursive: true });
+writeFileSync(join(rbStick, boothAlpha), "rekordbox's alpha");
+mkdirSync(join(rbStick, 'Music'), { recursive: true });
+writeFileSync(join(rbStick, 'Music/mine.mp3'), 'mine');
+writeFileSync(join(dir, 'escape.mp3'), 'outside the stick');
+mkdirSync(join(rbStick, anlzFolder(OLD)), { recursive: true });
+writeFileSync(join(rbStick, `${oldSlot}.DAT`), withPath(template, OLD));
+writeFileSync(join(rbStick, `${oldSlot}.EXT`), withPath(template, OLD));
+writeFileSync(join(rbStick, anlzFolder(OLD), 'ANLZ0001.DAT'), withPath(template, OLD)); // the player's own
+writeFileSync(join(rbStick, anlzFolder(OLD), 'ANLZ0002.DAT'), withPath(template, '/Contents/Someone/else.mp3')); // another path's
+const rbKeep = join(dir, 'rb-keep');
+cpSync(rbStick, rbKeep, { recursive: true });
+
+const pv = previewSync(db, rbStick, both, quiet);
+assert(pv.needsTakeover === 'rekordbox-export' && pv.rekordboxLeftovers?.tracks === 1, `preview counts one leftover rekordbox track (${JSON.stringify(pv.rekordboxLeftovers)})`);
+const cleared = await syncStick(db, rbStick, both, { ...quiet, confirmTakeover: true, clearRekordbox: true });
+assert(cleared.ok && cleared.rekordboxRemoved === 1, `takeover with clearing removes one rekordbox track (${JSON.stringify(cleared.ok && cleared.rekordboxRemoved)})`);
+assert(!existsSync(join(rbStick, 'Contents/Old Artist')), "rekordbox's old audio and its empty folders are gone");
+const oldDir = join(rbStick, anlzFolder(OLD));
+const leftAnlz = existsSync(oldDir) ? readdirSync(oldDir) : [];
+assert(!leftAnlz.includes('ANLZ0001.DAT') && !leftAnlz.includes('ANLZ0000.EXT') && leftAnlz.includes('ANLZ0002.DAT'), `its analysis and the player's are gone, another path's stays (${leftAnlz.join(' ')})`);
+assert(readFileSync(join(rbStick, 'Music/mine.mp3')).toString() === 'mine' && existsSync(join(dir, 'escape.mp3')), 'files outside /Contents, and outside the stick, stay');
+assert(existsSync(join(rbStick, boothAlpha)) && readFileSync(join(rbStick, boothAlpha)).toString() !== "rekordbox's alpha", "a path Booth reuses holds Booth's copy");
+assert(readRecord(rbStick)!.tracks.every((t) => existsSync(join(rbStick, t.usbPath)) && existsSync(join(rbStick, t.anlz.folder, `${t.anlz.stem}.DAT`))), "all of Booth's tracks and analysis are there");
+const validate7 = Bun.spawnSync(['scripts/cdj-validate.sh', rbStick]);
+assert(validate7.exitCode === 0, 'both parsers accept the cleared stick');
+const keptRb = await syncStick(db, rbKeep, both, { ...quiet, confirmTakeover: true });
+assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD)) && existsSync(join(rbKeep, `${oldSlot}.DAT`)), 'a plain takeover keeps rekordbox\'s files');
 const full = await syncStick(db, join(dir, 'empty'), both, { ...quiet, freeBytes: () => 0 });
 assert(!full.ok && full.problem.kind === 'no-space', 'refuses without space');
 if (failures) process.exit(1);

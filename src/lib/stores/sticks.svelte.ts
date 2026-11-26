@@ -8,7 +8,7 @@ export interface StickVolume { mountPoint: string; name: string; uuid: string; f
 export type StickJob =
   | { state: 'analysing'; waiting: number }
   | { state: 'syncing'; progress: { phase: string; done: number; total: number; current?: string } }
-  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[] }; at: string }
+  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; rekordboxRemoved?: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[] }; at: string }
   | { state: 'problem'; problem: { kind: string; reason?: string; needed?: number; free?: number; files?: string[]; message?: string; copied?: number }; at: string };
 export interface StickSummary { id: string; name: string; mounted: StickVolume | null; behind: number; lastSyncedAt: string | null; job: StickJob | null }
 

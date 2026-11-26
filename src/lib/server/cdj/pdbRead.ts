@@ -60,6 +60,39 @@ function pageRows(pdb: Uint8Array, v: DataView, base: number): Uint8Array[] {
 	return rows;
 }
 
+/** A DeviceSQL string at `at` within a row: short ASCII, long ASCII or UTF-16LE. */
+function readDeviceString(row: Uint8Array, at: number): string {
+	if (at <= 0 || at >= row.length) return '';
+	const kind = row[at];
+	if (kind & 1) return String.fromCharCode(...row.subarray(at + 1, at + (kind >> 1)));
+	if (at + 4 > row.length) return '';
+	const len = row[at + 1] | (row[at + 2] << 8);
+	const body = row.subarray(at + 4, Math.min(row.length, at + len));
+	if (kind === 0x40) return String.fromCharCode(...body);
+	if (kind === 0x90) {
+		let s = '';
+		for (let i = 0; i + 1 < body.length; i += 2) s += String.fromCharCode(body[i] | (body[i + 1] << 8));
+		return s;
+	}
+	return '';
+}
+
+/** Where a track row's strings start (crate-digger's `ofs_strings`), and the indices of the ones read here. */
+const TRACK_STRINGS = 0x5e;
+const ANALYZE_PATH = 14;
+const FILE_PATH = 20;
+
+/** Each track's audio and analysis path, as the stick's database lists them. */
+export function readTrackFiles(pdb: Uint8Array): { id: number; filePath: string; analyzePath: string }[] {
+	return readTableRows(pdb, Table.tracks)
+		.filter((r) => r.length >= TRACK_STRINGS + 2 * (FILE_PATH + 1))
+		.map((r) => {
+			const v = new DataView(r.buffer, r.byteOffset, r.byteLength);
+			const str = (k: number) => readDeviceString(r, v.getUint16(TRACK_STRINGS + 2 * k, true));
+			return { id: v.getUint32(0x48, true), filePath: str(FILE_PATH), analyzePath: str(ANALYZE_PATH) };
+		});
+}
+
 export interface HistoryEntry {
 	trackId: number;
 	playlistId: number;

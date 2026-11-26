@@ -8,7 +8,8 @@
  *  5. remove what's no longer wanted;
  *  6. update Booth's record of what's on the stick.
  * Until step 4's swap the player sees the previous set. Only files the record
- * names are ever removed.
+ * names are ever removed, except rekordbox's old files after a takeover
+ * when asked to clear them (rekordboxLeftovers.ts).
  */
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -26,6 +27,7 @@ import { bpmSource } from '../library/bpm';
 import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
 import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack } from './record';
+import { countLeftovers, findLeftovers, removeLeftovers } from './rekordboxLeftovers';
 import { analysisFiles, analysisKeyFor, copyAudio } from './trackFiles';
 
 export type SyncProblem =
@@ -54,10 +56,14 @@ export interface SyncResult {
 	skipped: DesiredState['skipped'];
 	failed: { label: string; reason: string }[];
 	playlistKeys: Record<string, string>;
+	/** rekordbox's old tracks removed after a takeover (clearRekordbox). */
+	rekordboxRemoved: number;
 }
 
 export interface SyncOptions {
 	confirmTakeover?: boolean;
+	/** With a confirmed takeover: also delete the audio and analysis rekordbox's export left. */
+	clearRekordbox?: boolean;
 	onProgress?: (p: SyncProgress) => void;
 	signal?: AbortSignal;
 	rekordboxRunning?: () => boolean;
@@ -198,6 +204,8 @@ export interface SyncPreview {
 	needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed';
 	rekordboxRunning: boolean;
 	tooBig: string[];
+	/** On a stick needing a takeover: what rekordbox's export left that Booth won't reuse. */
+	rekordboxLeftovers: { tracks: number; bytes: number } | null;
 	/** The library files the stick should hold. */
 	fileIds: string[];
 }
@@ -214,6 +222,8 @@ export function previewSync(db: Database, root: string, sel: StickSelection, opt
 	} catch {
 		// Unknown size: the bar shows what it can.
 	}
+	const pdbPath = join(root, 'PIONEER/rekordbox/export.pdb');
+	const needsTakeover = rewrittenElsewhere(pdbPath, record);
 	return {
 		add: plan.copy.filter((p) => !known.has(p.fileId)).length,
 		recopy: plan.copy.filter((p) => known.has(p.fileId)).length,
@@ -227,11 +237,28 @@ export function previewSync(db: Database, root: string, sel: StickSelection, opt
 		freeBytes: free,
 		totalBytes: total,
 		boothBytes: (record?.tracks ?? []).reduce((n, t) => n + t.size, 0),
-		needsTakeover: rewrittenElsewhere(join(root, 'PIONEER/rekordbox/export.pdb'), record),
+		needsTakeover,
 		rekordboxRunning: (opts.rekordboxRunning ?? rekordboxIsRunning)(),
 		tooBig: fsType === 'msdos' ? plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`) : [],
+		rekordboxLeftovers: needsTakeover ? cachedLeftoverCount(root, pdbPath, { usbPaths: [...plan.copy, ...plan.keep, ...plan.reanalyse].map((p) => p.usbPath).concat((record?.tracks ?? []).map((t) => t.usbPath)), slots: [] }) : null,
 		fileIds: [...desired.tracks.keys()],
 	};
+}
+
+const leftoverCache = new Map<string, { key: string; count: { tracks: number; bytes: number } }>();
+function cachedLeftoverCount(root: string, pdbPath: string, keep: { usbPaths: string[]; slots: string[] }) {
+	let st;
+	try {
+		st = statSync(pdbPath);
+	} catch {
+		return null;
+	}
+	const key = `${st.size}:${st.mtimeMs}:${keep.usbPaths.length}`;
+	const hit = leftoverCache.get(root);
+	if (hit?.key === key) return hit.count;
+	const count = countLeftovers(root, readFileSync(pdbPath), keep);
+	leftoverCache.set(root, { key, count });
+	return count;
 }
 
 export async function syncStick(db: Database, root: string, sel: StickSelection, opts: SyncOptions = {}): Promise<SyncResult | { ok: false; problem: SyncProblem }> {
@@ -254,6 +281,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	// The player writes history into the database; only a change elsewhere means something else rewrote it.
 	const rewritten = rewrittenElsewhere(pdbPath, record);
 	if (rewritten && !opts.confirmTakeover) return { ok: false, problem: { kind: 'takeover-needed', reason: rewritten } };
+	// rekordbox's database, read before Booth's replaces it, to find what its export left.
+	const oldPdb = rewritten && opts.clearRekordbox ? readFileSync(pdbPath) : null;
 
 	const { desired, plan, rbIndex, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf);
 	if (plan.bytesToCopy + MARGIN > free) return { ok: false, problem: { kind: 'no-space', needed: plan.bytesToCopy + MARGIN, free } };
@@ -451,6 +480,16 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		for (const ext of ['DAT', 'EXT', '2EX']) rmSync(join(root, t.anlz.folder, `${t.anlz.stem}.${ext}`), { force: true });
 		removeEmptyDirs(root, dirname(join(root, t.usbPath)));
 	}
+	let rekordboxRemoved = 0;
+	if (oldPdb) {
+		const leftovers = findLeftovers(root, oldPdb, {
+			usbPaths: onStick.map((t) => t.usbPath),
+			slots: onStick.map((t) => `${t.anlz.folder}/${t.anlz.stem}`),
+		});
+		progress({ phase: 'cleaning', done: 0, total: leftovers.audio.length });
+		removeLeftovers(root, leftovers);
+		rekordboxRemoved = leftovers.audio.length;
+	}
 
 	// 6. Record.
 	const next: StickRecord = {
@@ -476,5 +515,6 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		skipped: desired.skipped,
 		failed,
 		playlistKeys: desired.playlistKeys,
+		rekordboxRemoved,
 	};
 }

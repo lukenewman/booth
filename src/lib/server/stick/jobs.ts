@@ -62,6 +62,7 @@ export function startSync(
 	root: string,
 	opts: {
 		confirmTakeover?: boolean;
+		clearRekordbox?: boolean;
 		sync?: typeof syncStick;
 		files?: () => string[];
 		waitForAnalysis?: (fileIds: string[], onWaiting: (n: number) => void, signal: AbortSignal) => Promise<void>;
@@ -93,6 +94,7 @@ export function startSync(
 			job.state = { state: 'syncing', progress: { phase: 'checking', done: 0, total: 0 } };
 			const result = await (opts.sync ?? syncStick)(db, root, stick.selection, {
 				confirmTakeover: opts.confirmTakeover,
+				clearRekordbox: opts.clearRekordbox,
 				signal: job.abort.signal,
 				onProgress: (progress) => (job.state = { state: 'syncing', progress }),
 			});
