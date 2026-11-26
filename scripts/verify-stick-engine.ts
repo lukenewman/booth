@@ -32,6 +32,10 @@ for (const [i, k] of names.entries()) {
 	Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `sine=frequency=${300 + i * 100}:duration=8`, '-metadata', `title=${k}`, '-c:a', 'libmp3lame', '-b:a', '128k', join(lib, `${k}.mp3`)]);
 }
 writeFileSync(join(lib, 'big.flac'), ''); // placeholder so the folder isn't empty
+// One track with an embedded cover, for artwork.
+Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=300x300:d=1', '-frames:v', '1', join(lib, 'cover.png')]);
+Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-i', join(lib, 'beta.mp3'), '-i', join(lib, 'cover.png'), '-map', '0:a', '-map', '1:v', '-c:a', 'copy', '-c:v', 'mjpeg', '-id3v2_version', '3', '-disposition:v', 'attached_pic', join(lib, 'beta-art.mp3')]);
+Bun.spawnSync(['mv', join(lib, 'beta-art.mp3'), join(lib, 'beta.mp3')]);
 const db = new Database(':memory:');
 db.exec('PRAGMA foreign_keys = ON');
 runMigrations(db);
@@ -122,10 +126,15 @@ assert(!blocked.ok && blocked.problem.kind === 'rekordbox-running', 'refuses whi
 const foreign = join(dir, 'foreign');
 mkdirSync(join(foreign, 'PIONEER/rekordbox'), { recursive: true });
 writeFileSync(join(foreign, 'PIONEER/rekordbox/export.pdb'), before);
+// rekordbox's artwork sits where Booth will put its own: Booth's must win.
+mkdirSync(join(foreign, 'PIONEER/Artwork/00001'), { recursive: true });
+writeFileSync(join(foreign, 'PIONEER/Artwork/00001/a1.jpg'), "rekordbox's picture");
 const take = await syncStick(db, foreign, both, quiet);
 assert(!take.ok && take.problem.kind === 'takeover-needed' && take.problem.reason === 'rekordbox-export', 'a rekordbox stick needs a takeover');
 const took = await syncStick(db, foreign, both, { ...quiet, confirmTakeover: true });
 assert(took.ok && readRecord(foreign) !== null, 'confirmed takeover syncs');
+const art = readRecord(foreign)!.tracks.find((t) => t.artworkId)?.artworkId;
+assert(!!art && readFileSync(join(foreign, `PIONEER/Artwork/00001/a${art}.jpg`)).toString() !== "rekordbox's picture", "Booth's artwork replaces rekordbox's at the same path");
 // A drive set up (empty record) but never synced, holding a rekordbox export with history.
 const setUp = join(dir, 'setup');
 mkdirSync(join(setUp, 'PIONEER/rekordbox'), { recursive: true });

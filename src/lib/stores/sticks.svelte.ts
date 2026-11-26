@@ -23,6 +23,11 @@ class SticksStore {
       const r = await fetch('/api/sticks');
       if (!r.ok) {
         this.available = false;
+        // No sticks API here (Booth Cloud, the phone): stop asking.
+        if (r.status === 404 && this.timer) {
+          clearInterval(this.timer);
+          this.timer = null;
+        }
         return;
       }
       const body = (await r.json()) as { sticks: StickSummary[]; volumes: StickVolume[] };

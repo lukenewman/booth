@@ -99,6 +99,23 @@ const probe = (path: string) => {
 	}
 };
 
+/** Codec per source file, kept across previews (the stick page refreshes every few seconds). */
+const codecCache = new Map<string, { mtimeMs: number; codec: string | null }>();
+function codecOf(path: string): string | null {
+	if (/\.(mp3|wav|aiff?)$/i.test(path)) return null;
+	let mtimeMs = 0;
+	try {
+		mtimeMs = statSync(path).mtimeMs;
+	} catch {
+		return null;
+	}
+	const hit = codecCache.get(path);
+	if (hit && hit.mtimeMs === mtimeMs) return hit.codec;
+	const codec = probe(path).codec;
+	codecCache.set(path, { mtimeMs, codec });
+	return codec;
+}
+
 const fileTypeOf = (usbPath: string) => {
 	const ext = extname(usbPath).toLowerCase().slice(1);
 	return (FileType as Record<string, number>)[ext === 'aif' ? 'aiff' : ext] ?? 0;
@@ -133,16 +150,12 @@ interface Prepared {
 function prepare(db: Database, root: string, sel: StickSelection, record: StickRecord | null, freeBytes: (root: string) => number): Prepared {
 	const desired = desiredState(db, sel);
 	const rbIndex: Map<string, LocalAnalysis[]> = bpmSource() === 'rekordbox' ? indexLocalAnalysis() : new Map();
-	const codecs = new Map<string, string | null>();
 	const plan = planSync(record, desired, {
 		analysisKeyFor: (fileId) => {
 			const d = desired.tracks.get(fileId)!;
 			return analysisKeyFor(db, fileId, d.path, d.durationMs, rbIndex);
 		},
-		codecOf: (path) => {
-			if (!codecs.has(path)) codecs.set(path, /\.(mp3|wav|aiff?)$/i.test(path) ? null : probe(path).codec);
-			return codecs.get(path)!;
-		},
+		codecOf,
 		stickSize: (usbPath) => {
 			try {
 				return statSync(join(root, usbPath)).size;
@@ -326,13 +339,15 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		}
 		const hash = createHash('sha1').update(thumbs.small).digest('hex');
 		let artId = artwork.get(hash);
+		const isNew = !artId;
 		if (!artId) {
 			artId = nextArt++;
 			artwork.set(hash, artId);
 		}
+		// A new id is always written: on a taken-over stick rekordbox's own picture may sit at that path.
 		for (const [medium, bytes] of [[false, thumbs.small], [true, thumbs.medium]] as const) {
 			const path = join(root, artworkPath(artId, medium));
-			if (!existsSync(path)) writeAtomic(path, bytes);
+			if (isNew || !existsSync(path)) writeAtomic(path, bytes);
 		}
 		artOf.set(p.fileId, artId);
 	}
