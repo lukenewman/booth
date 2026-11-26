@@ -8,6 +8,9 @@
  * With --grids booth, beat grids and BPM come from booth's own tracker
  * (analysis/beats.ts) instead of rekordbox's; waveforms are still rekordbox's.
  *
+ * With --analysis booth, every analysis file is built by booth from scratch
+ * (grid, waveforms, MP3 seek index), so tracks rekordbox never saw go on too.
+ *
  * Reads the booth database read-only. Tracks without a local file, or that
  * rekordbox has not analysed, are skipped and listed.
  */
@@ -23,6 +26,9 @@ import { readRekordboxCues } from '../src/lib/server/cdj/rekordbox-xml';
 import { AnlzSlots, anlzFolder, indexLocalAnalysis, withBeatGrid, withPath, type LocalAnalysis } from '../src/lib/server/cdj/anlz';
 import { BEAT_RATE, logMelSpectrogram, onnxBeatModel, pickBeats, trackLogits, type BeatModel } from '../src/lib/server/analysis/beats';
 import { decodeWhole } from '../src/lib/server/analysis/decode';
+import { waveforms } from '../src/lib/server/analysis/waveform';
+import { buildAnalysisFiles } from '../src/lib/server/cdj/anlzBuild';
+import { vbrIndex } from '../src/lib/server/cdj/vbr';
 import { fitGrid, gridBeats, rekordboxShiftMs, type GridBeat } from '../src/lib/server/analysis/grid';
 import {
 	EXPORT_EXT_TABLES,
@@ -55,6 +61,8 @@ const xmlPath = arg('rekordbox-xml');
 const cuesAnlzRoot = arg('cues-from-anlz');
 // 'booth' to write booth's own beat grids instead of rekordbox's.
 const grids = arg('grids') ?? 'rekordbox';
+// 'booth' to build every analysis file from scratch instead of copying rekordbox's.
+const analysisMode = arg('analysis') ?? 'rekordbox';
 let beatModel: BeatModel | null = null;
 /** Booth's grid for a file, on rekordbox's time base. */
 async function boothGrid(path: string, durationMs: number): Promise<GridBeat[] | null> {
@@ -62,6 +70,18 @@ async function boothGrid(path: string, durationMs: number): Promise<GridBeat[] |
 	const { beats, downbeats } = pickBeats(await trackLogits(logMelSpectrogram(await decodeWhole(path, BEAT_RATE)), beatModel));
 	const grid = fitGrid(beats.map((b) => b * 1000));
 	return grid ? gridBeats(grid, downbeats.map((d) => d * 1000), durationMs, rekordboxShiftMs(path)) : null;
+}
+/** Everything booth makes for a file, from one decode. */
+async function boothAnalysis(path: string, durationMs: number) {
+	beatModel ??= await onnxBeatModel(join(homedir(), '.booth/models/beat_this-final0.onnx'));
+	const samples = await decodeWhole(path, BEAT_RATE);
+	const { beats, downbeats } = pickBeats(await trackLogits(logMelSpectrogram(samples), beatModel));
+	const grid = fitGrid(beats.map((b) => b * 1000));
+	return {
+		beats: grid ? gridBeats(grid, downbeats.map((d) => d * 1000), durationMs, rekordboxShiftMs(path)) : [],
+		waveforms: waveforms(samples, BEAT_RATE),
+		vbr: vbrIndex(path),
+	};
 }
 if (!playlistName || !outRoot) {
 	console.error('usage: bun scripts/spike-cdj-usb.ts --playlist NAME --out DIR');
@@ -146,8 +166,8 @@ for (const r of rows) {
 		skipped.push(`${label}: no local file`);
 		continue;
 	}
-	const found = findAnalysis(r.path, r.duration_ms);
-	if (!found) {
+	const found = analysisMode === 'booth' ? null : findAnalysis(r.path, r.duration_ms);
+	if (!found && analysisMode !== 'booth') {
 		skipped.push(`${label}: no unambiguous rekordbox analysis`);
 		continue;
 	}
@@ -157,14 +177,15 @@ for (const r of rows) {
 		skipped.push(`${label}: unsupported file type ${ext}`);
 		continue;
 	}
-	const rbBeats = found.grid!.beats;
-	const beats = grids === 'booth' ? await boothGrid(r.path, r.duration_ms ?? rbBeats.at(-1)!.timeMs + 1000) : rbBeats;
-	if (!beats?.length) {
+	const built = analysisMode === 'booth' ? await boothAnalysis(r.path, r.duration_ms ?? 0) : null;
+	const rbBeats = found?.grid!.beats ?? [];
+	const beats = built ? built.beats : grids === 'booth' ? await boothGrid(r.path, r.duration_ms ?? rbBeats.at(-1)!.timeMs + 1000) : rbBeats;
+	if (!beats?.length && !built) {
 		skipped.push(`${label}: booth found no steady beat`);
 		continue;
 	}
 	let vsRekordbox = '';
-	if (grids === 'booth') {
+	if (grids === 'booth' && found) {
 		// How booth's grid sits against rekordbox's, for reading the result on the player.
 		const period = 6_000_000 / rbBeats[0].tempoCenti;
 		const mid = beats[Math.floor(beats.length / 2)];
@@ -191,9 +212,18 @@ for (const r of rows) {
 	}
 	const frames = cues.length ? mp3Frames(r.path) : null;
 	const seek = frames ? (t: number) => seekHint(frames, t) : undefined;
-	const bpm = beats[0].tempoCenti / 100;
-	for (const ext of ['DAT', 'EXT', '2EX'] as const) {
-		const src = join(found.dir, `ANLZ0000.${ext}`);
+	const bpm = beats.length ? beats[0].tempoCenti / 100 : 0;
+	if (built) {
+		let { dat, ext } = buildAnalysisFiles({ usbPath, beats, waveforms: built.waveforms, vbr: built.vbr });
+		if (cues.length) {
+			dat = withCues(dat, 'DAT', cues, bpm, seek);
+			ext = withCues(ext, 'EXT', cues, bpm, seek);
+		}
+		writeFileSync(join(outRoot, anlzDir, `${stem}.DAT`), dat);
+		writeFileSync(join(outRoot, anlzDir, `${stem}.EXT`), ext);
+	}
+	for (const ext of found ? (['DAT', 'EXT', '2EX'] as const) : []) {
+		const src = join(found!.dir, `ANLZ0000.${ext}`);
 		if (!existsSync(src)) continue;
 		let bytes = withPath(readFileSync(src), usbPath);
 		if (grids === 'booth' && ext !== '2EX') bytes = withBeatGrid(bytes, beats);
@@ -233,7 +263,7 @@ for (const r of rows) {
 		fileSize: statSync(r.path).size,
 		fileType,
 		durationSec: Math.round((r.duration_ms ?? 0) / 1000),
-		tempoCenti: beats[0].tempoCenti,
+		tempoCenti: beats[0]?.tempoCenti ?? 0,
 		trackNumber: 0,
 		discNumber: 0,
 		year: r.year ?? 0,

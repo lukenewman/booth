@@ -140,12 +140,8 @@ export function readBeatGrid(file: Uint8Array): BeatGrid | null {
 	return { beats };
 }
 
-/**
- * Replaces an analysis file's beat grid (PQTZ) with `beats`. The extended grid
- * newer players read from the .EXT (PQT2) is dropped rather than left
- * contradicting it; the XDJ-700 reads only PQTZ.
- */
-export function withBeatGrid(file: Uint8Array, beats: BeatGrid['beats']): Uint8Array {
+/** A PQTZ section: every beat with its place in the bar, tempo in hundredths of a BPM, and time. */
+export function beatGridSection(beats: BeatGrid['beats']): Uint8Array {
 	const pqtz = new Uint8Array(24 + 8 * beats.length);
 	const v = new DataView(pqtz.buffer);
 	pqtz.set([0x50, 0x51, 0x54, 0x5a]); // PQTZ
@@ -158,6 +154,16 @@ export function withBeatGrid(file: Uint8Array, beats: BeatGrid['beats']): Uint8A
 		v.setUint16(26 + 8 * k, b.tempoCenti);
 		v.setUint32(28 + 8 * k, b.timeMs);
 	});
+	return pqtz;
+}
+
+/**
+ * Replaces an analysis file's beat grid (PQTZ) with `beats`. The extended grid
+ * newer players read from the .EXT (PQT2) is dropped rather than left
+ * contradicting it; the XDJ-700 reads only PQTZ.
+ */
+export function withBeatGrid(file: Uint8Array, beats: BeatGrid['beats']): Uint8Array {
+	const pqtz = beatGridSection(beats);
 	const { header, sections } = readSections(file);
 	const parts = sections.filter((s) => s.tag !== 'PQT2').map((s) => (s.tag === 'PQTZ' ? pqtz : s.bytes));
 	const total = header.length + parts.reduce((n, p) => n + p.length, 0);
