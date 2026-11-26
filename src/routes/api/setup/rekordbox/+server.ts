@@ -9,6 +9,8 @@ import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 import { checkRekordboxXml, clearRekordboxFacts, defaultRekordboxXmlPath, lastRekordboxImport } from '$lib/server/library/rekordbox';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
 import { runFreshSync } from '$lib/server/library/sync_run';
+import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
+import { env } from '$lib/server/env';
 
 /**
  * GET → { path, last, suggested }: the connected export (or null), the last
@@ -45,6 +47,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
   writeSetting('REKORDBOX_XML_PATH', check.path);
   setEnv('REKORDBOX_XML_PATH', check.path);
+  setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: env.BOOTH_ANALYSIS_SOURCE, REKORDBOX_XML_PATH: check.path }));
   void runFreshSync(getDb(), 'local').catch((e) => console.warn('[rekordbox] sync after connect failed:', e));
   return json({ path: tildePath(check.path), trackCount: check.trackCount });
 };
@@ -53,6 +56,8 @@ export const POST: RequestHandler = async ({ request }) => {
 export const DELETE: RequestHandler = () => {
   writeSetting('REKORDBOX_XML_PATH', '');
   setEnv('REKORDBOX_XML_PATH', '');
+  // Without rekordbox, Booth's analysis leads whatever the setting says.
+  setBpmSource('booth');
   const cleared = clearRekordboxFacts(getDb());
   return json({ disconnected: true, cleared });
 };

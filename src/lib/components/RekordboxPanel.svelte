@@ -108,7 +108,7 @@
       <div class="line muted">Reading it with the next sync…</div>
     {/if}
   {:else if status}
-    <p>Connect rekordbox’s collection export to bring its tempo, key, beat grids and cues into Booth. Booth only reads it. Where rekordbox has a tempo, Booth shows it instead of its own analysis, file tags or taps.</p>
+    <p>Connect rekordbox’s collection export to bring its tempo, key, beat grids and cues into Booth. Booth only reads it. Booth’s own analysis still leads unless you choose rekordbox’s under Analysis.</p>
     <form onsubmit={(e) => { e.preventDefault(); void connect(); }}>
       <label class="visually-hidden" for="rekordbox-path">rekordbox export file</label>
       <input id="rekordbox-path" bind:value={path} placeholder="~/Documents/rekordbox.xml" spellcheck="false" autocomplete="off" disabled={busy} />
