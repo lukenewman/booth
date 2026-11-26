@@ -4,9 +4,11 @@
  * Booth's by default; with the setting on rekordbox, rekordbox's own files for
  * tracks it has analysed (copied with the path rewritten, so hand-fixed grids
  * survive). A track with neither goes on without analysis and the player
- * analyses it itself.
+ * analyses it itself. Either way the track carries the hot and memory cues
+ * rekordbox's collection export gave it.
  */
 import type { Database } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { loadAnalysis } from '../analysis/store';
@@ -14,6 +16,8 @@ import { beatsFromStored } from '../analysis/grid';
 import { buildAnalysisFiles } from '../cdj/anlzBuild';
 import { withPath, type LocalAnalysis } from '../cdj/anlz';
 import { vbrIndex } from '../cdj/vbr';
+import { withCues, type Cue } from '../cdj/cues';
+import { mp3Frames, seekHint } from '../cdj/mp3';
 import { bpmSource } from '../library/bpm';
 import type { PlannedTrack } from './plan';
 
@@ -26,8 +30,31 @@ function rekordboxFor(path: string, durationMs: number | null, rbIndex: Map<stri
 	return fits.length === 1 ? fits[0] : null;
 }
 
-/** Which analysis a track should carry; a different key on the next sync means rewrite its analysis. */
-export function analysisKeyFor(db: Database, fileId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
+/** The track's cues from rekordbox's collection export (stored at import), or none. */
+export function cuesFor(db: Database, trackId: string): Cue[] {
+	const row = db.prepare(`SELECT value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = 'cues'`).get(trackId) as { value: string } | null;
+	if (!row) return [];
+	try {
+		const cues = JSON.parse(row.value);
+		return Array.isArray(cues) ? cues : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Which analysis a track should carry; a different key on the next sync means rewrite its analysis.
+ * Cues add a hash of themselves, so editing them in rekordbox rewrites the files; a track
+ * without cues keeps the key it had before cues were carried.
+ */
+export function analysisKeyFor(db: Database, fileId: string, trackId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
+	const base = baseAnalysisKey(db, fileId, path, durationMs, rbIndex);
+	const cues = cuesFor(db, trackId);
+	if (base === 'none' || !cues.length) return base;
+	return `${base}:cues:${createHash('sha1').update(JSON.stringify(cues)).digest('hex').slice(0, 12)}`;
+}
+
+function baseAnalysisKey(db: Database, fileId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
 	if (bpmSource() === 'rekordbox') {
 		const rb = rekordboxFor(path, durationMs, rbIndex);
 		if (rb) return `rekordbox:${rb.dir}:${Math.round(statSync(join(rb.dir, 'ANLZ0000.DAT')).mtimeMs)}`;
@@ -36,6 +63,16 @@ export function analysisKeyFor(db: Database, fileId: string, path: string, durat
 		| { version: number; analysed_at: string; has_waveform: number }
 		| null;
 	return row?.has_waveform ? `booth:${row.version}:${row.analysed_at}` : 'none';
+}
+
+/** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy. */
+function withTrackCues(db: Database, t: PlannedTrack, stickFile: string, files: { dat: Uint8Array; ext: Uint8Array; tempoCenti: number }) {
+	const cues = cuesFor(db, t.desired.trackId);
+	if (!cues.length) return files;
+	const frames = /\.mp3$/i.test(stickFile) ? mp3Frames(stickFile) : null;
+	const seek = frames ? (s: number) => seekHint(frames, s) : undefined;
+	const bpm = files.tempoCenti / 100;
+	return { dat: withCues(files.dat, 'DAT', cues, bpm, seek), ext: withCues(files.ext, 'EXT', cues, bpm, seek), tempoCenti: files.tempoCenti };
 }
 
 /** Copies (or converts) a track's audio to `dest` through a `.part` file, so a pulled stick never holds a half file under the real name. */
@@ -76,12 +113,12 @@ export function analysisFiles(
 		if (rb) {
 			const dat = withPath(readFileSync(join(rb.dir, 'ANLZ0000.DAT')), t.usbPath);
 			const ext = withPath(readFileSync(join(rb.dir, 'ANLZ0000.EXT')), t.usbPath);
-			return { dat, ext, tempoCenti: rb.grid?.beats[0]?.tempoCenti ?? 0 };
+			return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: rb.grid?.beats[0]?.tempoCenti ?? 0 });
 		}
 	}
 	const a = loadAnalysis(db, t.fileId);
 	if (!a?.waveforms) return null;
 	const beats = a.grid ? beatsFromStored(a.grid, a.durationMs ?? t.desired.durationMs ?? 0) : [];
 	const { dat, ext } = buildAnalysisFiles({ usbPath: t.usbPath, beats, waveforms: a.waveforms, vbr: vbrIndex(stickFile) });
-	return { dat, ext, tempoCenti: beats[0]?.tempoCenti ?? 0 };
+	return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: beats[0]?.tempoCenti ?? 0 });
 }

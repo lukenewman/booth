@@ -159,7 +159,7 @@ function prepare(db: Database, root: string, sel: StickSelection, record: StickR
 	const plan = planSync(record, desired, {
 		analysisKeyFor: (fileId) => {
 			const d = desired.tracks.get(fileId)!;
-			return analysisKeyFor(db, fileId, d.path, d.durationMs, rbIndex);
+			return analysisKeyFor(db, fileId, d.trackId, d.path, d.durationMs, rbIndex);
 		},
 		codecOf,
 		stickSize: (usbPath) => {

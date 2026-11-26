@@ -10,6 +10,7 @@ const { runMigrations } = await import('../src/lib/server/db/migrate');
 const { saveAnalysis, waveformPath } = await import('../src/lib/server/analysis/store');
 const { waveforms, encodeWaveforms } = await import('../src/lib/server/analysis/waveform');
 const { readSections, readPath, readBeatGrid } = await import('../src/lib/server/cdj/anlz');
+const { readCues } = await import('../src/lib/server/cdj/cues');
 const { analysisKeyFor, analysisFiles, copyAudio } = await import('../src/lib/server/stick/trackFiles');
 
 let failures = 0;
@@ -33,18 +34,44 @@ const db = new Database(':memory:');
 runMigrations(db);
 db.prepare(`INSERT INTO audio_file (id, path) VALUES ('f1', ?)`).run(mp3);
 const rb = new Map();
-assert(analysisKeyFor(db, 'f1', mp3, 20000, rb) === 'none', 'no analysis yet: key none');
-const planned = { fileId: 'f1', usbPath: '/Contents/A/B/tone.mp3', desired: { path: mp3, durationMs: 20000 }, analysisKey: 'none' } as never;
+assert(analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb) === 'none', 'no analysis yet: key none');
+const planned = { fileId: 'f1', usbPath: '/Contents/A/B/tone.mp3', desired: { trackId: 't1', path: mp3, durationMs: 20000 }, analysisKey: 'none' } as never;
 assert(analysisFiles(db, planned, copied, rb) === null, 'no analysis: no files');
 
 mkdirSync(join(dir, 'analysis'), { recursive: true });
 const w = waveforms(new Float32Array(22050 * 20).map((_, i) => Math.sin(i / 7) * 0.5), 22050);
 writeFileSync(waveformPath('f1') + '.tmp', encodeWaveforms(w));
 saveAnalysis(db, 'f1', { size: 1, mtimeMs: 1 }, { status: 'ok', durationMs: 20000, grid: { periodMs: 500, offsetMs: 100, barPhase: 0, shiftMs: 0 }, bpm: 120, waveforms: w }, waveformPath('f1') + '.tmp');
-const key = analysisKeyFor(db, 'f1', mp3, 20000, rb);
+const key = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
 assert(key.startsWith('booth:1:'), `Booth's analysis key (${key})`);
 const files = analysisFiles(db, { ...(planned as object), analysisKey: key } as never, copied, rb)!;
 assert(readPath(readSections(files.dat).sections[0].bytes) === '/Contents/A/B/tone.mp3', 'analysis names the stick path');
 assert(readBeatGrid(files.dat)!.beats[0].tempoCenti === 12000 && files.tempoCenti === 12000, 'grid carries the stored tempo');
 assert(readSections(files.ext).sections.some((s) => s.tag === 'PWV5'), 'colour waveform present');
+assert(readCues(files.ext).length === 0, 'no cues imported: empty cue lists');
+
+// Cues from rekordbox's collection export go on, and change the key.
+const cues = [
+	{ start: 1.5, num: 0, name: 'Drop', rgb: [230, 40, 40] },
+	{ start: 4, num: 4, name: '', rgb: [48, 90, 255] },
+	{ start: 8, num: -1, name: 'Out' },
+];
+db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', 't1', 'rekordbox', 'cues', ?)`).run(JSON.stringify(cues));
+const cuedKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+assert(cuedKey.startsWith(`${key}:cues:`), `cues extend the key (${cuedKey})`);
+const cued = analysisFiles(db, { ...(planned as object), analysisKey: cuedKey } as never, copied, rb)!;
+const back = readCues(cued.ext);
+assert(back.length === 3 && back.some((c) => c.num === 0 && c.name === 'Drop' && c.start === 1.5) && back.some((c) => c.num === 4) && back.some((c) => c.num === -1 && c.name === 'Out'), 'hot A, hot E and a memory cue in the .EXT');
+const datCues = readSections(cued.dat).sections.filter((s) => s.tag === 'PCOB');
+const count = (s: { bytes: Uint8Array }) => new DataView(s.bytes.buffer, s.bytes.byteOffset).getUint16(18);
+assert(datCues.length === 2 && count(datCues[0]) === 1 && count(datCues[1]) === 1, '.DAT holds hot A (not E) and the memory cue');
+const firstPcpt = datCues[0].bytes.indexOf(0x50, 24); // 'P' of PCPT
+const hintByte = new DataView(datCues[0].bytes.buffer, datCues[0].bytes.byteOffset).getUint32(firstPcpt + 48);
+assert(hintByte > 0, `MP3 cue carries a seek offset (${hintByte})`);
+db.prepare(`UPDATE source_facets SET value = ? WHERE entity_id = 't1' AND key = 'cues'`).run(JSON.stringify(cues.slice(0, 1)));
+assert(analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb) !== cuedKey, 'editing cues changes the key');
+if (process.env.KEEP_ANLZ) {
+	writeFileSync(join(process.env.KEEP_ANLZ, 'cued.DAT'), cued.dat);
+	writeFileSync(join(process.env.KEEP_ANLZ, 'cued.EXT'), cued.ext);
+}
 if (failures) process.exit(1);
