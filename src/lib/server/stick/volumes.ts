@@ -53,6 +53,11 @@ const withStickFacts = (v: Omit<Volume, 'stickId' | 'hasRekordboxExport'>): Volu
 
 let cache: { at: number; volumes: Volume[] } | null = null;
 
+/** After Booth writes a record to a drive, so the next listing sees it. */
+export function forgetVolumeCache(): void {
+	cache = null;
+}
+
 export function listVolumes(): Volume[] {
 	if (cache && Date.now() - cache.at < 3000) return cache.volumes;
 	const volumes = process.env.BOOTH_FAKE_VOLUMES ? fakeVolumes(process.env.BOOTH_FAKE_VOLUMES) : realVolumes();

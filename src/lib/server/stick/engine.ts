@@ -121,30 +121,16 @@ function removeEmptyDirs(root: string, from: string) {
 	}
 }
 
-export async function syncStick(db: Database, root: string, sel: StickSelection, opts: SyncOptions = {}): Promise<SyncResult | { ok: false; problem: SyncProblem }> {
-	const progress = (p: SyncProgress) => opts.onProgress?.(p);
-	const rekordboxRunning = opts.rekordboxRunning ?? rekordboxIsRunning;
-	progress({ phase: 'checking', done: 0, total: 0 });
+interface Prepared {
+	desired: DesiredState;
+	plan: ReturnType<typeof planSync>;
+	rbIndex: Map<string, LocalAnalysis[]>;
+	free: number;
+	fsType: string | null;
+}
 
-	// 1. Checks.
-	if (rekordboxRunning()) return { ok: false, problem: { kind: 'rekordbox-running' } };
-	try {
-		mkdirSync(join(root, 'PIONEER/booth'), { recursive: true });
-		writeFileSync(join(root, 'PIONEER/booth/.probe'), '');
-		rmSync(join(root, 'PIONEER/booth/.probe'));
-	} catch {
-		return { ok: false, problem: { kind: 'not-writable' } };
-	}
-	const pdbPath = join(root, 'PIONEER/rekordbox/export.pdb');
-	const extPdbPath = join(root, 'PIONEER/rekordbox/exportExt.pdb');
-	const record = readRecord(root);
-	const currentSha = sha1File(pdbPath);
-	// The player writes history into the database; only a change elsewhere means something else rewrote it.
-	const rewritten = currentSha && (!record || (record.pdbSha1 !== currentSha && record.contentSha1 !== contentFingerprint(readFileSync(pdbPath))));
-	if (rewritten && !opts.confirmTakeover) {
-		return { ok: false, problem: { kind: 'takeover-needed', reason: record ? 'rekordbox-changed' : 'rekordbox-export' } };
-	}
-
+/** What should be on the stick and how to get there, without writing anything. */
+function prepare(db: Database, root: string, sel: StickSelection, record: StickRecord | null, freeBytes: (root: string) => number): Prepared {
 	const desired = desiredState(db, sel);
 	const rbIndex: Map<string, LocalAnalysis[]> = bpmSource() === 'rekordbox' ? indexLocalAnalysis() : new Map();
 	const codecs = new Map<string, string | null>();
@@ -169,9 +155,92 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 			return { size: s.size, mtimeMs: Math.round(s.mtimeMs) };
 		},
 	});
-	const free = (opts.freeBytes ?? freeBytesOf)(root);
+	const free = freeBytes(root);
+	return { desired, plan, rbIndex, free, fsType: fsTypeOf(root) };
+}
+
+/** True when the stick's database was written by something other than Booth (or the player adding history). */
+function rewrittenElsewhere(pdbPath: string, record: StickRecord | null): false | 'rekordbox-export' | 'rekordbox-changed' {
+	const sha = sha1File(pdbPath);
+	if (!sha) return false;
+	if (!record) return 'rekordbox-export';
+	if (record.pdbSha1 === sha || record.contentSha1 === contentFingerprint(readFileSync(pdbPath))) return false;
+	return 'rekordbox-changed';
+}
+
+export interface SyncPreview {
+	add: number;
+	remove: number;
+	recopy: number;
+	reanalyse: number;
+	conversions: number;
+	bytesToCopy: number;
+	bytesFreed: number;
+	skipped: DesiredState['skipped'];
+	tracks: number;
+	freeBytes: number;
+	totalBytes: number;
+	boothBytes: number;
+	needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed';
+	rekordboxRunning: boolean;
+	tooBig: string[];
+}
+
+/** The next sync, previewed: nothing is written. */
+export function previewSync(db: Database, root: string, sel: StickSelection, opts: Pick<SyncOptions, 'rekordboxRunning' | 'freeBytes'> = {}): SyncPreview {
+	const record = readRecord(root);
+	const { desired, plan, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf);
+	const known = new Set((record?.tracks ?? []).map((t) => t.fileId));
+	let total = 0;
+	try {
+		const s = statfsSync(root);
+		total = Number(s.blocks) * Number(s.bsize);
+	} catch {
+		// Unknown size: the bar shows what it can.
+	}
+	return {
+		add: plan.copy.filter((p) => !known.has(p.fileId)).length,
+		recopy: plan.copy.filter((p) => known.has(p.fileId)).length,
+		remove: plan.remove.length,
+		reanalyse: plan.reanalyse.length,
+		conversions: plan.conversions,
+		bytesToCopy: plan.bytesToCopy,
+		bytesFreed: plan.bytesFreed,
+		skipped: desired.skipped,
+		tracks: desired.tracks.size,
+		freeBytes: free,
+		totalBytes: total,
+		boothBytes: (record?.tracks ?? []).reduce((n, t) => n + t.size, 0),
+		needsTakeover: rewrittenElsewhere(join(root, 'PIONEER/rekordbox/export.pdb'), record),
+		rekordboxRunning: (opts.rekordboxRunning ?? rekordboxIsRunning)(),
+		tooBig: fsType === 'msdos' ? plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`) : [],
+	};
+}
+
+export async function syncStick(db: Database, root: string, sel: StickSelection, opts: SyncOptions = {}): Promise<SyncResult | { ok: false; problem: SyncProblem }> {
+	const progress = (p: SyncProgress) => opts.onProgress?.(p);
+	const rekordboxRunning = opts.rekordboxRunning ?? rekordboxIsRunning;
+	progress({ phase: 'checking', done: 0, total: 0 });
+
+	// 1. Checks.
+	if (rekordboxRunning()) return { ok: false, problem: { kind: 'rekordbox-running' } };
+	try {
+		mkdirSync(join(root, 'PIONEER/booth'), { recursive: true });
+		writeFileSync(join(root, 'PIONEER/booth/.probe'), '');
+		rmSync(join(root, 'PIONEER/booth/.probe'));
+	} catch {
+		return { ok: false, problem: { kind: 'not-writable' } };
+	}
+	const pdbPath = join(root, 'PIONEER/rekordbox/export.pdb');
+	const extPdbPath = join(root, 'PIONEER/rekordbox/exportExt.pdb');
+	const record = readRecord(root);
+	// The player writes history into the database; only a change elsewhere means something else rewrote it.
+	const rewritten = rewrittenElsewhere(pdbPath, record);
+	if (rewritten && !opts.confirmTakeover) return { ok: false, problem: { kind: 'takeover-needed', reason: rewritten } };
+
+	const { desired, plan, rbIndex, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf);
 	if (plan.bytesToCopy + MARGIN > free) return { ok: false, problem: { kind: 'no-space', needed: plan.bytesToCopy + MARGIN, free } };
-	if (fsTypeOf(root) === 'msdos') {
+	if (fsType === 'msdos') {
 		const big = plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`);
 		if (big.length) return { ok: false, problem: { kind: 'too-big', files: big } };
 	}

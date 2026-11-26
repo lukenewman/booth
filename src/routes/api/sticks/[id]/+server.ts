@@ -1,0 +1,33 @@
+import { error, json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { getDb } from '$lib/server/db';
+import { stickPage } from '$lib/server/stick/service';
+import { deleteStick, getStick, renameStick, setSelection } from '$lib/server/stick/sticks';
+
+/** GET → the stick, the library tree to tick from, a preview of the next sync (when plugged in), and its job. */
+export const GET: RequestHandler = ({ params }) => {
+  const page = stickPage(getDb(), params.id);
+  if (!page) throw error(404, 'no such stick');
+  return json(page);
+};
+
+/** PATCH { name?, selection? } */
+export const PATCH: RequestHandler = async ({ params, request }) => {
+  const db = getDb();
+  if (!getStick(db, params.id)) throw error(404, 'no such stick');
+  const body = (await request.json().catch(() => ({}))) as { name?: unknown; selection?: { folderIds?: unknown; playlistIds?: unknown } };
+  if (typeof body.name === 'string') renameStick(db, params.id, body.name);
+  if (body.selection) {
+    const ids = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : []);
+    // Drop anything no longer in the library.
+    const known = (table: string, list: string[]) => list.filter((id) => db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id));
+    setSelection(db, params.id, { folderIds: known('playlist_folder', ids(body.selection.folderIds)), playlistIds: known('playlist', ids(body.selection.playlistIds)) });
+  }
+  return json(stickPage(db, params.id));
+};
+
+/** DELETE → forget the stick. Its files stay on it. */
+export const DELETE: RequestHandler = ({ params }) => {
+  deleteStick(getDb(), params.id);
+  return json({ ok: true });
+};
