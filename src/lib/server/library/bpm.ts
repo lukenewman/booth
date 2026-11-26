@@ -30,29 +30,59 @@ export const BPM_KEY_ANALYZED = 'bpmAnalyzed';
  */
 const BOOTH_SOURCE = 'booth';
 
+/** Pseudo-source for Booth's own analysis (file_analysis), presented to the resolver as a facet row. */
+const BOOTH_ANALYSIS_SOURCE = 'booth-analysis';
+
+/** Whose analysis leads: the library-wide setting (BOO-116). */
+export type AnalysisSource = 'booth' | 'rekordbox';
+
 /**
  * Which opinion wins, best first.
  *
- * Tapping is last, deliberately. It exists to fill blanks — chiefly the vinyl
- * the app can see but not analyse — not to correct a beatgrid. A hurried tap
- * silently displacing a good rekordbox number is a worse failure than a missing
- * one, and clearing the tap is the way to re-measure.
+ * Booth's beat tracker leads by default (BOO-116): it was within 0.1 BPM of
+ * rekordbox on 77% of tracks, won a blind listening test 9–1 where they
+ * disagreed, and was right on the XDJ where rekordbox wasn't. rekordbox's
+ * numbers have been through a DJ's hands, though, so the setting can put them
+ * first for someone who corrected theirs; a track rekordbox never saw still gets
+ * Booth's.
  *
- * rekordbox is first because those numbers have been through a DJ's hands —
- * analysed and then corrected in the places analysis gets it wrong, which is
- * exactly the set of tracks where being wrong matters most.
- *
- * Analysis outranks the Music.app tag because it is at least consistent. Tags
- * are a mix of careful hand-entry and whatever a store stamped on a purchase,
- * and there is no way to tell which is which from the value alone. Reasonable
- * people could flip these two; that is why this is one array and not an `if`.
+ * Then the old in-app estimate (a fallback until Booth's analysis reaches a
+ * track), then the Music.app tag, then a tap. Tapping is last, deliberately. It
+ * exists to fill blanks — chiefly the vinyl the app can see but not analyse —
+ * not to correct a beatgrid. The estimate outranks the tag because it is at
+ * least consistent; tags are a mix of careful hand-entry and whatever a store
+ * stamped on a purchase.
  */
-const PRECEDENCE: { provider: BpmProvider; source: string; key: string }[] = [
-  { provider: 'rekordbox', source: 'rekordbox', key: BPM_KEY_TAG },
-  { provider: 'analysis', source: 'local', key: BPM_KEY_ANALYZED },
-  { provider: 'tag', source: 'local', key: BPM_KEY_TAG },
-  { provider: 'tapped', source: BOOTH_SOURCE, key: BPM_KEY_TAG },
-];
+function precedence(source: AnalysisSource): { provider: BpmProvider; source: string; key: string }[] {
+  const booth = { provider: 'booth' as const, source: BOOTH_ANALYSIS_SOURCE, key: BPM_KEY_TAG };
+  const rekordbox = { provider: 'rekordbox' as const, source: 'rekordbox', key: BPM_KEY_TAG };
+  return [
+    ...(source === 'rekordbox' ? [rekordbox, booth] : [booth, rekordbox]),
+    { provider: 'analysis', source: 'local', key: BPM_KEY_ANALYZED },
+    { provider: 'tag', source: 'local', key: BPM_KEY_TAG },
+    { provider: 'tapped', source: BOOTH_SOURCE, key: BPM_KEY_TAG },
+  ];
+}
+
+/**
+ * The setting as it applies: 'rekordbox' only while rekordbox is connected, so
+ * disconnecting it can't leave tracks without a BPM. Pure, so Booth Cloud can
+ * import this module; the desktop server passes its settings in.
+ */
+export function analysisSourceFrom(settings: { BOOTH_ANALYSIS_SOURCE?: string; REKORDBOX_XML_PATH?: string }): AnalysisSource {
+  return settings.BOOTH_ANALYSIS_SOURCE === 'rekordbox' && settings.REKORDBOX_XML_PATH?.trim() ? 'rekordbox' : 'booth';
+}
+
+let currentSource: AnalysisSource = 'booth';
+
+/** Set by the desktop server at boot and when the setting changes. Booth Cloud leaves the default. */
+export function setBpmSource(source: AnalysisSource): void {
+  currentSource = source;
+}
+
+export function bpmSource(): AnalysisSource {
+  return currentSource;
+}
 
 /**
  * Present a tapped BPM as a facet row, so callers holding a track row can feed
@@ -79,8 +109,8 @@ function parseBpm(raw: string): number | null {
 }
 
 /** Pick the winning BPM from one track's facet rows. */
-export function resolveBpm(facets: FacetLike[]): ResolvedBpm | null {
-  for (const { provider, source, key } of PRECEDENCE) {
+export function resolveBpm(facets: FacetLike[], analysisSource: AnalysisSource = currentSource): ResolvedBpm | null {
+  for (const { provider, source, key } of precedence(analysisSource)) {
     const hit = facets.find((f) => f.source === source && f.key === key);
     if (!hit) continue;
     const value = parseBpm(hit.value);
@@ -101,7 +131,7 @@ export function resolveBpmForTracks(
   const out = new Map<string, ResolvedBpm>();
   if (trackIds.length === 0) return out;
 
-  const keys = [...new Set(PRECEDENCE.map((p) => p.key))];
+  const keys = [...new Set(precedence(currentSource).map((p) => p.key))];
   const rows = db
     .prepare(
       `SELECT entity_id, source, key, value
@@ -131,6 +161,26 @@ export function resolveBpmForTracks(
     const list = byTrack.get(t.id) ?? [];
     list.push(...tappedBpmFacets(t.tapped_bpm));
     byTrack.set(t.id, list);
+  }
+
+  // Booth's own analysis, through each track's local file. Guarded: a Booth
+  // Cloud snapshot from an older desktop has no analysis table.
+  try {
+    const analysed = db
+      .prepare(
+        `SELECT sl.entity_id AS id, a.bpm FROM source_link sl
+           JOIN file_analysis a ON a.file_id = sl.external_id
+          WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND a.status = 'ok' AND a.bpm IS NOT NULL
+            AND sl.entity_id IN (${trackIds.map(() => '?').join(',')})`,
+      )
+      .all(...trackIds) as { id: string; bpm: number }[];
+    for (const a of analysed) {
+      const list = byTrack.get(a.id) ?? [];
+      list.push({ source: BOOTH_ANALYSIS_SOURCE, key: BPM_KEY_TAG, value: String(a.bpm) });
+      byTrack.set(a.id, list);
+    }
+  } catch {
+    // No analysis table: the other opinions stand.
   }
 
   for (const [trackId, facets] of byTrack) {

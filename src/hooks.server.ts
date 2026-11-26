@@ -13,6 +13,7 @@ import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
 import { startAnalysisQueue } from '$lib/server/analysis/queue';
+import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
 
 // SvelteKit imports this module (and renders pages through `handle`) while
 // building. Everything below that reads settings, opens the library or starts
@@ -140,6 +141,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   // Booth's own analysis of every library file, in the background.
   // BOOTH_NO_ANALYSIS=1 turns it off (demo libraries, throwaway servers).
   if (env.BOOTH_NO_ANALYSIS !== '1') startAnalysisQueue(getDb());
+  setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: env.BOOTH_ANALYSIS_SOURCE, REKORDBOX_XML_PATH: env.REKORDBOX_XML_PATH }));
   // With a Booth Cloud configured, keep it in step. Nothing at all runs without one.
   if (cloudConfig()) startCloudSyncOnce();
   // Inside the desktop app, mark the page before any script runs so its own

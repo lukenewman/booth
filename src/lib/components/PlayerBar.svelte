@@ -123,7 +123,7 @@
       {#if baseBpm !== null && liveBpm !== null}
         <!-- Live tempo on top, because that is the number being mixed against;
              the resting value and the range the fader can reach sit under it. -->
-        <div class="bpm" title="{formatBpm(baseBpm)} BPM {player.nowPlaying?.bpm?.provider === 'tag' ? 'from file tag' : player.nowPlaying?.bpm?.provider === 'rekordbox' ? 'from rekordbox' : 'analysed'}">
+        <div class="bpm" title="{formatBpm(baseBpm)} BPM {player.nowPlaying?.bpm?.provider === 'tag' ? 'from file tag' : player.nowPlaying?.bpm?.provider === 'rekordbox' ? 'from rekordbox' : player.nowPlaying?.bpm?.provider === 'booth' ? "from Booth's analysis" : 'estimated'}">
           <span class="bpm-live" class:pitched={player.pitchPercent !== 0}>{formatBpm(Math.round(liveBpm * 10) / 10)}</span>
           <span class="bpm-sub">
             {formatBpm(baseBpm)} · {formatBpmRange(baseBpm, player.pitchRange)}
