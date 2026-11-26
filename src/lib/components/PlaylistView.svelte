@@ -11,6 +11,7 @@
   import EmptyState from './EmptyState.svelte';
   import PlaylistCover from './PlaylistCover.svelte';
   import RemoveConfirm from './RemoveConfirm.svelte';
+  import OnSticks from './OnSticks.svelte';
   import GenreFilterBar from './GenreFilterBar.svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { isEmptyRule, ruleSummary, type SmartRule } from '$lib/smartRule';
@@ -270,6 +271,7 @@
         {open.tracks.length} {open.tracks.length === 1 ? 'track' : 'tracks'}
         {#if open.tracks.length > 0}<span class="sep">·</span>{formatTotal(totalMs, partialDuration)}{/if}
       </span>
+      <OnSticks playlistId={open.id} />
       <div class="header-actions">
         {#if smart}
           <button class="link" onclick={() => (editingRule = !editingRule)}>{editingRule ? 'Close rule' : 'Edit rule'}</button>

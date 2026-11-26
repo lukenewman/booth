@@ -10,6 +10,7 @@
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
   import RemoveConfirm from './RemoveConfirm.svelte';
+  import OnSticks from './OnSticks.svelte';
   import EmptyState from './EmptyState.svelte';
 
   let {
@@ -174,6 +175,7 @@
           <button class="del" title="Delete gig" onclick={() => (confirmingDelete = true)}>🗑</button>
         {/if}
       </span>
+      <OnSticks playlistId={open.id} />
     </header>
 
     <!-- `body` is what the global ↑/↓ handler scopes row navigation to. -->

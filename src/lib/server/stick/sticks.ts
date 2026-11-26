@@ -88,3 +88,15 @@ export function isVolumeIgnored(db: Database, uuid: string): boolean {
 export function ignoreVolume(db: Database, uuid: string): void {
 	db.prepare(`INSERT OR IGNORE INTO ignored_volume (volume_uuid) VALUES (?)`).run(uuid);
 }
+
+/** Sticks a playlist goes on: ticked directly, or through a ticked folder above it. */
+export function sticksForPlaylist(db: Database, playlistId: string): { id: string; name: string }[] {
+	const row = db.prepare(`SELECT folder_id AS folderId FROM playlist WHERE id = ?`).get(playlistId) as { folderId: string | null } | null;
+	if (!row) return [];
+	const parent = db.prepare(`SELECT parent_id AS parentId FROM playlist_folder WHERE id = ?`);
+	const folders: string[] = [];
+	for (let f = row.folderId; f && !folders.includes(f); f = (parent.get(f) as { parentId: string | null } | null)?.parentId ?? null) folders.push(f);
+	return listSticks(db)
+		.filter((s) => s.selection.playlistIds.includes(playlistId) || s.selection.folderIds.some((f) => folders.includes(f)))
+		.map((s) => ({ id: s.id, name: s.name }));
+}
