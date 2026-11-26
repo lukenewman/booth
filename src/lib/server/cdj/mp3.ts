@@ -13,7 +13,26 @@ export interface FrameIndex {
 	sampleRate: number;
 }
 
-/** Frame offsets of an MPEG-1 Layer III file, or null for anything else. */
+/** Length of the MPEG-1 Layer III frame whose header starts at `pos`, or 0 when there isn't one. */
+function frameLength(d: Uint8Array, pos: number): number {
+	if (pos + 4 > d.length || d[pos] !== 0xff || (d[pos + 1] & 0xfe) !== 0xfa) return 0;
+	const bitrate = BITRATES_V1_L3[d[pos + 2] >> 4];
+	const sampleRate = SAMPLE_RATES_V1[(d[pos + 2] >> 2) & 3];
+	if (!bitrate || !sampleRate) return 0;
+	return Math.floor((144000 * bitrate) / sampleRate) + ((d[pos + 2] >> 1) & 1);
+}
+
+/** How far to resynchronise after junk between frames before giving up. */
+const RESYNC_LIMIT = 1 << 20;
+
+/**
+ * Frame offsets of an MPEG-1 Layer III file, or null for anything else.
+ *
+ * Junk between frames is skipped, as rekordbox does: an APE tag outright, and
+ * anything else by resuming at the next header whose frame is followed by
+ * another (this matched rekordbox's seek index on a file the old stop-at-junk
+ * reader didn't).
+ */
 export function mp3Frames(path: string): FrameIndex | null {
 	const d = readFileSync(path);
 	let pos = 0;
@@ -24,12 +43,29 @@ export function mp3Frames(path: string): FrameIndex | null {
 	const audioStart = pos;
 	const offsets: number[] = [];
 	let sampleRate = 0;
-	while (pos + 4 <= d.length && d[pos] === 0xff && (d[pos + 1] & 0xfe) === 0xfa) {
-		const bitrate = BITRATES_V1_L3[d[pos + 2] >> 4];
-		sampleRate = SAMPLE_RATES_V1[(d[pos + 2] >> 2) & 3];
-		if (!bitrate || !sampleRate) break;
-		offsets.push(pos - audioStart);
-		pos += Math.floor((144000 * bitrate) / sampleRate) + ((d[pos + 2] >> 1) & 1);
+	while (pos + 4 <= d.length) {
+		const len = frameLength(d, pos);
+		if (len) {
+			sampleRate = SAMPLE_RATES_V1[(d[pos + 2] >> 2) & 3];
+			offsets.push(pos - audioStart);
+			pos += len;
+			continue;
+		}
+		if (d.subarray(pos, pos + 8).toString('latin1') === 'APETAGEX') {
+			pos += 32 + d.readUInt32LE(pos + 12);
+			continue;
+		}
+		const limit = Math.min(d.length, pos + RESYNC_LIMIT);
+		let next = -1;
+		for (let k = pos + 1; k + 4 <= limit; k++) {
+			const l = frameLength(d, k);
+			if (l && frameLength(d, k + l)) {
+				next = k;
+				break;
+			}
+		}
+		if (next < 0) break;
+		pos = next;
 	}
 	return offsets.length ? { offsets, samplesPerFrame: 1152, sampleRate } : null;
 }

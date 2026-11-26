@@ -14,8 +14,8 @@ const concat = (...xs: Float32Array[]) => {
 	return o;
 };
 
-// 10 s: 5 s quiet bass, then 5 s loud treble.
-const w = waveforms(concat(tone(60, 5, 0.1), tone(6000, 5, 0.9)), rate);
+// 10 s: 5 s quieter bass, then 5 s loud treble.
+const w = waveforms(concat(tone(60, 5, 0.5), tone(6000, 5, 0.9)), rate);
 assert(w.preview.length === 400 && w.tiny.length === 100, 'preview 400 columns, tiny 100');
 assert(w.detail.length === 10 * WAVE_FPS, 'detail is 150 entries a second');
 assert(w.colorDetail.length === 2 * w.detail.length, 'colour detail is two bytes per entry');
