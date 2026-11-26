@@ -21,6 +21,7 @@ if (dataDir !== join(homedir(), ".booth")) {
 	process.env.BOOTH_RECORDINGS_PATH = join(dataDir, "recordings");
 	process.env.BOOTH_INBOX_PATH = join(dataDir, "inbox");
 	process.env.BOOTH_LIBRARY_PATH = join(dataDir, "library");
+	process.env.BOOTH_MODELS_PATH = join(dataDir, "models");
 }
 
 // --- Settings ---------------------------------------------------------------
