@@ -36,4 +36,12 @@ export interface DeckTrack {
 	cueSource: 'rekordbox' | null;
 	/** Null until the file has stored waveforms. Changes when the analysis does, so it can be cached forever. */
 	waveformUrl: string | null;
+	/** The grid without your edit: what "↺" goes back to (Booth's or rekordbox's, per the setting). */
+	base: DeckGrid | null;
+	edit: GridEditKind | null;
+	/** How well Booth's beats fit its grid, 0–1; null until the file is analysed at version 2. */
+	confidence: number | null;
+	gridUnsure: boolean;
+	/** Grid editing is on: the file is reachable, analysed (not pending) and has a waveform to line up against. */
+	editable: boolean;
 }

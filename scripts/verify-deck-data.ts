@@ -8,6 +8,7 @@ import { collate } from '../src/lib/server/library/collate';
 import { setBpmSource } from '../src/lib/server/library/bpm';
 import { beatsFromStored } from '../src/lib/server/analysis/grid';
 import { deckTrack } from '../src/lib/server/deck/deckData';
+import { clearGridEdit, saveGridEdit } from '../src/lib/server/grid/edits';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -100,4 +101,35 @@ db.prepare(`UPDATE match_key SET key_value = ? WHERE entity_kind = 'track' AND e
 assert(deckTrack(db, id.two)!.fileId === 'f-alt', 'default file is the one playback streams');
 db.prepare(`UPDATE match_key SET key_value = ? WHERE entity_kind = 'track' AND entity_id = ? AND key_type = 'file_path'`).run(join(dir, 'two.mp3'), id.two);
 assert(deckTrack(db, id.two)!.fileId === 'f-two', 'and follows it back');
+// Your edit wins over Booth's grid, and "↺" goes back to Booth's.
+setBpmSource('booth');
+const spec = { tempoCenti: 12400, firstBeatMs: 77.5, firstBeatInBar: 3 };
+saveGridEdit(db, { id: 'f-one', fingerprint: null }, spec, 'edited', 'booth');
+let e1 = deckTrack(db, id.one)!;
+assert(e1.edit === 'edited' && e1.grid?.source === 'edit' && e1.grid.firstBeatMs === 77.5 && e1.grid.firstBeatInBar === 3 && e1.grid.bpm === 124, 'edit wins, untouched by any shift');
+assert(e1.base?.source === 'booth' && e1.base.firstBeatMs === one.grid!.firstBeatMs, "base is Booth's grid");
+assert(e1.editable, 'an analysed, present file is editable');
+
+// Re-analysis (a new grid and a new shift) moves the base, never the edit.
+db.prepare(`UPDATE file_analysis SET grid_offset_ms = 300, grid_shift_ms = 65, analysed_at = 'later' WHERE file_id = 'f-one'`).run();
+e1 = deckTrack(db, id.one)!;
+assert(e1.grid?.firstBeatMs === 77.5 && e1.grid.tempoCenti === 12400, 're-analysis leaves the edit where it was');
+assert(e1.base!.firstBeatMs !== one.grid!.firstBeatMs, 'and moves the base');
+
+// With the setting on rekordbox the edit still wins; base is rekordbox's grid.
+db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify([{ start: 0.2, bpm: 120, beat: 1 }]));
+setBpmSource('rekordbox');
+e1 = deckTrack(db, id.one)!;
+assert(e1.grid?.source === 'edit' && e1.base?.source === 'rekordbox', 'rekordbox setting: edit wins, base is rekordbox');
+clearGridEdit(db, { id: 'f-one', fingerprint: null });
+assert(deckTrack(db, id.one)!.grid?.source === 'rekordbox' && deckTrack(db, id.one)!.edit === null, 'cleared: back to the base');
+setBpmSource('booth');
+
+// No steady beat: no base, but a typed grid is an edit like any other.
+saveGridEdit(db, { id: 'f-two', fingerprint: null }, { tempoCenti: 9000, firstBeatMs: 10, firstBeatInBar: 1 }, 'edited', 'none');
+const t2 = deckTrack(db, id.two)!;
+assert(t2.base === null && t2.grid?.source === 'edit' && t2.editable, 'no_pulse: a typed grid shows, still editable');
+
+// Not editable: not analysed yet, or the file is missing.
+assert(!deckTrack(db, id.three)!.editable, 'pending: not editable');
 if (failures) process.exit(1);

@@ -3,41 +3,20 @@
  * rekordbox's, by the analysis setting, as the shown BPM is chosen) and its cues,
  * all moved onto the audio element's time base. Booth's grid and rekordbox's grid
  * and cues are kept on rekordbox's time base, which runs `shiftMs` later than a
- * browser's (rekordbox keeps the encoder delay browsers drop).
+ * browser's (rekordbox keeps the encoder delay browsers drop). Then your edit
+ * over either. Edits are on the decoded-audio clock already and are never
+ * shifted here.
  */
 import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, rekordboxShiftMs } from '../analysis/grid';
 import { bpmSource } from '../library/bpm';
+import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
+import { toDeckGrid } from '$lib/deck/gridEdit';
 import type { DeckCue, DeckGrid, DeckTrack } from '$lib/deck/types';
 import type { Cue } from '../cdj/cues';
 import type { GridSection } from '../cdj/rekordbox-xml';
-
-interface FileRow { id: string; path: string; present: number }
-
-/**
- * The file a track plays: the chosen one, else the file at the path playback
- * streams (its file_path match key, which a takeover points at the managed copy),
- * else its linked local file.
- */
-function fileFor(db: Database, trackId: string, fileId?: string): FileRow | null {
-	if (fileId) return db.prepare(`SELECT id, path, present FROM audio_file WHERE id = ?`).get(fileId) as FileRow | null;
-	const streamed = db
-		.prepare(
-			`SELECT f.id, f.path, f.present FROM match_key mk JOIN audio_file f ON f.path = mk.key_value
-			  WHERE mk.entity_kind = 'track' AND mk.entity_id = ? AND mk.key_type = 'file_path'`,
-		)
-		.get(trackId) as FileRow | null;
-	if (streamed) return streamed;
-	return db
-		.prepare(
-			`SELECT f.id, f.path, f.present FROM source_link sl JOIN audio_file f ON f.id = sl.external_id
-			  WHERE sl.entity_kind = 'track' AND sl.source = 'local' AND sl.entity_id = ?
-			  ORDER BY f.present DESC LIMIT 1`,
-		)
-		.get(trackId) as FileRow | null;
-}
 
 function facet<T>(db: Database, trackId: string, key: string): T | null {
 	const row = db.prepare(`SELECT value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = ?`).get(trackId, key) as { value: string } | null;
@@ -51,7 +30,7 @@ function facet<T>(db: Database, trackId: string, key: string): T | null {
 
 /** Files without a stored shift (no grid) still need one for rekordbox's cues; ffprobe once per file. */
 const shiftCache = new Map<string, number>();
-function shiftFor(file: FileRow, stored: number | undefined): number {
+function shiftFor(file: PlayingFile, stored: number | undefined): number {
 	if (stored !== undefined) return stored;
 	let s = shiftCache.get(file.id);
 	if (s === undefined) {
@@ -62,25 +41,28 @@ function shiftFor(file: FileRow, stored: number | undefined): number {
 }
 
 /** A fixed grid from any beat on it: moved to the first beat at or after zero, bar place carried along. */
-function gridFrom(beatMs: number, beatInBar: number, periodMs: number, bpm: number, source: DeckGrid['source']): DeckGrid {
+function gridFrom(beatMs: number, beatInBar: number, periodMs: number, tempoCenti: number, source: DeckGrid['source']): DeckGrid {
 	const k = Math.ceil(-beatMs / periodMs);
 	const firstBeatMs = beatMs + k * periodMs;
 	const firstBeatInBar = ((((beatInBar - 1 + k) % 4) + 4) % 4) + 1;
-	return { periodMs, firstBeatMs, firstBeatInBar, bpm, tempoCenti: Math.round(bpm * 100), source };
+	return { periodMs, firstBeatMs, firstBeatInBar, bpm: tempoCenti / 100, tempoCenti, source };
 }
 
 export function deckTrack(db: Database, trackId: string, fileId?: string): DeckTrack | null {
 	const track = db.prepare(`SELECT id, duration_ms FROM track WHERE id = ?`).get(trackId) as { id: string; duration_ms: number | null } | null;
 	if (!track) return null;
-	const file = fileFor(db, trackId, fileId);
-	const base: DeckTrack = { trackId, fileId: file?.id ?? null, durationMs: track.duration_ms, status: 'no_file', grid: null, cues: [], cueSource: null, waveformUrl: null };
-	if (!file) return base;
+	const file = playingFile(db, trackId, fileId);
+	const empty: DeckTrack = {
+		trackId, fileId: file?.id ?? null, durationMs: track.duration_ms, status: 'no_file', grid: null, cues: [], cueSource: null, waveformUrl: null,
+		base: null, edit: null, confidence: null, gridUnsure: false, editable: false,
+	};
+	if (!file) return empty;
 
 	const a = loadAnalysis(db, file.id, { waveforms: false });
 	// Only rekordbox's grid and cues need this; ffprobe when there's no stored shift, so not for every open.
 	const shift = () => shiftFor(file, a?.grid?.shiftMs);
 	const out: DeckTrack = {
-		...base,
+		...empty,
 		durationMs: a?.durationMs ?? track.duration_ms,
 		// `present` only changes on a library sync; an unplugged drive shows up here first.
 		status: !file.present || !existsSync(file.path) ? 'missing' : a ? a.status : 'pending',
@@ -91,11 +73,15 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	const rbGrid = facet<GridSection[]>(db, trackId, 'grid');
 	if (bpmSource() === 'rekordbox' && rbGrid?.length) {
 		const s = rbGrid[0];
-		out.grid = gridFrom(s.start * 1000 - shift(), s.beat, 60000 / s.bpm, Math.round(s.bpm * 100) / 100, 'rekordbox');
+		out.base = gridFrom(s.start * 1000 - shift(), s.beat, 60000 / s.bpm, Math.round(s.bpm * 100), 'rekordbox');
 	} else if (a?.grid && out.durationMs) {
 		const beats = beatsFromStored(a.grid, out.durationMs);
-		if (beats.length) out.grid = gridFrom(beats[0].timeMs - a.grid.shiftMs, beats[0].beatInBar, 6_000_000 / beats[0].tempoCenti, beats[0].tempoCenti / 100, 'booth');
+		if (beats.length) out.base = gridFrom(beats[0].timeMs - a.grid.shiftMs, beats[0].beatInBar, 6_000_000 / beats[0].tempoCenti, beats[0].tempoCenti, 'booth');
 	}
+	const edit = gridEditFor(db, file);
+	out.edit = edit?.kind ?? null;
+	out.grid = edit ? toDeckGrid(edit, 'edit') : out.base;
+	out.editable = (out.status === 'ok' || out.status === 'no_pulse' || out.status === 'no_grid') && out.waveformUrl !== null;
 
 	const cues = facet<Cue[]>(db, trackId, 'cues');
 	if (cues?.length) {
