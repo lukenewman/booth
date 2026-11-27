@@ -82,7 +82,9 @@ export function gridEditsFor(db: Database, files: Pick<PlayingFile, 'id' | 'fing
 
 export const gridEditFor = (db: Database, file: Pick<PlayingFile, 'id' | 'fingerprint'>) => gridEditsFor(db, [file]).get(file.id) ?? null;
 
+/** One edit per piece of audio: saving drops other files' edits for the same fingerprint, so an older one can't win back (say, when a takeover is undone). */
 export function saveGridEdit(db: Database, file: Pick<PlayingFile, 'id' | 'fingerprint'>, spec: GridSpec, kind: GridEditKind, base: StoredGridEdit['base']): void {
+	if (file.fingerprint) db.prepare(`DELETE FROM grid_edit WHERE fingerprint = ? AND file_id != ?`).run(file.fingerprint, file.id);
 	db.prepare(
 		`INSERT INTO grid_edit (file_id, fingerprint, tempo_centi, first_beat_ms, first_beat_in_bar, kind, base, edited_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))

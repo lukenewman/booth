@@ -54,5 +54,11 @@ clearGridEdit(db, { id: 'f-copy', fingerprint: 'fp1' });
 assert(gridEditFor(db, { id: 'f-copy', fingerprint: 'fp1' }) === null, 'clear removes edits found by fingerprint too');
 assert(gridEditFor(db, { id: 'f-two', fingerprint: 'fpA' }) !== null, "clear leaves other files' edits alone");
 
+// Edit the original, take over, edit the copy, undo the takeover: the newer edit (made on the copy) is the one the original shows.
+db.prepare(`INSERT INTO audio_file (id, path, fingerprint) VALUES ('f-orig', '/m/orig.mp3', 'fpU'), ('f-dup', '/booth/orig.mp3', 'fpU')`).run();
+saveGridEdit(db, { id: 'f-orig', fingerprint: 'fpU' }, { ...spec, firstBeatMs: 1 }, 'edited', 'booth');
+saveGridEdit(db, { id: 'f-dup', fingerprint: 'fpU' }, { ...spec, firstBeatMs: 2 }, 'edited', 'booth');
+db.prepare(`DELETE FROM audio_file WHERE id = 'f-dup'`).run();
+assert(gridEditFor(db, { id: 'f-orig', fingerprint: 'fpU' })?.firstBeatMs === 2, 'after undoing a takeover, the newer edit from the copy wins');
 if (failures) process.exit(1);
 console.log('all ok');

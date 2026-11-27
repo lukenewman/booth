@@ -96,4 +96,8 @@ const shiftedKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
 assert(shiftedKey !== editKey, 'a new shift changes the key');
 const moved = readBeatGrid(analysisFiles(db, { ...(planned as object), analysisKey: shiftedKey } as never, copied, rb)!.dat)!.beats;
 assert(Math.abs(moved[0].timeMs - beats[0].timeMs - 5) <= 1, `stick grid moved by the shift change only (${moved[0].timeMs - beats[0].timeMs})`);
+// A gridless row from before version 2 (no start time, no stored shift): its key carries no shift, so no ffprobe per sync.
+db.prepare(`INSERT INTO audio_file (id, path) VALUES ('f9', '/nowhere/x.mp3')`).run();
+db.prepare(`INSERT INTO file_analysis (file_id, version, status, has_waveform, analysed_at) VALUES ('f9', 1, 'no_pulse', 1, 'then')`).run();
+assert(analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb) === 'booth:1:then', `gridless key has no shift (${analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb)})`);
 if (failures) process.exit(1);

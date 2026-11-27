@@ -81,10 +81,12 @@ function baseAnalysisKey(db: Database, fileId: string, path: string, durationMs:
 		const rb = rekordboxFor(path, durationMs, rbIndex);
 		if (rb) return `rekordbox:${rb.dir}:${Math.round(statSync(join(rb.dir, 'ANLZ0000.DAT')).mtimeMs)}`;
 	}
-	const row = db.prepare(`SELECT version, analysed_at, has_waveform FROM file_analysis WHERE file_id = ? AND status IN ('ok', 'no_pulse', 'no_grid')`).get(fileId) as
-		| { version: number; analysed_at: string; has_waveform: number }
+	const row = db.prepare(`SELECT version, analysed_at, has_waveform, grid_period_ms FROM file_analysis WHERE file_id = ? AND status IN ('ok', 'no_pulse', 'no_grid')`).get(fileId) as
+		| { version: number; analysed_at: string; has_waveform: number; grid_period_ms: number | null }
 		| null;
-	return row?.has_waveform ? `booth:${row.version}:${row.analysed_at}:s${shiftOf(db, fileId, path).toFixed(1)}` : 'none';
+	if (!row?.has_waveform) return 'none';
+	// Only a grid is written on rekordbox's clock, so only then does the shift belong in the key (and a gridless file needs no ffprobe).
+	return row.grid_period_ms != null ? `booth:${row.version}:${row.analysed_at}:s${shiftOf(db, fileId, path).toFixed(1)}` : `booth:${row.version}:${row.analysed_at}`;
 }
 
 /** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy. */
