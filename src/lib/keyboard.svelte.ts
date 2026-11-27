@@ -40,6 +40,9 @@ export interface KeyboardActions {
   zoomOut: () => void;
   /** Nudge the open deck's grid by this many ms. */
   nudgeGrid: (ms: number) => void;
+  /** Hot cue pad 0–7 (A–H): jump if set, else set it; `exact` skips the snap to the beat. */
+  hotCue: (num: number, exact: boolean) => void;
+  addMemoryCue: (exact: boolean) => void;
 }
 
 export interface KeyboardGuards {
@@ -71,7 +74,8 @@ export function installKeyboard(actions: KeyboardActions, guards: KeyboardGuards
 
     // Cmd/Ctrl+Z always (overrides browser undo on body)
     if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) {
-      // Browser intercepts when input is focused — known gap, see CONTEXT.md.
+      // In a text field ⌘Z undoes the typing (the deck's BPM field, a cue name, search).
+      if (inEditable) return;
       e.preventDefault();
       actions.undoLast();
       return;
@@ -142,6 +146,10 @@ export function installKeyboard(actions: KeyboardActions, guards: KeyboardGuards
     if (e.key === 'd' || e.key === 'D')                     { e.preventDefault(); actions.toggleDeck();     return; }
     if (e.key === '+' || e.key === '=')                     { e.preventDefault(); actions.zoomIn();         return; }
     if (e.key === '-')                                      { e.preventDefault(); actions.zoomOut();        return; }
+    // e.code, so ⇧1 (which types "!") still means pad A, exactly at the playhead.
+    const pad = /^Digit([1-8])$/.exec(e.code);
+    if (pad)                                                { e.preventDefault(); actions.hotCue(Number(pad[1]) - 1, e.shiftKey); return; }
+    if (e.key === 'm' || e.key === 'M')                     { e.preventDefault(); actions.addMemoryCue(e.shiftKey); return; }
     if (e.key === ',' || e.key === '.' || e.key === '<' || e.key === '>') {
       e.preventDefault();
       actions.nudgeGrid(e.key === ',' ? -1 : e.key === '.' ? 1 : e.key === '<' ? -10 : 10);

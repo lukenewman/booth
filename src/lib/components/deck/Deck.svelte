@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * The player bar opened up: a tall waveform scrolling under a fixed playhead,
-   * the whole-track overview under it, beat and bar lines, and cues as flags.
+   * the whole-track overview under it, beat and bar lines, cues as flags, and
+   * the hot cue pads and memory cues under them.
    * Sits in the shell's column just above the bar, so the list above stays
    * usable and simply gets shorter.
    */
@@ -9,8 +10,13 @@
   import { deck } from '$lib/stores/deck.svelte';
   import WaveCanvas from './WaveCanvas.svelte';
   import GridControls from './GridControls.svelte';
+  import CuePads from './CuePads.svelte';
+  import MemoryCues from './MemoryCues.svelte';
+  import CueMenu from './CueMenu.svelte';
+  import { prepSummary } from '$lib/deck/prep';
+  import type { CueRef } from '$lib/deck/cueEdit';
 
-  const DECK_H = '236px';
+  const DECK_H = '272px';
 
   const shown = $derived(deck.available && deck.open && !!player.nowPlaying);
 
@@ -30,7 +36,6 @@
         ? t.edit === 'confirmed' ? `confirmed ${t.base?.source === 'rekordbox' ? "rekordbox's" : "Booth's"} grid` : 'your grid'
         : t.grid.source === 'booth' ? "Booth's grid" : "rekordbox's grid";
       parts.push({ text: `${t.grid.bpm.toFixed(2)} BPM · ${whose}` });
-      if (t.gridUnsure) parts.push({ text: 'grid unsure', unsure: true });
     } else {
       parts.push({ text: (() => {
         switch (t.status) {
@@ -45,7 +50,9 @@
         }
       })() });
     }
-    if (t.cueSource === 'rekordbox') parts.push({ text: `${t.cues.length} ${t.cues.length === 1 ? 'cue' : 'cues'} from rekordbox` });
+    if (t.cueSource === 'rekordbox' && t.cues.length) parts.push({ text: `${t.cues.length} ${t.cues.length === 1 ? 'cue' : 'cues'} from rekordbox` });
+    // What's missing before it's gig-ready (grid unsure, no cues…); nothing while it's still analysing.
+    if (t.prep && !t.prep.ready && !t.prep.analysing) parts.push({ text: prepSummary(t.prep), unsure: true });
     if (deck.saveError) parts.push({ text: "couldn't save", unsure: true });
     return parts;
   });
@@ -82,6 +89,28 @@
     };
   });
 
+  let menu = $state<{ at: CueRef; x: number; y: number } | null>(null);
+  const openMenu = (at: CueRef, x: number, y: number) => (menu = { at, x, y });
+  // A menu belongs to the track it was opened on. Derived, so a save landing
+  // (a new track object, same track) doesn't close it.
+  const menuTrack = $derived(deck.track?.trackId);
+  $effect(() => {
+    void menuTrack;
+    menu = null;
+  });
+
+  // Saves still waiting go out when the page is hidden or closed (BOO-157).
+  $effect(() => {
+    const hide = () => deck.flushNow();
+    const onVisibility = () => { if (document.visibilityState === 'hidden') hide(); };
+    window.addEventListener('pagehide', hide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  });
+
   const zoomLabel = $derived(deck.spanMs >= 1000 ? `${deck.spanMs / 1000} s` : `${deck.spanMs} ms`);
   const seek = (ms: number) => player.seekTo(ms / 1000);
 </script>
@@ -94,10 +123,22 @@
         <span class="artist">{player.nowPlaying.artist}</span>
       </div>
       <span class="status" class:busy={t?.status === 'pending'} data-status={t?.status ?? 'loading'}>{#each status as p, i}{#if i} · {/if}{#if p.unsure}<span data-unsure>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
+      {#if t?.prep}
+        <button type="button" class="ready" class:on={t.prep.ready} disabled={!deck.canEdit || deck.readyBusy}
+          onclick={() => deck.toggleReady()} aria-pressed={t.prep.marked}
+          title={t.prep.marked ? 'You marked this ready. Click to unmark.' : t.prep.ready ? 'Ready: grid checked and has a cue. Mark it to keep it ready whatever changes.' : 'Mark ready anyway'}>
+          {t.prep.marked ? '✓ Marked ready' : t.prep.ready ? '✓ Ready' : 'Mark ready'}
+        </button>
+      {/if}
       <button class="close" type="button" onclick={() => deck.toggle()} aria-label="Close deck" title="Close deck (D)">⌄</button>
     </header>
     <WaveCanvas mode="scroll" wave={deck.wave} track={t} heightPx={120} spanMs={deck.spanMs} onSeek={seek} />
     <WaveCanvas mode="overview" wave={deck.wave} track={t} heightPx={26} onSeek={seek} />
+    <div class="cues">
+      <CuePads onMenu={openMenu} />
+      <MemoryCues onMenu={openMenu} />
+    </div>
+    {#if menu}<CueMenu at={menu.at} x={menu.x} y={menu.y} onClose={() => (menu = null)} />{/if}
     <footer>
       <div class="zoom">
         <button type="button" onclick={() => deck.zoomOut()} aria-label="Zoom out">−</button>
@@ -176,4 +217,18 @@
   .zoom button:hover { color: var(--text); }
   .zoom-value { font-family: var(--font-mono); min-width: 44px; text-align: center; color: var(--text-muted); }
   [data-unsure] { color: var(--warn); }
+  .cues { display: flex; gap: 12px; align-items: center; min-width: 0; }
+  .ready {
+    background: transparent;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    height: 18px;
+    padding: 0 6px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .ready:hover:not(:disabled) { color: var(--text); }
+  .ready:disabled { opacity: 0.4; cursor: default; }
+  .ready.on { color: var(--ok); border-color: currentColor; }
 </style>

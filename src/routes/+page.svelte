@@ -287,6 +287,9 @@
         zoomIn: () => { if (deck.open) deck.zoomIn(); },
         zoomOut: () => { if (deck.open) deck.zoomOut(); },
         nudgeGrid: (ms) => { if (deck.open) deck.nudge(ms, true); },
+        // Cue keys only mean something while the deck is showing.
+        hotCue: (num, exact) => { if (deck.open) deck.hotCue(num, exact); },
+        addMemoryCue: (exact) => { if (deck.open) deck.addMemoryHere(exact); },
         removeFromPlaylist: () => {
           if (explorerState.nav.section !== 'playlist') return;
           const active = document.activeElement;
