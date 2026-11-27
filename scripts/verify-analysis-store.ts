@@ -24,7 +24,7 @@ const grid = { periodMs: 500, offsetMs: 120, barPhase: 1, shiftMs: 19.6 };
 const tmp = waveformPath('f1') + '.tmp';
 writeFileSync(tmp, encodeWaveforms(w));
 const quietBefore = quietChanges();
-saveAnalysis(db, 'f1', { size: 100, mtimeMs: 5 }, { status: 'ok', durationMs: 2000, grid, bpm: 120, waveforms: w }, tmp);
+saveAnalysis(db, 'f1', { size: 100, mtimeMs: 5 }, { status: 'ok', durationMs: 2000, grid, bpm: 120, startMs: 0, confidence: 0.9, waveforms: w }, tmp);
 const got = loadAnalysis(db, 'f1')!;
 assert(got.status === 'ok' && got.bpm === 120, 'row stored with its tempo');
 assert(got.grid?.periodMs === 500 && got.grid.barPhase === 1 && got.grid.shiftMs === 19.6, 'grid round-trips');
@@ -37,8 +37,15 @@ const failed = loadAnalysis(db, 'f2')!;
 assert(failed.status === 'failed' && failed.error === 'ffmpeg exited 1' && failed.waveforms === null, 'a failure is recorded with no waveform');
 
 // A save whose temp waveform vanished stores no waveform rather than throwing.
-saveAnalysis(db, 'f2', { size: 200, mtimeMs: 6 }, { status: 'no_pulse', durationMs: 2000, grid: null, bpm: null, waveforms: w }, waveformPath('f2') + '.tmp');
+saveAnalysis(db, 'f2', { size: 200, mtimeMs: 6 }, { status: 'no_pulse', durationMs: 2000, grid: null, bpm: null, startMs: 0, confidence: null, waveforms: w }, waveformPath('f2') + '.tmp');
 assert(loadAnalysis(db, 'f2')!.status === 'no_pulse' && loadAnalysis(db, 'f2')!.waveforms === null, 'missing temp waveform → row without waveform');
+
+// The encoder delay and the grid's confidence are stored; the shift onto rekordbox's clock is worked out from them.
+db.prepare(`INSERT INTO audio_file (id, path, size, mtime_ms) VALUES ('f3', '/x/c.mp3', 300, 7)`).run();
+saveAnalysis(db, 'f3', { size: 300, mtimeMs: 7 }, { status: 'ok', durationMs: 2000, grid: { ...grid, shiftMs: 99 }, bpm: 120, startMs: 25.1, confidence: 0.83, waveforms: w });
+const back = loadAnalysis(db, 'f3', { waveforms: false })!;
+assert(back.startMs === 25.1 && back.confidence === 0.83, 'start and confidence stored');
+assert(Math.abs(back.shiftMs! - (25.1 + 19.6)) < 1e-9 && Math.abs(back.grid!.shiftMs - (25.1 + 19.6)) < 1e-9, 'shift worked out from the start time and format, not stored');
 
 db.prepare(`DELETE FROM audio_file WHERE id = 'f1'`).run();
 assert(loadAnalysis(db, 'f1') === null, 'analysis goes with its file row');

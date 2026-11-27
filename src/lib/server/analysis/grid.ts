@@ -154,16 +154,25 @@ export function gridBeats(fitted: Grid, downbeatsMs: number[], durationMs: numbe
 	return beatsFromStored(storedGrid(fitted, downbeatsMs, shiftMs), durationMs);
 }
 
-/**
- * rekordbox's beat times run later than times in audio decoded by ffmpeg,
- * because ffmpeg drops the encoder delay a file declares (its start time:
- * 25 ms for a LAME MP3, 48 ms for AAC) and rekordbox evidently doesn't. The
- * rest is what was left over against rekordbox's grids on 300 tracks: about
- * 20 ms more for MP3, about none for AAC. Unmeasured formats get the start time alone.
- */
-export function rekordboxShiftMs(path: string): number {
+/** The audio stream's start time: the encoder delay ffmpeg (and browsers) drop. 25 ms for a LAME MP3, 48 ms for AAC, 0 without a tag. */
+export function probeStartMs(path: string): number {
 	const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', path]);
-	const start = (Number(probe.stdout.toString().trim().replace(/,$/, '')) || 0) * 1000;
+	return (Number(probe.stdout.toString().trim().replace(/,$/, '')) || 0) * 1000;
+}
+
+/**
+ * rekordbox's clock runs later than the decoded audio by the encoder delay
+ * (rekordbox evidently keeps it) plus what was left over against rekordbox's
+ * grids on 300 tracks: about 20 ms more for MP3, about none for AAC. Unmeasured
+ * formats get the start time alone. Pure, and applied whenever a shift is
+ * needed, so correcting these numbers (BOO-153) needs no re-analysis and never
+ * moves a grid edit, which carries no shift.
+ */
+export function shiftFromStart(startMs: number, path: string): number {
 	const ext = path.split('.').at(-1)!.toLowerCase();
-	return start + (ext === 'mp3' ? 19.6 : ext === 'm4a' || ext === 'aac' ? -1 : 0);
+	return startMs + (ext === 'mp3' ? 19.6 : ext === 'm4a' || ext === 'aac' ? -1 : 0);
+}
+
+export function rekordboxShiftMs(path: string): number {
+	return shiftFromStart(probeStartMs(path), path);
 }

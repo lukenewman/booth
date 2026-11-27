@@ -10,7 +10,7 @@
 import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
-import { beatsFromStored, rekordboxShiftMs } from '../analysis/grid';
+import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs } from '../analysis/grid';
 import { bpmSource } from '../library/bpm';
 import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
 import { toDeckGrid } from '$lib/deck/gridEdit';
@@ -60,7 +60,7 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 
 	const a = loadAnalysis(db, file.id, { waveforms: false });
 	// Only rekordbox's grid and cues need this; ffprobe when there's no stored shift, so not for every open.
-	const shift = () => shiftFor(file, a?.grid?.shiftMs);
+	const shift = () => shiftFor(file, a?.shiftMs ?? undefined);
 	const out: DeckTrack = {
 		...empty,
 		durationMs: a?.durationMs ?? track.duration_ms,
@@ -81,6 +81,8 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	const edit = gridEditFor(db, file);
 	out.edit = edit?.kind ?? null;
 	out.grid = edit ? toDeckGrid(edit, 'edit') : out.base;
+	out.confidence = a?.confidence ?? null;
+	out.gridUnsure = out.grid?.source === 'booth' && out.confidence !== null && out.confidence < GRID_UNSURE_BELOW;
 	out.editable = (out.status === 'ok' || out.status === 'no_pulse' || out.status === 'no_grid') && out.waveformUrl !== null;
 
 	const cues = facet<Cue[]>(db, trackId, 'cues');

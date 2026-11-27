@@ -132,4 +132,13 @@ assert(t2.base === null && t2.grid?.source === 'edit' && t2.editable, 'no_pulse:
 
 // Not editable: not analysed yet, or the file is missing.
 assert(!deckTrack(db, id.three)!.editable, 'pending: not editable');
+// Grid unsure: Booth's grid with low confidence; not when it's your edit or rekordbox's.
+db.prepare(`UPDATE file_analysis SET grid_confidence = 0.2 WHERE file_id = 'f-one'`).run();
+setBpmSource('booth');
+assert(deckTrack(db, id.one)!.gridUnsure && deckTrack(db, id.one)!.confidence === 0.2, "low confidence: Booth's grid is unsure");
+saveGridEdit(db, { id: 'f-one', fingerprint: null }, { tempoCenti: 12000, firstBeatMs: 10, firstBeatInBar: 1 }, 'confirmed', 'booth');
+assert(!deckTrack(db, id.one)!.gridUnsure, 'confirmed: not unsure');
+clearGridEdit(db, { id: 'f-one', fingerprint: null });
+db.prepare(`UPDATE file_analysis SET grid_confidence = NULL WHERE file_id = 'f-one'`).run();
+assert(!deckTrack(db, id.one)!.gridUnsure, 'unknown confidence (analysed before version 2): not flagged');
 if (failures) process.exit(1);

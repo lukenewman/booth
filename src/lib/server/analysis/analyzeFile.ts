@@ -5,7 +5,7 @@
  */
 import { decodeWhole } from './decode';
 import { BEAT_RATE, logMelSpectrogram, pickBeats, trackLogits, type BeatModel } from './beats';
-import { fitGrid, rekordboxShiftMs, storedBpm, storedGrid, type StoredGrid } from './grid';
+import { fitGrid, gridConfidence, probeStartMs, shiftFromStart, storedBpm, storedGrid, type StoredGrid } from './grid';
 import { waveforms, type Waveforms } from './waveform';
 
 /** Bump when the analysis changes enough that stored results should be redone. */
@@ -19,6 +19,10 @@ export interface FileAnalysis {
 	durationMs: number;
 	grid: StoredGrid | null;
 	bpm: number | null;
+	/** The encoder delay ffmpeg drops (ffprobe's start time), so the shift onto rekordbox's clock can be worked out later. */
+	startMs: number;
+	/** How well the tracker's beats fit the fitted grid, 0–1; null when there was no tracker. */
+	confidence: number | null;
 	waveforms: Waveforms;
 }
 
@@ -26,10 +30,12 @@ export async function analyzeFile(path: string, model: BeatModel | null): Promis
 	const samples = await decodeWhole(path, BEAT_RATE);
 	const durationMs = Math.round((samples.length / BEAT_RATE) * 1000);
 	const w = waveforms(samples, BEAT_RATE);
-	if (!model) return { status: 'no_grid', durationMs, grid: null, bpm: null, waveforms: w };
+	const startMs = probeStartMs(path);
+	if (!model) return { status: 'no_grid', durationMs, grid: null, bpm: null, startMs, confidence: null, waveforms: w };
 	const { beats, downbeats } = pickBeats(await trackLogits(logMelSpectrogram(samples), model));
-	const fitted = fitGrid(beats.map((b) => b * 1000));
-	if (!fitted || fitted.inliers < MIN_INLIERS) return { status: 'no_pulse', durationMs, grid: null, bpm: null, waveforms: w };
-	const grid = storedGrid(fitted, downbeats.map((d) => d * 1000), rekordboxShiftMs(path));
-	return { status: 'ok', durationMs, grid, bpm: storedBpm(grid), waveforms: w };
+	const beatMs = beats.map((b) => b * 1000);
+	const fitted = fitGrid(beatMs);
+	if (!fitted || fitted.inliers < MIN_INLIERS) return { status: 'no_pulse', durationMs, grid: null, bpm: null, startMs, confidence: fitted ? gridConfidence(fitted, beatMs) : null, waveforms: w };
+	const grid = storedGrid(fitted, downbeats.map((d) => d * 1000), shiftFromStart(startMs, path));
+	return { status: 'ok', durationMs, grid, bpm: storedBpm(grid), startMs, confidence: gridConfidence(fitted, beatMs), waveforms: w };
 }
