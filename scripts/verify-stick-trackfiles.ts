@@ -43,7 +43,8 @@ const w = waveforms(new Float32Array(22050 * 20).map((_, i) => Math.sin(i / 7) *
 writeFileSync(waveformPath('f1') + '.tmp', encodeWaveforms(w));
 saveAnalysis(db, 'f1', { size: 1, mtimeMs: 1 }, { status: 'ok', durationMs: 20000, grid: { periodMs: 500, offsetMs: 100, barPhase: 0, shiftMs: 0 }, bpm: 120, waveforms: w }, waveformPath('f1') + '.tmp');
 const key = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
-assert(key.startsWith('booth:1:'), `Booth's analysis key (${key})`);
+const { ANALYSIS_VERSION } = await import('../src/lib/server/analysis/analyzeFile');
+assert(key.startsWith(`booth:${ANALYSIS_VERSION}:`), `Booth's analysis key (${key})`);
 const files = analysisFiles(db, { ...(planned as object), analysisKey: key } as never, copied, rb)!;
 assert(readPath(readSections(files.dat).sections[0].bytes) === '/Contents/A/B/tone.mp3', 'analysis names the stick path');
 assert(readBeatGrid(files.dat)!.beats[0].tempoCenti === 12000 && files.tempoCenti === 12000, 'grid carries the stored tempo');

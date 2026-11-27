@@ -8,8 +8,11 @@ import { BEAT_RATE, logMelSpectrogram, pickBeats, trackLogits, type BeatModel } 
 import { fitGrid, gridConfidence, probeStartMs, shiftFromStart, storedBpm, storedGrid, type StoredGrid } from './grid';
 import { waveforms, type Waveforms } from './waveform';
 
-/** Bump when the analysis changes enough that stored results should be redone. */
-export const ANALYSIS_VERSION = 1;
+/**
+ * Bump when the analysis changes enough that stored results should be redone.
+ * 2: grid confidence and the encoder delay (BOO-145).
+ */
+export const ANALYSIS_VERSION = 2;
 
 /** Below this share of beats on the fitted grid there's no steady pulse to grid. */
 const MIN_INLIERS = 0.5;
