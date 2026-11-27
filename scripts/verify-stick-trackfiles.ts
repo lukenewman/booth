@@ -101,4 +101,51 @@ assert(Math.abs(moved[0].timeMs - beats[0].timeMs - 5) <= 1, `stick grid moved b
 db.prepare(`INSERT INTO audio_file (id, path) VALUES ('f9', '/nowhere/x.mp3')`).run();
 db.prepare(`INSERT INTO file_analysis (file_id, version, status, has_waveform, analysed_at) VALUES ('f9', 1, 'no_pulse', 1, 'then')`).run();
 assert(analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb) === 'booth:1:then', `gridless key has no shift (${analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb)})`);
+
+// Booth's cues go on the stick instead of rekordbox's, shifted onto rekordbox's clock.
+{
+	const { createHash } = await import('node:crypto');
+	const { saveBoothCues, clearBoothCues } = await import('../src/lib/server/grid/cues');
+	const { stickCues } = await import('../src/lib/server/stick/trackFiles');
+	const { setBpmSource } = await import('../src/lib/server/library/bpm');
+	const rbCues = cues.slice(0, 1);
+	const rbKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+	const oldHash = createHash('sha1').update(JSON.stringify(rbCues)).digest('hex').slice(0, 12);
+	assert(rbKey.endsWith(`:cues:${oldHash}`), "rekordbox-cued tracks keep their old key, so existing sticks aren't rewritten");
+	saveBoothCues(db, { id: 'f1', fingerprint: null }, [{ num: 1, ms: 2000, name: 'Drop', rgb: [230, 40, 40] }, { num: -1, ms: 500, name: '', rgb: null }]);
+	const sc = stickCues(db, 'f1', 't1', mp3);
+	const sh = sc.cues.find((c) => c.num === 1)!.start * 1000 - 2000;
+	assert(sc.cues.length === 2 && Math.abs(sh - (30 + 19.6)) < 1e-6, `Booth cues shifted onto rekordbox's clock (${sh})`);
+	const boothKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+	assert(boothKey !== rbKey && boothKey.includes(':bcues:'), `a Booth cue edit changes the analysis key (${boothKey})`);
+	// A rekordbox import after the edit changes nothing on the stick.
+	db.prepare(`UPDATE source_facets SET value = ? WHERE entity_id = 't1' AND source = 'rekordbox' AND key = 'cues'`).run(JSON.stringify([{ start: 3, num: 0, name: 'new' }]));
+	assert(analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb) === boothKey, 'rekordbox cue changes leave a Booth-cued track alone');
+	const bfiles = analysisFiles(db, { ...(planned as object), analysisKey: boothKey } as never, copied, rb)!;
+	const bback = readCues(bfiles.ext);
+	assert(bback.some((c) => c.num === 1 && c.name === 'Drop' && c.colour?.[0] === 0x2a && Math.abs(c.start * 1000 - (2000 + sh)) <= 1), 'pad B, red, named, at the shifted time in the .EXT');
+	assert(bback.length === 2 && !bback.some((c) => c.name === 'new'), "rekordbox's cues don't go out beside Booth's");
+	// Every cue deleted: an empty set goes out as no cues.
+	saveBoothCues(db, { id: 'f1', fingerprint: null }, []);
+	assert(stickCues(db, 'f1', 't1', mp3).cues.length === 0, 'an empty Booth set: no cues on the stick');
+	const emptyKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+	assert(emptyKey !== boothKey && emptyKey.includes(':bcues:'), 'deleting every cue changes the key');
+	clearBoothCues(db, { id: 'f1', fingerprint: null });
+	const rbKeyAfterImport = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+	assert(rbKeyAfterImport.includes(':cues:') && rbKeyAfterImport !== rbKey && stickCues(db, 'f1', 't1', mp3).cues[0].name === 'new', "cleared: back to rekordbox's (newly imported) cues and their key");
+
+	// BOO-157: with the setting on rekordbox, a grid edit replaces rekordbox's grid in its copied files.
+	const rbDir = join(dir, 'PIONEER/USBANLZ/P000/0001');
+	mkdirSync(rbDir, { recursive: true });
+	writeFileSync(join(rbDir, 'ANLZ0000.DAT'), files.dat);
+	writeFileSync(join(rbDir, 'ANLZ0000.EXT'), files.ext);
+	const rbIndex = new Map([['tone.mp3', [{ dir: rbDir, path: '?/tone.mp3', grid: readBeatGrid(files.dat) }]]]);
+	setBpmSource('rekordbox');
+	const rbEditKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rbIndex);
+	assert(rbEditKey.startsWith('rekordbox:') && rbEditKey.includes(':grid:'), `rekordbox analysis with an edit: key carries both (${rbEditKey})`);
+	const rbFiles = analysisFiles(db, { ...(planned as object), analysisKey: rbEditKey } as never, copied, rbIndex)!;
+	const rbBeats = readBeatGrid(rbFiles.dat)!.beats;
+	assert(rbBeats[0].tempoCenti === 12400 && Math.abs(rbBeats[0].timeMs - (200 + 30 + 19.6)) <= 1, `rekordbox's copied files carry the edit plus the shift (${rbBeats[0].timeMs})`);
+	setBpmSource('booth');
+}
 if (failures) process.exit(1);

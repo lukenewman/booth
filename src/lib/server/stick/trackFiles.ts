@@ -4,8 +4,9 @@
  * Booth's by default; with the setting on rekordbox, rekordbox's own files for
  * tracks it has analysed (copied with the path rewritten, so hand-fixed grids
  * survive). A track with neither goes on without analysis and the player
- * analyses it itself. Either way the track carries the hot and memory cues
- * rekordbox's collection export gave it. Your grid edit, where there is one,
+ * analyses it itself. Either way the track carries Booth's cues where you've
+ * set any, else the hot and memory cues rekordbox's collection export gave it,
+ * Booth's shifted onto rekordbox's clock. Your grid edit, where there is one,
  * replaces whichever grid would have gone (Booth's or rekordbox's), shifted
  * onto rekordbox's clock here and only here.
  */
@@ -16,6 +17,7 @@ import { basename, dirname, join } from 'node:path';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, rekordboxShiftMs, storedFromSpec } from '../analysis/grid';
 import { gridEditFor, type StoredGridEdit } from '../grid/edits';
+import { boothCueSetFor, rekordboxCuesFor } from '../grid/cues';
 import { buildAnalysisFiles } from '../cdj/anlzBuild';
 import { withBeatGrid, withPath, type LocalAnalysis } from '../cdj/anlz';
 import { vbrIndex } from '../cdj/vbr';
@@ -33,18 +35,6 @@ function rekordboxFor(path: string, durationMs: number | null, rbIndex: Map<stri
 	return fits.length === 1 ? fits[0] : null;
 }
 
-/** The track's cues from rekordbox's collection export (stored at import), or none. */
-export function cuesFor(db: Database, trackId: string): Cue[] {
-	const row = db.prepare(`SELECT value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = 'cues'`).get(trackId) as { value: string } | null;
-	if (!row) return [];
-	try {
-		const cues = JSON.parse(row.value);
-		return Array.isArray(cues) ? cues : [];
-	} catch {
-		return [];
-	}
-}
-
 /** The file's shift onto rekordbox's clock: from its stored start time, else probed. */
 function shiftOf(db: Database, fileId: string, path: string): number {
 	return loadAnalysis(db, fileId, { waveforms: false })?.shiftMs ?? rekordboxShiftMs(path);
@@ -58,10 +48,30 @@ function editOf(db: Database, fileId: string): StoredGridEdit | null {
 const gridKey = (e: StoredGridEdit, shift: number) =>
 	createHash('sha1').update(JSON.stringify([e.tempoCenti, e.firstBeatMs, e.firstBeatInBar, shift.toFixed(1)])).digest('hex').slice(0, 12);
 
+const hash12 = (v: unknown) => createHash('sha1').update(JSON.stringify(v)).digest('hex').slice(0, 12);
+
+/**
+ * The cues a track's stick files carry: Booth's set for the file where one exists
+ * (even empty), shifted onto rekordbox's clock here and only here; else rekordbox's
+ * from its collection export. The key changes whenever what goes out does.
+ * rekordbox's keep their old key form, so tracks nobody edited aren't rewritten.
+ */
+export function stickCues(db: Database, fileId: string, trackId: string, path: string): { cues: Cue[]; key: string | null } {
+	const f = db.prepare(`SELECT id, fingerprint FROM audio_file WHERE id = ?`).get(fileId) as { id: string; fingerprint: string | null } | null;
+	const mine = f ? boothCueSetFor(db, f) : null;
+	if (mine) {
+		const shift = mine.length ? shiftOf(db, fileId, path) : 0;
+		const cues = mine.map((c): Cue => ({ start: (c.ms + shift) / 1000, num: c.num, name: c.name, ...(c.rgb ? { rgb: c.rgb } : {}) }));
+		return { cues, key: `bcues:${hash12([mine, shift.toFixed(1)])}` };
+	}
+	const cues = rekordboxCuesFor(db, [trackId]).get(trackId) ?? [];
+	return { cues, key: cues.length ? `cues:${hash12(cues)}` : null };
+}
+
 /**
  * Which analysis a track should carry; a different key on the next sync means rewrite its analysis.
- * Cues add a hash of themselves, so editing them in rekordbox rewrites the files; a track
- * without cues keeps the key it had before cues were carried. A grid edit adds a hash
+ * Cues add a hash of themselves (see stickCues), so editing them, in Booth or rekordbox,
+ * rewrites the files; a track without cues keeps the key it had before cues were carried. A grid edit adds a hash
  * of itself and the shift it's written with, so editing it, or correcting the shift,
  * rewrites the files.
  */
@@ -71,9 +81,9 @@ export function analysisKeyFor(db: Database, fileId: string, trackId: string, pa
 		const e = editOf(db, fileId);
 		if (e) base += `:grid:${gridKey(e, shiftOf(db, fileId, path))}`;
 	}
-	const cues = cuesFor(db, trackId);
-	if (base === 'none' || !cues.length) return base;
-	return `${base}:cues:${createHash('sha1').update(JSON.stringify(cues)).digest('hex').slice(0, 12)}`;
+	if (base === 'none') return base;
+	const c = stickCues(db, fileId, trackId, path);
+	return c.key ? `${base}:${c.key}` : base;
 }
 
 function baseAnalysisKey(db: Database, fileId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
@@ -91,7 +101,7 @@ function baseAnalysisKey(db: Database, fileId: string, path: string, durationMs:
 
 /** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy. */
 function withTrackCues(db: Database, t: PlannedTrack, stickFile: string, files: { dat: Uint8Array; ext: Uint8Array; tempoCenti: number }) {
-	const cues = cuesFor(db, t.desired.trackId);
+	const cues = stickCues(db, t.fileId, t.desired.trackId, t.desired.path).cues;
 	if (!cues.length) return files;
 	const frames = /\.mp3$/i.test(stickFile) ? mp3Frames(stickFile) : null;
 	const seek = frames ? (s: number) => seekHint(frames, s) : undefined;
