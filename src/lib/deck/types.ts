@@ -1,4 +1,4 @@
-/** Every time here is in ms on the audio element's time base. */
+/** Every time here is in ms on the decoded-audio clock, which is what the audio element plays (see docs/CONTEXT.md, 'Track deck': the clocks). */
 export interface DeckGrid {
 	periodMs: number;
 	/** The first beat at or after zero. */
@@ -7,8 +7,14 @@ export interface DeckGrid {
 	firstBeatInBar: number;
 	/** To two decimals, as shown. */
 	bpm: number;
-	source: 'booth' | 'rekordbox';
+	/** The tempo in hundredths of a BPM, what a stick carries. */
+	tempoCenti: number;
+	source: 'booth' | 'rekordbox' | 'edit';
 }
+
+/** A grid as an edit stores it: tempo in hundredths of a BPM, first beat at or after zero on the decoded-audio clock. */
+export interface GridSpec { tempoCenti: number; firstBeatMs: number; firstBeatInBar: number }
+export type GridEditKind = 'edited' | 'confirmed';
 
 export interface DeckCue {
 	ms: number;

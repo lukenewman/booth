@@ -66,7 +66,7 @@ function gridFrom(beatMs: number, beatInBar: number, periodMs: number, bpm: numb
 	const k = Math.ceil(-beatMs / periodMs);
 	const firstBeatMs = beatMs + k * periodMs;
 	const firstBeatInBar = ((((beatInBar - 1 + k) % 4) + 4) % 4) + 1;
-	return { periodMs, firstBeatMs, firstBeatInBar, bpm, source };
+	return { periodMs, firstBeatMs, firstBeatInBar, bpm, tempoCenti: Math.round(bpm * 100), source };
 }
 
 export function deckTrack(db: Database, trackId: string, fileId?: string): DeckTrack | null {
