@@ -27,6 +27,7 @@ export const BOOTH_KEYS = {
   origin: 'BOOTH_ORIGIN',
   releaseKey: 'BOOTH_RELEASE_KEY',
   originalComment: 'BOOTH_ORIGINAL_COMMENT',
+  deck: 'BOOTH_DECK',
 } as const;
 
 /**
@@ -74,6 +75,8 @@ export interface BoothTrackFacts {
   restoreComment?: string;
   /** A file Booth filed itself (the drop folder): its own comment on arrival, kept for when a note is cleared. */
   originalComment?: string;
+  /** The grid edit and Booth's cues, as `encodeDeckTag` writes them. Booth-private: no other app reads cues from tags in this form. */
+  deck?: string;
 }
 
 export interface TagWrite {
@@ -101,6 +104,7 @@ export function toTagWrite(facts: BoothTrackFacts): TagWrite {
   put(BOOTH_KEYS.origin, facts.origin);
   put(BOOTH_KEYS.releaseKey, facts.releaseKey);
   put(BOOTH_KEYS.originalComment, facts.originalComment);
+  put(BOOTH_KEYS.deck, facts.deck);
   // A flag is written when true and removed when false, so a copy never
   // claims a star that was taken away. Left out entirely, it isn't touched.
   const remove: string[] = [];
@@ -113,7 +117,7 @@ export function toTagWrite(facts: BoothTrackFacts): TagWrite {
     const known: [string, string | undefined][] = [
       [BOOTH_KEYS.dateAdded, facts.dateAdded], [BOOTH_KEYS.dateAddedReported, facts.dateAddedReported],
       [BOOTH_KEYS.dateAddedOrigin, facts.dateAddedOrigin], [BOOTH_KEYS.discogsReleaseId, facts.discogsReleaseId],
-      [BOOTH_KEYS.origin, facts.origin],
+      [BOOTH_KEYS.origin, facts.origin], [BOOTH_KEYS.deck, facts.deck],
     ];
     for (const [key, value] of known) if (!value) remove.push(key);
   }

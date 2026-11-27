@@ -28,6 +28,7 @@ import {
   type AnalysisCounts,
 } from '../analysis/run';
 import { kickAnalysisQueue } from '../analysis/queue';
+import { restoreDeckFromTags } from '../grid/restore';
 
 export { listSyncRuns } from './sync_history';
 
@@ -161,6 +162,11 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     } else if (sourceId === 'local') {
       // Not connected (any more): nothing rekordbox said may still decide a BPM.
       clearRekordboxFacts(db);
+    }
+    // Grid edits and cues kept in managed files come back into a library that lost them (a rebuild from the files).
+    if (sourceId === 'local') {
+      const restored = restoreDeckFromTags(db);
+      if (restored) console.log(`[deck] restored grid edits and cues for ${restored} file${restored === 1 ? '' : 's'} from their tags`);
     }
 
     if (result.input) {

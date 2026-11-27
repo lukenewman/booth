@@ -11,6 +11,9 @@ import type { BoothTrackFacts } from '../library/tag_schema';
 import type { FileTags } from '../library/tags';
 import { dedupePath, ingestTargetPath, looseTargetPath } from '../sources/local/ingest_paths';
 import { tagDifferences } from './rebuild';
+import { gridEditFor, playingFile } from '../grid/edits';
+import { boothCueSetFor } from '../grid/cues';
+import { encodeDeckTag } from '../grid/deckTag';
 
 /**
  * Takeover (BOO-102 step 6a): copy a release's files into Booth's folder,
@@ -123,6 +126,8 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
   // The tempo Booth shows (your grid, then the analysis setting's order, then
   // the tag, then a tap): the file says what Booth says.
   const shown = resolveBpmForTracks(db, [trackId]).get(trackId) ?? null;
+  // Your grid edit and Booth's cues for the audio the track plays.
+  const playing = playingFile(db, trackId);
   return {
     names: {
       title: t.title,
@@ -143,6 +148,7 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     discogsReleaseId: discogs?.external_id,
     releaseKey,
     restoreComment,
+    deck: playing ? encodeDeckTag(gridEditFor(db, playing), boothCueSetFor(db, playing)) : undefined,
   };
 }
 

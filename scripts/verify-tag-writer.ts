@@ -52,6 +52,8 @@ const FACTS = {
   note: 'peak time',
   bpm: 124,
   fingerprint: 'placeholder',
+  // The deck field: JSON with quotes, which MP4 custom fields have dropped things on before.
+  deck: '{"v":1,"g":[12450,123.457,3,"e","b"],"c":[[0,1000,"In \\"quotes\\"","305aff"],[-1,64000,"",""]]}',
 };
 
 for (const [label, codec, ext] of [['mp3', 'libmp3lame', 'mp3'], ['m4a', 'aac', 'm4a']] as const) {
@@ -81,6 +83,7 @@ for (const [label, codec, ext] of [['mp3', 'libmp3lame', 'mp3'], ['m4a', 'aac', 
   check(`${label}: star round-trips as a Booth field`, back.booth.STARRED, '1');
   check(`${label}: note lands in the standard comment`, back.comment, 'peak time');
   check(`${label}: tempo lands in the standard field`, back.bpm, 124);
+  check(`${label}: deck field round-trips`, back.booth.DECK, FACTS.deck);
   check(`${label}: existing tags are preserved`, back.title, 'Original Title');
 }
 
