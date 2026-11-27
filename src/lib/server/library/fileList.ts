@@ -3,6 +3,8 @@ import { existsSync, statSync } from 'node:fs';
 import { ulid } from 'ulid';
 import { FfmpegMissingError } from '../analysis/decode';
 import type { FileTags } from './tags';
+import { backfillFingerprint } from '../grid/perAudio';
+import { clearReady } from '../grid/ready';
 
 /**
  * The file list: every audio file Booth knows about, wherever it lives.
@@ -262,6 +264,11 @@ function writeJob(db: Database, d: ReadResult, wanted: Map<string, Ownership>, s
       `UPDATE audio_file SET size = ?, mtime_ms = ?, tags = ?, fingerprint = ?, fingerprint_tried = ?,
               ownership = ?, present = 1, missing_since = NULL, last_seen_at = ? WHERE id = ?`,
     ).run(size, mtimeMs, d.tags, d.fingerprint, fingerprintTried, d.ownership, stamp, d.row.id);
+    // Rows saved before this file was fingerprinted take its fingerprint now (BOO-157).
+    if (d.fingerprint && d.row.fingerprint == null) backfillFingerprint(db, d.row.id, d.fingerprint);
+    // The file changed on disk (not just a first fingerprint): "Mark ready" no longer holds,
+    // for this file or any copy of its old audio. Booth's own tag writes refresh the row, so they never land here.
+    if (!d.fingerprintOnly) clearReady(db, { id: d.row.id, fingerprint: d.row.fingerprint });
     return;
   }
 

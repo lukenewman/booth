@@ -1,12 +1,11 @@
 /**
  * Grid edits per audio file, and which file a track plays. Pure SQL so the
- * BPM resolver (cloud-safe) can use it. An edit is found by its file's id; failing
- * that, by the audio fingerprint, so a copy Booth made of the file (same audio)
- * carries it. An edit whose fingerprint differs from the file's is ignored: the
- * audio changed and its times would point at the wrong music.
+ * BPM resolver (cloud-safe) can use it. How an edit is found for a file (by id,
+ * else by audio fingerprint, ignored when the audio changed) lives in perAudio.ts.
  */
 import type { Database } from 'bun:sqlite';
 import type { GridEditKind, GridSpec } from '$lib/deck/types';
+import { clearByAudio, rowsByAudio, saveByAudio } from './perAudio';
 
 export interface PlayingFile { id: string; path: string; present: number; fingerprint: string | null }
 export interface StoredGridEdit extends GridSpec { kind: GridEditKind; base: 'booth' | 'rekordbox' | 'none'; editedAt: string }
@@ -55,28 +54,9 @@ export function fileBelongsTo(db: Database, trackId: string, fileId: string): bo
 		.get(trackId, fileId, trackId, fileId);
 }
 
-const sameAudio = (edit: string | null, file: string | null) => edit == null || file == null || edit === file;
-
 export function gridEditsFor(db: Database, files: Pick<PlayingFile, 'id' | 'fingerprint'>[]): Map<string, StoredGridEdit> {
 	const out = new Map<string, StoredGridEdit>();
-	if (!files.length) return out;
-	try {
-		const direct = db.prepare(`SELECT * FROM grid_edit WHERE file_id IN (${marks(files.length)})`).all(...files.map((f) => f.id)) as Row[];
-		const byId = new Map(direct.map((r) => [r.file_id, r]));
-		const fps = [...new Set(files.map((f) => f.fingerprint).filter((x): x is string => !!x))];
-		const byFp = new Map<string, Row>();
-		if (fps.length) {
-			const rows = db.prepare(`SELECT * FROM grid_edit WHERE fingerprint IN (${marks(fps.length)}) ORDER BY edited_at`).all(...fps) as Row[];
-			for (const r of rows) byFp.set(r.fingerprint!, r); // newest wins
-		}
-		for (const f of files) {
-			const d = byId.get(f.id);
-			if (d && sameAudio(d.fingerprint, f.fingerprint)) out.set(f.id, toEdit(d));
-			else if (f.fingerprint && byFp.has(f.fingerprint)) out.set(f.id, toEdit(byFp.get(f.fingerprint)!));
-		}
-	} catch {
-		// A Booth Cloud snapshot from an older desktop has no grid_edit table.
-	}
+	for (const [id, r] of rowsByAudio<Row>(db, 'grid_edit', files)) out.set(id, toEdit(r));
 	return out;
 }
 
@@ -84,17 +64,20 @@ export const gridEditFor = (db: Database, file: Pick<PlayingFile, 'id' | 'finger
 
 /** One edit per piece of audio: saving drops other files' edits for the same fingerprint, so an older one can't win back (say, when a takeover is undone). */
 export function saveGridEdit(db: Database, file: Pick<PlayingFile, 'id' | 'fingerprint'>, spec: GridSpec, kind: GridEditKind, base: StoredGridEdit['base']): void {
-	if (file.fingerprint) db.prepare(`DELETE FROM grid_edit WHERE fingerprint = ? AND file_id != ?`).run(file.fingerprint, file.id);
-	db.prepare(
-		`INSERT INTO grid_edit (file_id, fingerprint, tempo_centi, first_beat_ms, first_beat_in_bar, kind, base, edited_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-		 ON CONFLICT (file_id) DO UPDATE SET fingerprint = excluded.fingerprint, tempo_centi = excluded.tempo_centi,
-		   first_beat_ms = excluded.first_beat_ms, first_beat_in_bar = excluded.first_beat_in_bar,
-		   kind = excluded.kind, base = excluded.base, edited_at = excluded.edited_at`,
-	).run(file.id, file.fingerprint, spec.tempoCenti, spec.firstBeatMs, spec.firstBeatInBar, kind, base);
+	saveByAudio(db, 'grid_edit', file, { tempo_centi: spec.tempoCenti, first_beat_ms: spec.firstBeatMs, first_beat_in_bar: spec.firstBeatInBar, kind, base });
 }
 
-/** Removes the file's edit and any edit it would find by fingerprint, so a cleared edit can't come back through another copy. */
 export function clearGridEdit(db: Database, file: Pick<PlayingFile, 'id' | 'fingerprint'>): void {
-	db.prepare(`DELETE FROM grid_edit WHERE file_id = ? OR (? IS NOT NULL AND fingerprint = ?)`).run(file.id, file.fingerprint, file.fingerprint);
+	clearByAudio(db, 'grid_edit', file);
+}
+
+/** The tracks that play this file (linked, or pointed at it by their file_path key): the ones whose managed copies get rewritten after an edit. */
+export function tracksPlaying(db: Database, fileId: string): string[] {
+	return (db
+		.prepare(
+			`SELECT entity_id AS id FROM source_link WHERE entity_kind = 'track' AND source = 'local' AND external_id = ?
+			 UNION SELECT mk.entity_id FROM match_key mk JOIN audio_file f ON f.path = mk.key_value
+			  WHERE mk.entity_kind = 'track' AND mk.key_type = 'file_path' AND f.id = ?`,
+		)
+		.all(fileId, fileId) as { id: string }[]).map((r) => r.id);
 }

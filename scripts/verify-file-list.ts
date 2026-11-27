@@ -87,6 +87,10 @@ const want = (...names: string[]) => names.map((n) => ({ path: p(n), ownership: 
   assert(calls.readTags === 0 && calls.fingerprint === 0, `unchanged files are not read again: ${JSON.stringify(calls)}`);
   assert(second.files.get(p('a.mp3'))!.id === a.id, 'same id on the second scan');
 
+  // "Mark ready" doesn't survive the file changing on disk; an unchanged file keeps it.
+  const b = first.files.get(p('b.mp3'))!;
+  db.prepare(`INSERT INTO ready_mark (file_id, fingerprint) VALUES (?, ?), (?, ?)`).run(a.id, a.fingerprint, b.id, b.fingerprint);
+
   // A retag: same audio, new tags, new mtime.
   write('a.mp3', 'AUDIO-A', 'A (retagged)');
   utimesSync(p('a.mp3'), new Date(), new Date(Date.now() + 5000));
@@ -95,6 +99,8 @@ const want = (...names: string[]) => names.map((n) => ({ path: p(n), ownership: 
   const a3 = third.files.get(p('a.mp3'))!;
   assert(calls.readTags === 1, `only the changed file is re-read: ${calls.readTags}`);
   assert(a3.id === a.id && a3.fingerprint === a.fingerprint && a3.tags?.title === 'A (retagged)', 'retag keeps id and fingerprint, refreshes tags');
+  assert(!db.prepare(`SELECT 1 FROM ready_mark WHERE file_id = ?`).get(a.id), 'a changed file loses its ready mark');
+  assert(!!db.prepare(`SELECT 1 FROM ready_mark WHERE file_id = ?`).get(b.id), 'an unchanged file keeps its ready mark');
 }
 
 // --- a file that disappears keeps its row and id -------------------
