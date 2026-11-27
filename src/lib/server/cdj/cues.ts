@@ -13,6 +13,7 @@
  *  - `.EXT`: PCOB hot (D–H), PCOB memory (empty), PCO2 hot (all), PCO2 memory
  */
 import { readSections } from './anlz';
+import { HOT_CUE_PALETTE } from '../../deck/cuePalette';
 
 export interface Cue {
 	/** Seconds from the start of the track. */
@@ -91,24 +92,7 @@ function pcob(list: number, cues: Cue[], seek?: Seek): Uint8Array {
 }
 
 /** The 16 hot cue colours: (code, colour the XML gives, colour bytes the player uses). */
-const HOT_CUE_COLOURS: [number, [number, number, number], [number, number, number]][] = [
-	[0x01, [48, 90, 255], [0x00, 0x00, 0xff]],
-	[0x05, [80, 180, 255], [0x00, 0x70, 0xff]],
-	[0x09, [0, 224, 255], [0x00, 0xe0, 0xff]],
-	[0x0e, [31, 163, 146], [0x00, 0xff, 0xa3]],
-	[0x12, [16, 177, 118], [0x00, 0xff, 0x47]],
-	[0x16, [40, 226, 20], [0x1a, 0xff, 0x00]],
-	[0x1a, [165, 225, 22], [0x80, 0xff, 0x00]],
-	[0x1e, [180, 190, 4], [0xe6, 0xff, 0x00]],
-	[0x20, [195, 175, 4], [0xff, 0xe8, 0x00]],
-	[0x26, [224, 100, 27], [0xff, 0x5e, 0x00]],
-	[0x2a, [230, 40, 40], [0xff, 0x00, 0x00]],
-	[0x2d, [255, 18, 123], [0xff, 0x00, 0x45]],
-	[0x31, [222, 68, 207], [0xff, 0x00, 0xa1]],
-	[0x38, [180, 50, 255], [0xb3, 0x00, 0xff]],
-	[0x3c, [170, 114, 255], [0x4d, 0x00, 0xff]],
-	[0x3e, [100, 115, 255], [0x1a, 0x00, 0xff]]
-];
+const HOT_CUE_COLOURS = HOT_CUE_PALETTE.map((c) => [c.code, c.rgb, c.bytes] as [number, [number, number, number], [number, number, number]]);
 /** Green and "no colour" both go out as code 0 with green bytes, as rekordbox writes them. */
 const NO_COLOUR = [0, 0x1a, 0xff, 0x00];
 

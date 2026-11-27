@@ -1,0 +1,29 @@
+import { error, json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { getDb } from '$lib/server/db';
+import { deckTrack } from '$lib/server/deck/deckData';
+import { editTarget } from '$lib/server/deck/target';
+import { clearBoothCues, saveBoothCues } from '$lib/server/grid/cues';
+import { tracksPlaying } from '$lib/server/grid/edits';
+import { writeTracksSoon } from '$lib/server/library/ownedWritesLive';
+import { validCues } from '$lib/deck/cueEdit';
+
+/** Booth's whole cue set for the file. The first save is the copy-over: the client sends what it showed (rekordbox's, on the decoded-audio clock) with your change. */
+export const PUT: RequestHandler = async ({ params, request }) => {
+	const body = (await request.json().catch(() => null)) as { fileId?: string; cues?: unknown } | null;
+	if (!body || !validCues(body.cues)) throw error(400, 'cues out of range');
+	const db = getDb();
+	const { file } = editTarget(db, params.trackId, body.fileId ?? null);
+	saveBoothCues(db, file, body.cues.map((c) => ({ num: c.num, ms: Math.round(c.ms * 10) / 10, name: c.name.trim(), rgb: c.rgb })));
+	writeTracksSoon(db, tracksPlaying(db, file.id));
+	return json(deckTrack(db, params.trackId, file.id));
+};
+
+/** Undoing the first edit: Booth's set goes and rekordbox's cues show again. */
+export const DELETE: RequestHandler = ({ params, url }) => {
+	const db = getDb();
+	const { file } = editTarget(db, params.trackId, url.searchParams.get('file'));
+	clearBoothCues(db, file);
+	writeTracksSoon(db, tracksPlaying(db, file.id));
+	return json(deckTrack(db, params.trackId, file.id));
+};
