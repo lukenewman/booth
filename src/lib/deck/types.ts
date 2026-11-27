@@ -1,4 +1,6 @@
 /** Every time here is in ms on the decoded-audio clock, which is what the audio element plays (see docs/CONTEXT.md, 'Track deck': the clocks). */
+import type { Prep } from './prep';
+
 export interface DeckGrid {
 	periodMs: number;
 	/** The first beat at or after zero. */
@@ -33,7 +35,7 @@ export interface DeckTrack {
 	status: DeckStatus;
 	grid: DeckGrid | null;
 	cues: DeckCue[];
-	cueSource: 'rekordbox' | null;
+	cueSource: 'booth' | 'rekordbox' | null;
 	/** Null until the file has stored waveforms. Changes when the analysis does, so it can be cached forever. */
 	waveformUrl: string | null;
 	/** The grid without your edit: what "↺" goes back to (Booth's or rekordbox's, per the setting). */
@@ -44,4 +46,6 @@ export interface DeckTrack {
 	gridUnsure: boolean;
 	/** Grid editing is on: the file is reachable, analysed (not pending) and has a waveform to line up against. */
 	editable: boolean;
+	/** Gig-readiness by the shared rule; null when there's no audio file. */
+	prep: Prep | null;
 }

@@ -13,6 +13,9 @@ import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs } from '../analysis/grid';
 import { bpmSource } from '../library/bpm';
 import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
+import { boothCueSetFor } from '../grid/cues';
+import { readyMarksFor } from '../grid/ready';
+import { prepOf } from '$lib/deck/prep';
 import { toDeckGrid } from '$lib/deck/gridEdit';
 import type { DeckCue, DeckGrid, DeckTrack } from '$lib/deck/types';
 import type { Cue } from '../cdj/cues';
@@ -54,7 +57,7 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	const file = playingFile(db, trackId, fileId);
 	const empty: DeckTrack = {
 		trackId, fileId: file?.id ?? null, durationMs: track.duration_ms, status: 'no_file', grid: null, cues: [], cueSource: null, waveformUrl: null,
-		base: null, edit: null, confidence: null, gridUnsure: false, editable: false,
+		base: null, edit: null, confidence: null, gridUnsure: false, editable: false, prep: null,
 	};
 	if (!file) return empty;
 
@@ -85,11 +88,25 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	out.gridUnsure = out.grid?.source === 'booth' && out.confidence !== null && out.confidence < GRID_UNSURE_BELOW;
 	out.editable = (out.status === 'ok' || out.status === 'no_pulse' || out.status === 'no_grid') && out.waveformUrl !== null;
 
-	const cues = facet<Cue[]>(db, trackId, 'cues');
-	if (cues?.length) {
-		out.cueSource = 'rekordbox';
-		const sh = shift();
-		out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - sh, num: c.num, name: c.name ?? '', rgb: c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
+	// Booth's set wins from the first edit (even empty); it's on the decoded-audio clock already.
+	const mine = boothCueSetFor(db, file);
+	if (mine) {
+		out.cueSource = 'booth';
+		out.cues = mine;
+	} else {
+		const cues = facet<Cue[]>(db, trackId, 'cues');
+		if (cues?.length) {
+			out.cueSource = 'rekordbox';
+			const sh = shift();
+			out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - sh, num: c.num, name: c.name ?? '', rgb: c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
+		}
 	}
+	out.prep = prepOf({
+		analysing: !a,
+		gridSource: out.grid?.source ?? null,
+		confidence: out.confidence,
+		cueCount: out.cues.length,
+		marked: readyMarksFor(db, [file]).has(file.id),
+	});
 	return out;
 }

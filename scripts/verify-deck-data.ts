@@ -40,6 +40,7 @@ setBpmSource('booth');
 const one = deckTrack(db, id.one)!;
 const stick = beatsFromStored(grid, 200000);
 assert(one.status === 'ok' && one.fileId === 'f-one', 'analysed file: ok');
+assert(one.prep !== null, 'a track with a file has readiness');
 assert(one.grid?.source === 'booth' && near(one.grid.periodMs, 6_000_000 / stick[0].tempoCenti, 0.001), 'period is the stick tempo');
 const firstMs = stick[0].timeMs - grid.shiftMs;
 const expectFirst = firstMs < 0 ? firstMs + one.grid!.periodMs : firstMs;

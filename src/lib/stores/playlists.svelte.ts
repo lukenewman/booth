@@ -1,4 +1,5 @@
 import type { ResolvedBpm } from '$lib/bpm';
+import type { Prep } from '$lib/deck/prep';
 import { annotations } from '$lib/stores/annotations.svelte';
 import type { SmartRule } from '$lib/smartRule';
 export interface PlaylistSummary {
@@ -28,6 +29,7 @@ export interface PlaylistTrack {
   canPlay: boolean;
   /** Resting tempo. Null for the majority of tracks until more BPM sources land. */
   bpm?: ResolvedBpm | null;
+  prep?: Prep | null;
   starred_at?: string | null;
   note?: string | null;
 }

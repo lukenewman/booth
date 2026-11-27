@@ -57,6 +57,8 @@ import { genreWhere, stylesByRelease } from '../genres/filter';
 import type { GenreFilter } from '$lib/genreFilter';
 import type { GenreOrigin } from '../genres/resolve';
 import { resolveBpmForTracks, type ResolvedBpm } from './bpm';
+import { prepForTracks } from '../deck/prep';
+import type { Prep } from '$lib/deck/prep';
 
 export function getMembershipExternalIds(
   db: Database,
@@ -828,6 +830,7 @@ export type TrackRowWithRefs = TrackRow & {
   canPlay: boolean;
   artist_id: string;
   bpm: ResolvedBpm | null;
+  prep: Prep | null;
 };
 
 export function getTracksByIds(
@@ -865,6 +868,7 @@ export function getTracksByIds(
   }
 
   const bpmMap = resolveBpmForTracks(db, ids);
+  const prepMap = prepForTracks(db, ids);
   const missing = missingFileTrackIds(db, ids);
 
   for (const r of rows) {
@@ -874,6 +878,7 @@ export function getTracksByIds(
       sources,
       canPlay: sources.some((s) => playableSources.has(s)) && !missing.has(r.id),
       bpm: bpmMap.get(r.id) ?? null,
+      prep: prepMap.get(r.id) ?? null,
     });
   }
   return out;
