@@ -8,6 +8,11 @@
   import type { NavValue } from '$lib/stores/explorerState.svelte';
   import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
   import { sticks, isRunning, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
+  import { player } from '$lib/stores/player.svelte';
+  import type { PlaylistTrack } from '$lib/stores/playlists.svelte';
+  import type { Prep } from '$lib/deck/prep';
+  import { livePrep } from '$lib/deck/livePrep.svelte';
+  import PrepMarker from './PrepMarker.svelte';
 
   let { item, onNavigate }: { item: string; onNavigate: (nav: NavValue) => void } = $props();
 
@@ -26,6 +31,8 @@
     preview: Preview | null;
     behind: number;
     job: StickJob | null;
+    /** What the selection puts on the stick that isn't gig-ready yet. */
+    prep: { total: number; needs: number; tracks: (PlaylistTrack & { prep: Prep | null })[] };
   }
 
   const TAKEOVER = 'This stick has a rekordbox export. Booth will replace its playlists on the player. Your other files stay. Don’t open this stick in rekordbox afterwards; it will rewrite it.';
@@ -316,6 +323,24 @@
       {/if}
     </section>
 
+    {#if page.prep.needs}
+      {@const prepIds = page.prep.tracks.filter((x) => x.canPlay).map((x) => x.id)}
+      <section class="needs-prep">
+        <h3>Needs prep ({page.prep.needs})</h3>
+        <!-- `body` scopes ↑/↓ row navigation; the open deck follows focus on rows with data-track-id. -->
+        <div class="body">
+          {#each page.prep.tracks as t (t.id)}
+            <button type="button" class="row-btn" data-id={t.id} data-track-id={t.canPlay ? t.id : undefined}
+              ondblclick={() => { if (t.canPlay) player.playFrom({ kind: 'playlist', playlistId: `stick:${page!.stick.id}`, ids: prepIds }, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }); }}>
+              <span class="title">{t.title}</span><span class="artist">{t.artist}</span><PrepMarker prep={livePrep(t)} />
+            </button>
+          {/each}
+        </div>
+      </section>
+    {:else if page.prep.total}
+      <p class="muted">Every track on this stick is ready.</p>
+    {/if}
+
     {#if confirming}
       <div class="confirm" role="alertdialog" aria-labelledby="takeover-title">
         <p id="takeover-title"><strong>{p?.needsTakeover === 'rekordbox-changed' ? 'Something else rewrote this stick since Booth synced it.' : 'This stick has a rekordbox export.'}</strong></p>
@@ -387,5 +412,11 @@
   .setup { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
   .setup input { height: 28px; padding: 0 10px; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: var(--radius); }
   .forget { margin-top: 24px; font-size: 12px; }
+  .needs-prep .body { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+  .needs-prep .row-btn { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 64px; gap: 10px; align-items: center; padding: 5px 10px; background: none; border: 0; color: inherit; text-align: left; font: inherit; font-size: 13px; }
+  .needs-prep .row-btn:hover { background: var(--bg-row-hover); }
+  .needs-prep .row-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .needs-prep .title, .needs-prep .artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .needs-prep .artist { color: var(--text-muted); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 </style>

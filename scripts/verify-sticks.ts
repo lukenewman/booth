@@ -49,6 +49,17 @@ const p2 = createPlaylist(db, 'Two');
 addTrack(db, p2.id, id.c);
 db.prepare(`UPDATE playlist SET folder_id = 'F' WHERE id = ?`).run(p2.id);
 assert(behindBy(db, getStick(db, s.id)!).playlists === 2, 'a playlist added to its folder: two behind');
+// The stick page lists what still needs prep, from the selection (works unplugged).
+process.env.BOOTH_FAKE_VOLUMES = mkdtempSync(join(tmpdir(), 'booth-sticks-vols-'));
+const { stickPage } = await import('../src/lib/server/stick/service');
+const { markReady } = await import('../src/lib/server/grid/ready');
+const before = stickPage(db, s.id)!;
+assert(before.prep.total === 3 && before.prep.needs === before.prep.tracks.length && before.prep.tracks.every((t) => t.prep && !t.prep.ready), 'stick page lists the tracks that need prep');
+const nBefore = before.prep.needs;
+markReady(db, { id: 'f-a', fingerprint: null });
+const after = stickPage(db, s.id)!;
+assert(after.prep.needs === nBefore - 1 && !after.prep.tracks.some((t) => t.id === id.a), 'a track marked ready leaves the list');
+
 deleteStick(db, s.id);
 assert(listSticks(db).length === 0, 'deleted');
 if (failures) process.exit(1);

@@ -12,6 +12,9 @@
   import RemoveConfirm from './RemoveConfirm.svelte';
   import OnSticks from './OnSticks.svelte';
   import EmptyState from './EmptyState.svelte';
+  import PrepMarker from './PrepMarker.svelte';
+  import { needsPrep } from '$lib/deck/prep';
+  import { livePrep } from '$lib/deck/livePrep.svelte';
 
   let {
     selectedId = null,
@@ -41,6 +44,17 @@
   const playable = $derived((open?.tracks ?? []).filter((t) => t.canPlay));
   const ctx = $derived({ kind: 'playlist', playlistId: open?.id ?? '', ids: playable.map((t) => t.id) } as PlaybackContext);
   const seed = $derived(playable.map((t) => ({ trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id })));
+
+  /** Gig-readiness: a marker per row and a "Needs prep" filter, once any track here has an audio file. */
+  const anyPrep = $derived((open?.tracks ?? []).some((t) => t.prep));
+  let prepOnly = $state(false);
+  $effect(() => {
+    void open?.id;
+    prepOnly = false;
+  });
+  // The count follows the deck's live answer; rows hide by the loaded one, so the row you're fixing stays put.
+  const needsCount = $derived((open?.tracks ?? []).filter((t) => needsPrep(livePrep(t))).length);
+  const shownIn = (s: PlaylistSection) => (prepOnly ? s.entries.filter((e) => e.track && needsPrep(e.track.prep)) : s.entries);
 
   let collapsed = $state<Set<string>>(new Set());
   let renamingSection = $state<string | null>(null);
@@ -143,7 +157,7 @@
 {#if !open}
   <EmptyState title="Loading…" />
 {:else}
-  <div class="gig-view" class:compact>
+  <div class="gig-view" class:compact class:has-prep={anyPrep}>
     <header class="gig-head">
       {#if renaming}
         <!-- svelte-ignore a11y_autofocus -->
@@ -167,6 +181,10 @@
         <span class="sep">·</span>sketched {formatRunTime(total.ms, total.partial)}
         <span class="sep">·</span>{open.crate.length} {open.crate.length === 1 ? 'record' : 'records'}
       </span>
+      {#if anyPrep}
+        <button type="button" class="prep-filter" class:on={prepOnly} aria-pressed={prepOnly} onclick={() => (prepOnly = !prepOnly)}
+          title="Show only the tracks that aren't gig-ready yet">Needs prep ({needsCount})</button>
+      {/if}
       <span class="actions">
         {#if confirmingDelete}
           Delete gig? <button class="danger" onclick={confirmDelete}>Delete</button>
@@ -221,7 +239,12 @@
             {#if s.entries.length === 0}
               <div class="band-empty">{s.isUnsorted ? 'Tracks you add land here.' : 'Drag tracks here.'}</div>
             {/if}
-            {#each s.entries as entry, i (entry.entryId)}
+            {@const shown = shownIn(s)}
+            {#if prepOnly && s.entries.length > 0 && shown.length === 0}
+              <div class="band-empty">Nothing to prep.</div>
+            {/if}
+            {#each shown as entry (entry.entryId)}
+              {@const i = s.entries.indexOf(entry)}
               {#if entry.track}
                 {@const t = entry.track}
                 <button
@@ -250,6 +273,7 @@
                       onclick={(e) => { e.stopPropagation(); if (t.release_id) onReleaseSelect?.(t.release_id); }}
                       onkeydown={(e) => { if (e.key === 'Enter' && t.release_id) { e.stopPropagation(); onReleaseSelect?.(t.release_id); } }}>{t.album ?? '—'}{t.position ? ` · ${t.position}` : ''}</span>
                   {/if}
+                  {#if anyPrep}<PrepMarker prep={livePrep(t)} />{/if}
                   <span class="bpm">{t.bpm ? formatBpm(t.bpm.value) : ''}</span>
                   <span class="dur">{formatDuration(t.duration_ms)}</span>
                   <StarButton trackId={t.id} />
@@ -270,7 +294,7 @@
                   <span class="cell title">{entry.snapshot.title}<span class="missing-tag">missing</span></span>
                   <span class="cell artist">{entry.snapshot.artist}</span>
                   {#if !compact}<span class="cell release">{entry.snapshot.album ?? '—'}{entry.snapshot.position ? ` · ${entry.snapshot.position}` : ''}</span>{/if}
-                  <span class="bpm"></span><span class="dur">—</span><span></span>
+                  {#if anyPrep}<span></span>{/if}<span class="bpm"></span><span class="dur">—</span><span></span>
                   <button class="remove" aria-label="Remove {entry.snapshot.title}" onclick={() => playlists.removeEntry(open.id, entry.entryId)}>×</button>
                 </div>
               {/if}
@@ -327,6 +351,11 @@
   .band-empty { padding: 6px 14px 12px 38px; color: var(--text-subtle); font-size: 13px; }
   .gig-row { display: grid; grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1.5fr) 44px 48px 20px 24px; gap: 10px; align-items: center; width: 100%; padding: 4px 14px 4px 38px; background: none; border: 0; color: inherit; text-align: left; }
   .compact .gig-row { grid-template-columns: 36px minmax(0, 2fr) minmax(0, 1fr) 40px 44px 20px 24px; padding-left: 14px; }
+  .has-prep .gig-row { grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1.5fr) 56px 44px 48px 20px 24px; }
+  .compact.has-prep .gig-row { grid-template-columns: 36px minmax(0, 2fr) minmax(0, 1fr) 56px 40px 44px 20px 24px; }
+  .prep-filter { background: none; border: 0; color: var(--text-subtle); padding: 0; cursor: pointer; font: inherit; font-size: 13px; text-decoration: underline dotted; }
+  .prep-filter:hover { color: var(--text-muted); }
+  .prep-filter.on { color: var(--text); text-decoration: underline; }
   .gig-row:hover { background: var(--bg-row-hover); }
   .gig-row.selected { background: var(--accent-bg); }
   .gig-row.drop-over { box-shadow: inset 0 2px 0 var(--accent); }

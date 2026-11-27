@@ -7,6 +7,10 @@ import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { listFolders } from '../library/playlistFolders';
 import { previewSync } from './engine';
+import { desiredState } from './desired';
+import { prepForTracks } from '../deck/prep';
+import { needsPrep } from '$lib/deck/prep';
+import { getTracksByIds } from '../library/queries';
 import { jobFor, unanalysed } from './jobs';
 import { analysisActive } from '../analysis/queue';
 import { readRecord, writeRecord } from './record';
@@ -43,6 +47,21 @@ export function setUpVolume(db: Database, uuid: string, name: string): Stick | n
 	return stick;
 }
 
+/**
+ * The tracks a selection puts on a stick. Resolving it takes ~150 ms on a big
+ * library and the page refreshes every few seconds, so it's kept for 10 s per
+ * selection; readiness itself is worked out fresh each time.
+ */
+const selectionCache = new Map<string, { key: string; at: number; trackIds: string[] }>();
+function selectedTracks(db: Database, stickId: string, selection: Stick['selection']): string[] {
+	const key = JSON.stringify(selection);
+	const hit = selectionCache.get(stickId);
+	if (hit && hit.key === key && Date.now() - hit.at < 10_000) return hit.trackIds;
+	const trackIds = [...new Set([...desiredState(db, selection).tracks.values()].map((t) => t.trackId))];
+	selectionCache.set(stickId, { key, at: Date.now(), trackIds });
+	return trackIds;
+}
+
 export function stickPage(db: Database, id: string) {
 	const stick = getStick(db, id);
 	if (!stick) return null;
@@ -55,6 +74,13 @@ export function stickPage(db: Database, id: string) {
 		const { fileIds, ...rest } = previewSync(db, mounted.mountPoint, stick.selection);
 		preview = { ...rest, unanalysed: unanalysed(db, fileIds).length, analysisActive: analysisActive() };
 	}
+	// What on this stick still needs prep: works unplugged, from what the selection puts on it.
+	const trackIds = selectedTracks(db, stick.id, stick.selection);
+	const prepMap = prepForTracks(db, trackIds);
+	const needIds = trackIds.filter((t) => needsPrep(prepMap.get(t)));
+	const rows = getTracksByIds(db, needIds);
+	const tracks = needIds.flatMap((t) => (rows.has(t) ? [rows.get(t)!] : []))
+		.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
 	return {
 		stick,
 		mounted,
@@ -62,5 +88,6 @@ export function stickPage(db: Database, id: string) {
 		preview,
 		behind: behindBy(db, stick).playlists,
 		job: jobFor(id),
+		prep: { total: trackIds.length, needs: tracks.length, tracks },
 	};
 }

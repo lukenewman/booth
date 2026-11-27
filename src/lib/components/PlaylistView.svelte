@@ -1,5 +1,8 @@
 <script lang="ts">
   import { formatBpm } from '$lib/bpm';
+  import PrepMarker from './PrepMarker.svelte';
+  import { needsPrep } from '$lib/deck/prep';
+  import { livePrep } from '$lib/deck/livePrep.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
@@ -69,12 +72,24 @@
   const NARROW = 768;
   let innerWidth = $state(0);
   const anyBpm = $derived(innerWidth > NARROW && (open?.tracks ?? []).some((t) => t.bpm != null));
+  /** Gig-readiness: a marker per row and a "Needs prep" filter, once any track here has an audio file. */
+  const anyPrep = $derived((open?.tracks ?? []).some((t) => t.prep));
+  let prepOnly = $state(false);
+  $effect(() => {
+    void open?.id;
+    prepOnly = false;
+  });
+  // The count follows the deck's live answer; the rows hidden by the filter use the loaded one,
+  // so the row you're fixing in the deck doesn't vanish under you.
+  const needsCount = $derived((open?.tracks ?? []).filter((t) => needsPrep(livePrep(t))).length);
+  const shownEntries = $derived(prepOnly ? entries.filter((e) => e.track && needsPrep(e.track.prep)) : entries);
   const gridTemplate = $derived(
     [
       '52px',
       'minmax(0, 2.2fr)',
       'minmax(0, 1.5fr)',
       'minmax(0, 1.5fr)',
+      anyPrep ? '56px' : null,
       anyBpm ? '46px' : null,
       '56px',
       '20px',
@@ -273,6 +288,10 @@
       </span>
       <OnSticks playlistId={open.id} />
       <div class="header-actions">
+        {#if anyPrep}
+          <button type="button" class="link prep-filter" class:on={prepOnly} aria-pressed={prepOnly} onclick={() => (prepOnly = !prepOnly)}
+            title="Show only the tracks that aren't gig-ready yet">Needs prep ({needsCount})</button>
+        {/if}
         {#if smart}
           <button class="link" onclick={() => (editingRule = !editingRule)}>{editingRule ? 'Close rule' : 'Edit rule'}</button>
           {#if !CLOUD}<button class="link" onclick={copyToPlaylist} title="Make an editable playlist from what this rule finds now">Copy to playlist</button>{/if}
@@ -311,6 +330,7 @@
       <span>Track</span>
       <span>Artist</span>
       <span>Release</span>
+      {#if anyPrep}<span class="center">Prep</span>{/if}
       {#if anyBpm}<span class="right">BPM</span>{/if}
       <span class="right">Length</span>
       <span></span>
@@ -326,8 +346,10 @@
         {:else}
           <EmptyState title="No tracks yet" detail="Drag tracks here, or press a on a track to add it." />
         {/if}
+      {:else if shownEntries.length === 0}
+        <EmptyState title="Every track here is ready" detail="Turn off Needs prep to see them all." />
       {:else}
-        {#each entries as entry (entry.entryId)}
+        {#each shownEntries as entry (entry.entryId)}
           {#if !entry.track}
             <!-- A track the library no longer has. Kept, greyed, from its
                  snapshot; not a .row-btn because the a / Delete keys act on
@@ -338,6 +360,7 @@
                 <span class="cell title">{entry.snapshot.title}<span class="missing-tag">missing</span></span>
                 <span class="cell artist">{entry.snapshot.artist}</span>
                 <span class="cell release">{entry.snapshot.album ?? '—'}</span>
+                {#if anyPrep}<span></span>{/if}
                 {#if anyBpm}<span class="bpm"></span>{/if}
                 <span class="dur">—</span>
                 <span></span>
@@ -392,6 +415,7 @@
               {:else}
                 <span class="cell release">{t.album ?? '—'}</span>
               {/if}
+              {#if anyPrep}<PrepMarker prep={livePrep(t)} />{/if}
               {#if anyBpm}
                 <span class="bpm">{t.bpm ? formatBpm(t.bpm.value) : ''}</span>
               {/if}
@@ -551,6 +575,8 @@
     flex-shrink: 0;
   }
   .cols .right { text-align: right; }
+  .cols .center { text-align: center; }
+  .header-actions .prep-filter.on { color: var(--text); text-decoration: underline; }
   .row { padding: 6px 14px; }
   .thumb {
     width: 52px; height: 52px; border-radius: 3px;
