@@ -85,6 +85,11 @@ assert(!prepForTracks(db, [id.unsure]).get(id.unsure)!.gridUnsure, 'confirming t
 markReady(db, { id: 'f-nopulse', fingerprint: 'fp-nopulse' });
 assert(prepForTracks(db, [id.nopulse]).get(id.nopulse)!.ready, 'marked ready');
 
+// A coloured memory cue from rekordbox shows without colour, so the first edit's copy-over is a valid Booth set.
+db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'cues', ?)`)
+	.run(id.nopulse, JSON.stringify([{ start: 4, num: -1, name: 'Out', rgb: [230, 40, 40] }]));
+assert(deckTrack(db, id.nopulse)!.cues[0].rgb === null, 'memory cues show without colour');
+
 // Rows and the deck agree.
 const rows = getTracksByIds(db, Object.values(id));
 for (const k of names) assert(JSON.stringify(rows.get(id[k])!.prep) === JSON.stringify(deckTrack(db, id[k])!.prep), `row and deck agree: ${k}`);

@@ -98,7 +98,8 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 		if (cues?.length) {
 			out.cueSource = 'rekordbox';
 			const sh = shift();
-			out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - sh, num: c.num, name: c.name ?? '', rgb: c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
+			// Memory cues carry no colour in Booth (the players draw none), so the first edit's copy-over stays a valid set.
+			out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - sh, num: c.num, name: c.name ?? '', rgb: c.num < 0 ? null : c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
 		}
 	}
 	out.prep = prepOf({

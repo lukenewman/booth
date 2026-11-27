@@ -41,9 +41,11 @@ const { validCues } = await import('../src/lib/deck/cueEdit');
 assert(validCues([{ num: 0, ms: 10, name: '', rgb: null }, { num: -1, ms: 20, name: 'x', rgb: null }]), 'a hot and a memory cue');
 assert(!validCues([{ num: 0, ms: 10, name: '', rgb: null }, { num: 0, ms: 20, name: '', rgb: null }]), 'two cues on pad A refused');
 assert(!validCues([{ num: 8, ms: 10, name: '', rgb: null }]), 'pad past H refused');
-assert(!validCues([{ num: -1, ms: -5, name: '', rgb: null }]), 'negative time refused');
+assert(validCues([{ num: 0, ms: -44.657, name: '', rgb: null }]), "rekordbox's cue a hair before zero once shifted (copied over on the first edit) is accepted");
+assert(!validCues([{ num: -1, ms: -5000, name: '', rgb: null }]), 'a time well before the track refused');
 assert(!validCues([{ num: 0, ms: 10, name: 'x'.repeat(65), rgb: null }]), 'long name refused');
-assert(!validCues([{ num: 0, ms: 10, name: '', rgb: [1, 2, 3] }]), 'colour outside the palette refused');
+assert(validCues([{ num: 0, ms: 10, name: '', rgb: [255, 55, 111] }]), "rekordbox's own colours (outside the 16) are kept on the copy-over");
+assert(!validCues([{ num: 0, ms: 10, name: '', rgb: [1, 2, 300] }]) && !validCues([{ num: 0, ms: 10, name: '', rgb: [1, 2] as never }]), 'a colour out of range refused');
 assert(!validCues([{ num: -1, ms: 10, name: '', rgb: [48, 90, 255] }]), 'memory cues have no colour');
 
 type Route = { PUT: (e: never) => Promise<Response> | Response };

@@ -125,6 +125,9 @@ assert(analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb) === 'booth:1:
 	const bback = readCues(bfiles.ext);
 	assert(bback.some((c) => c.num === 1 && c.name === 'Drop' && c.colour?.[0] === 0x2a && Math.abs(c.start * 1000 - (2000 + sh)) <= 1), 'pad B, red, named, at the shifted time in the .EXT');
 	assert(bback.length === 2 && !bback.some((c) => c.name === 'new'), "rekordbox's cues don't go out beside Booth's");
+	// rekordbox's cue at the very start, copied over a hair before zero, goes out at zero at worst.
+	saveBoothCues(db, { id: 'f1', fingerprint: null }, [{ num: 0, ms: -sh - 5, name: '', rgb: null }]);
+	assert(stickCues(db, 'f1', 't1', mp3).cues[0].start === 0, 'a cue before the start of the file goes out at zero');
 	// Every cue deleted: an empty set goes out as no cues.
 	saveBoothCues(db, { id: 'f1', fingerprint: null }, []);
 	assert(stickCues(db, 'f1', 't1', mp3).cues.length === 0, 'an empty Booth set: no cues on the stick');
