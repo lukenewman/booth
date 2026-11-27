@@ -70,7 +70,7 @@ export function gridConfidence(g: Grid, beatsMs: number[]): number {
 }
 
 /** Below this, the deck says "grid unsure". Calibrated on the 300-track sample against rekordbox (docs/CONTEXT.md, "Track deck"). */
-export const GRID_UNSURE_BELOW = 0.6; // provisional until Task 4 Step 5
+export const GRID_UNSURE_BELOW = 0.35;
 
 /**
  * Which beat of four the bar starts on: the grid position (mod 4) that most of
