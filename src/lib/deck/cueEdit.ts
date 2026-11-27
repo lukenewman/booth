@@ -1,5 +1,6 @@
-/** Booth's cues as pure data: checks here; the editing maths is added with the deck controls. */
-import type { DeckCue } from './types';
+/** Booth's cues as pure data: checks, and the deck's edits (set, add, rename, recolour, move, delete). */
+import type { DeckCue, GridSpec } from './types';
+import { nearestBeat } from './gridEdit';
 import { HOT_CUE_PALETTE } from './cuePalette';
 
 export const HOT_CUES = 8;
@@ -23,3 +24,42 @@ export function validCues(list: unknown): list is DeckCue[] {
 	}
 	return true;
 }
+export type CueRef = { num: number; ms: number };
+const SAME_SPOT_MS = 1;
+
+export const hotLetter = (num: number) => 'ABCDEFGH'[num] ?? '?';
+const isRef = (c: DeckCue, ref: CueRef) => (ref.num >= 0 ? c.num === ref.num : c.num < 0 && Math.abs(c.ms - ref.ms) < 1e-6);
+export const cueAt = (cues: DeckCue[], ref: CueRef) => cues.find((c) => isRef(c, ref));
+export const hotCue = (cues: DeckCue[], num: number) => cues.find((c) => c.num === num);
+export const memoryCues = (cues: DeckCue[]) => cues.filter((c) => c.num < 0).sort((a, b) => a.ms - b.ms);
+export const sortCues = (cues: DeckCue[]) => [...cues.filter((c) => c.num >= 0).sort((a, b) => a.num - b.num), ...memoryCues(cues)];
+
+/** Where a new or moved cue goes: the nearest beat of the shown grid, or exactly here with Shift or without a grid. */
+export function placeMs(grid: GridSpec | null, ms: number, exact: boolean): number {
+	const at = Math.max(0, ms);
+	if (exact || !grid) return at;
+	const b = nearestBeat(grid, at).ms;
+	return b < 0 ? b + 6_000_000 / grid.tempoCenti : b;
+}
+
+const memoryTaken = (cues: DeckCue[], ms: number, except?: CueRef) => cues.some((c) => c.num < 0 && Math.abs(c.ms - ms) < SAME_SPOT_MS && !(except && isRef(c, except)));
+
+export function setHot(cues: DeckCue[], num: number, ms: number): DeckCue[] {
+	const old = hotCue(cues, num);
+	return sortCues([...cues.filter((c) => c.num !== num), { num, ms, name: old?.name ?? '', rgb: old?.rgb ?? null }]);
+}
+
+export function addMemory(cues: DeckCue[], ms: number): DeckCue[] {
+	if (memoryTaken(cues, ms) || memoryCues(cues).length >= MAX_MEMORY_CUES) return cues;
+	return sortCues([...cues, { num: -1, ms, name: '', rgb: null }]);
+}
+
+const change = (cues: DeckCue[], ref: CueRef, f: (c: DeckCue) => DeckCue) => sortCues(cues.map((c) => (isRef(c, ref) ? f(c) : c)));
+
+export const renameCue = (cues: DeckCue[], ref: CueRef, name: string) => change(cues, ref, (c) => ({ ...c, name: name.trim().slice(0, MAX_CUE_NAME) }));
+export const recolourCue = (cues: DeckCue[], ref: CueRef, rgb: DeckCue['rgb']) => (ref.num < 0 ? cues : change(cues, ref, (c) => ({ ...c, rgb })));
+export function moveCue(cues: DeckCue[], ref: CueRef, ms: number): DeckCue[] {
+	if (ref.num < 0 && memoryTaken(cues, ms, ref)) return cues;
+	return change(cues, ref, (c) => ({ ...c, ms }));
+}
+export const deleteCue = (cues: DeckCue[], ref: CueRef) => cues.filter((c) => !isRef(c, ref));
