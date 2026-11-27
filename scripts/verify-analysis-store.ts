@@ -47,6 +47,19 @@ const back = loadAnalysis(db, 'f3', { waveforms: false })!;
 assert(back.startMs === 25.1 && back.confidence === 0.83, 'start and confidence stored');
 assert(Math.abs(back.shiftMs! - (25.1 + 19.6)) < 1e-9 && Math.abs(back.grid!.shiftMs - (25.1 + 19.6)) < 1e-9, 'shift worked out from the start time and format, not stored');
 
+// A DJ mix (over half an hour) is skipped before decoding: its length is recorded, nothing else.
+const { analyzeFile, MIX_MS } = await import('../src/lib/server/analysis/analyzeFile');
+const mixPath = join(dir, 'mix.mp3');
+Bun.spawnSync(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', String(MIX_MS / 1000 + 60), '-b:a', '8k', mixPath]);
+const t0 = performance.now();
+const mix = await analyzeFile(mixPath, null);
+assert(mix.status === 'mix' && Math.abs(mix.durationMs - (MIX_MS + 60_000)) < 1000 && mix.grid === null && mix.waveforms === null, `a ${(MIX_MS + 60_000) / 60_000}-minute file is a mix`);
+assert(performance.now() - t0 < 2000, 'and is not decoded');
+db.prepare(`INSERT INTO audio_file (id, path, size, mtime_ms) VALUES ('f4', ?, 400, 8)`).run(mixPath);
+saveAnalysis(db, 'f4', { size: 400, mtimeMs: 8 }, mix, waveformPath('f4') + '.tmp');
+const mixRow = loadAnalysis(db, 'f4')!;
+assert(mixRow.status === 'mix' && mixRow.durationMs === mix.durationMs && mixRow.waveforms === null, 'a mix is stored with its length, no waveform');
+
 db.prepare(`DELETE FROM audio_file WHERE id = 'f1'`).run();
 assert(loadAnalysis(db, 'f1') === null, 'analysis goes with its file row');
 if (failures) process.exit(1);

@@ -38,6 +38,7 @@
           case 'pending': return 'Analysing…';
           case 'no_pulse': return 'No steady beat: waveform only';
           case 'no_grid': return 'No beat grid on this Mac (needs Apple Silicon)';
+          case 'mix': return 'DJ mix: not analysed';
           case 'failed': return "Couldn't analyse this file";
           case 'missing': return 'File not found';
           case 'no_file': return 'No audio file for this track';

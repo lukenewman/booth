@@ -22,7 +22,7 @@ export function waveformPath(fileId: string): string {
 	return join(analysisDir(), `${fileId}.wave`);
 }
 
-export type AnalysisStatus = 'ok' | 'no_pulse' | 'no_grid' | 'failed';
+export type AnalysisStatus = 'ok' | 'no_pulse' | 'no_grid' | 'mix' | 'failed';
 
 export interface StoredAnalysis {
 	fileId: string;

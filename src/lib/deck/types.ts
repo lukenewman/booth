@@ -24,7 +24,7 @@ export interface DeckCue {
 	rgb: [number, number, number] | null;
 }
 
-export type DeckStatus = 'ok' | 'no_pulse' | 'no_grid' | 'failed' | 'pending' | 'missing' | 'no_file';
+export type DeckStatus = 'ok' | 'no_pulse' | 'no_grid' | 'mix' | 'failed' | 'pending' | 'missing' | 'no_file';
 
 export interface DeckTrack {
 	trackId: string;

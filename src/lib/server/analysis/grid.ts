@@ -161,6 +161,12 @@ export function probeStartMs(path: string): number {
 	return (Number(probe.stdout.toString().trim().replace(/,$/, '')) || 0) * 1000;
 }
 
+/** The file's length as ffprobe reads it from the container, without decoding; 0 when it can't tell. */
+export function probeDurationMs(path: string): number {
+	const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]);
+	return (Number(probe.stdout.toString().trim()) || 0) * 1000;
+}
+
 /**
  * rekordbox's clock runs later than the decoded audio by the encoder delay
  * (rekordbox evidently keeps it) plus what was left over against rekordbox's

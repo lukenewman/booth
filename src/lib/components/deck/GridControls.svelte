@@ -15,6 +15,7 @@
       case 'missing': return 'File not found';
       case 'pending': return 'Analysing…';
       case 'no_file': return 'No audio file for this track';
+      case 'mix': return 'DJ mix: not analysed';
       case 'failed': return "Couldn't analyse this file";
       default: return 'No waveform yet';
     }

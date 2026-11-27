@@ -5,7 +5,7 @@
  */
 import { decodeWhole } from './decode';
 import { BEAT_RATE, logMelSpectrogram, pickBeats, trackLogits, type BeatModel } from './beats';
-import { fitGrid, gridConfidence, probeStartMs, shiftFromStart, storedBpm, storedGrid, type StoredGrid } from './grid';
+import { fitGrid, gridConfidence, probeDurationMs, probeStartMs, shiftFromStart, storedBpm, storedGrid, type StoredGrid } from './grid';
 import { waveforms, type Waveforms } from './waveform';
 
 /**
@@ -14,11 +14,18 @@ import { waveforms, type Waveforms } from './waveform';
  */
 export const ANALYSIS_VERSION = 2;
 
+/**
+ * Longer than this, a file is a DJ mix: skipped before decoding. Decoding a
+ * multi-hour mix whole runs the worker out of memory, and a mix has no one
+ * grid. Luke's longest track is 20 minutes, his shortest mix 47.
+ */
+export const MIX_MS = 30 * 60_000;
+
 /** Below this share of beats on the fitted grid there's no steady pulse to grid. */
 const MIN_INLIERS = 0.5;
 
 export interface FileAnalysis {
-	status: 'ok' | 'no_pulse' | 'no_grid';
+	status: 'ok' | 'no_pulse' | 'no_grid' | 'mix';
 	durationMs: number;
 	grid: StoredGrid | null;
 	bpm: number | null;
@@ -26,10 +33,13 @@ export interface FileAnalysis {
 	startMs: number;
 	/** How well the tracker's beats fit the fitted grid, 0–1; null when there was no tracker. */
 	confidence: number | null;
-	waveforms: Waveforms;
+	/** Null for a mix. */
+	waveforms: Waveforms | null;
 }
 
 export async function analyzeFile(path: string, model: BeatModel | null): Promise<FileAnalysis> {
+	const probedMs = probeDurationMs(path);
+	if (probedMs > MIX_MS) return { status: 'mix', durationMs: Math.round(probedMs), grid: null, bpm: null, startMs: probeStartMs(path), confidence: null, waveforms: null };
 	const samples = await decodeWhole(path, BEAT_RATE);
 	const durationMs = Math.round((samples.length / BEAT_RATE) * 1000);
 	const w = waveforms(samples, BEAT_RATE);

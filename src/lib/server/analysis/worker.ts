@@ -33,7 +33,7 @@ for await (const line of console) {
 	}
 	try {
 		const a = await analyzeFile(job.path, model);
-		await Bun.write(`${job.wavePath}.tmp`, encodeWaveforms(a.waveforms));
+		if (a.waveforms) await Bun.write(`${job.wavePath}.tmp`, encodeWaveforms(a.waveforms));
 		const { waveforms: _, ...rest } = a;
 		send({ fileId: job.fileId, ok: true, analysis: rest });
 	} catch (e) {
