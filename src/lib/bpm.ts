@@ -7,7 +7,7 @@
 import { pitchToRate, type PitchRange } from './pitch';
 
 /** Where a BPM reading came from. Mirrors the server resolver's providers. */
-export type BpmProvider = 'booth' | 'rekordbox' | 'analysis' | 'tag' | 'tapped';
+export type BpmProvider = 'edit' | 'booth' | 'rekordbox' | 'analysis' | 'tag' | 'tapped';
 
 export interface ResolvedBpm {
   value: number;
@@ -44,6 +44,8 @@ export function formatBpmRange(base: number, range: PitchRange): string {
 /** Human label for provenance, shown where there is room to explain a number. */
 export function bpmProviderLabel(provider: BpmProvider): string {
   switch (provider) {
+    case 'edit':
+      return 'from your grid';
     case 'booth':
       return "from Booth's analysis";
     case 'rekordbox':

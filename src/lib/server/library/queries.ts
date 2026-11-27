@@ -56,7 +56,7 @@ import { countStarredByRelease } from './annotations';
 import { genreWhere, stylesByRelease } from '../genres/filter';
 import type { GenreFilter } from '$lib/genreFilter';
 import type { GenreOrigin } from '../genres/resolve';
-import { resolveBpm, resolveBpmForTracks, tappedBpmFacets, type ResolvedBpm } from './bpm';
+import { resolveBpmForTracks, type ResolvedBpm } from './bpm';
 
 export function getMembershipExternalIds(
   db: Database,
@@ -601,7 +601,7 @@ export function getTrackDetail(
     sources,
     facets,
     release,
-    bpm: resolveBpm([...facets, ...tappedBpmFacets(track.tapped_bpm)]),
+    bpm: resolveBpmForTracks(db, [track.id]).get(track.id) ?? null,
   };
 }
 

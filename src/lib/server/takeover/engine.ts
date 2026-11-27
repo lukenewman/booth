@@ -5,7 +5,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { ulid } from 'ulid';
 import { remapFindingFiles } from '../library/findings';
 import { withLibraryLock } from '../library/lock';
-import { resolveBpm, tappedBpmFacets } from '../library/bpm';
+import { resolveBpmForTracks } from '../library/bpm';
 import { WRITABLE } from '../library/migration';
 import type { BoothTrackFacts } from '../library/tag_schema';
 import type { FileTags } from '../library/tags';
@@ -120,11 +120,9 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     : file.copy_of ? parsed(file.originalTags)?.comment || undefined
     : file.ownership === 'booth' ? parsed(file.tags)?.booth?.ORIGINAL_COMMENT || undefined
     : parsed(file.tags)?.comment || undefined;
-  // The tempo Booth shows (rekordbox, then analysis, then the tag, then a
-  // tap): the file says what Booth says.
-  const tapped = db.prepare(`SELECT tapped_bpm FROM track WHERE id = ?`).get(trackId) as { tapped_bpm: number | null } | null;
-  const facetRows = db.prepare(`SELECT source, key, value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ?`).all(trackId) as { source: string; key: string; value: string }[];
-  const shown = resolveBpm([...facetRows, ...tappedBpmFacets(tapped?.tapped_bpm)]);
+  // The tempo Booth shows (your grid, then the analysis setting's order, then
+  // the tag, then a tap): the file says what Booth says.
+  const shown = resolveBpmForTracks(db, [trackId]).get(trackId) ?? null;
   return {
     names: {
       title: t.title,

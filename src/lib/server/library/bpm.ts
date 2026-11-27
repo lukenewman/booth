@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { BpmProvider, ResolvedBpm } from '$lib/bpm';
+import { gridEditsFor, playingFiles } from '../grid/edits';
 
 export type { BpmProvider, ResolvedBpm };
 
@@ -33,11 +34,16 @@ const BOOTH_SOURCE = 'booth';
 /** Pseudo-source for Booth's own analysis (file_analysis), presented to the resolver as a facet row. */
 const BOOTH_ANALYSIS_SOURCE = 'booth-analysis';
 
+/** Pseudo-source for your fix to the track's grid, per audio file: above everything, under either setting. */
+const GRID_EDIT_SOURCE = 'booth-grid';
+
 /** Whose analysis leads: the library-wide setting (BOO-116). */
 export type AnalysisSource = 'booth' | 'rekordbox';
 
 /**
  * Which opinion wins, best first.
+ *
+ * Your grid edit first: it's what the deck draws and the stick carries.
  *
  * Booth's beat tracker leads by default (BOO-116): it was within 0.1 BPM of
  * rekordbox on 77% of tracks, won a blind listening test 9–1 where they
@@ -57,6 +63,7 @@ function precedence(source: AnalysisSource): { provider: BpmProvider; source: st
   const booth = { provider: 'booth' as const, source: BOOTH_ANALYSIS_SOURCE, key: BPM_KEY_TAG };
   const rekordbox = { provider: 'rekordbox' as const, source: 'rekordbox', key: BPM_KEY_TAG };
   return [
+    { provider: 'edit', source: GRID_EDIT_SOURCE, key: BPM_KEY_TAG },
     ...(source === 'rekordbox' ? [rekordbox, booth] : [booth, rekordbox]),
     { provider: 'analysis', source: 'local', key: BPM_KEY_ANALYZED },
     { provider: 'tag', source: 'local', key: BPM_KEY_TAG },
@@ -163,25 +170,29 @@ export function resolveBpmForTracks(
     byTrack.set(t.id, list);
   }
 
-  // Booth's own analysis, through each track's local file. Guarded: a Booth
-  // Cloud snapshot from an older desktop has no analysis table.
+  // Booth's analysis and your grid edit, through the file each track plays (the
+  // deck's file). Guarded: a Booth Cloud snapshot from an older desktop has no
+  // analysis table.
+  const push = (trackId: string, source: string, value: number) => {
+    const list = byTrack.get(trackId) ?? [];
+    list.push({ source, key: BPM_KEY_TAG, value: String(value) });
+    byTrack.set(trackId, list);
+  };
+  const files = playingFiles(db, trackIds);
+  const byFile = new Map<string, string[]>(); // file id → track ids (one file can back several tracks)
+  for (const [t, f] of files) byFile.set(f.id, [...(byFile.get(f.id) ?? []), t]);
   try {
-    const analysed = db
-      .prepare(
-        `SELECT sl.entity_id AS id, a.bpm FROM source_link sl
-           JOIN file_analysis a ON a.file_id = sl.external_id
-          WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND a.status = 'ok' AND a.bpm IS NOT NULL
-            AND sl.entity_id IN (${trackIds.map(() => '?').join(',')})`,
-      )
-      .all(...trackIds) as { id: string; bpm: number }[];
-    for (const a of analysed) {
-      const list = byTrack.get(a.id) ?? [];
-      list.push({ source: BOOTH_ANALYSIS_SOURCE, key: BPM_KEY_TAG, value: String(a.bpm) });
-      byTrack.set(a.id, list);
+    const ids = [...byFile.keys()];
+    if (ids.length) {
+      const analysed = db
+        .prepare(`SELECT file_id, bpm FROM file_analysis WHERE status = 'ok' AND bpm IS NOT NULL AND file_id IN (${ids.map(() => '?').join(',')})`)
+        .all(...ids) as { file_id: string; bpm: number }[];
+      for (const a of analysed) for (const t of byFile.get(a.file_id) ?? []) push(t, BOOTH_ANALYSIS_SOURCE, a.bpm);
     }
   } catch {
     // No analysis table: the other opinions stand.
   }
+  for (const [fileId, e] of gridEditsFor(db, [...files.values()])) for (const t of byFile.get(fileId) ?? []) push(t, GRID_EDIT_SOURCE, e.tempoCenti / 100);
 
   for (const [trackId, facets] of byTrack) {
     const resolved = resolveBpm(facets);

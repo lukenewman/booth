@@ -3,6 +3,7 @@
 // connected behaves as 'booth' so BPM never goes blank.
 import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
+import { saveGridEdit } from '../src/lib/server/grid/edits';
 import { analysisSourceFrom, resolveBpm, resolveBpmForTracks, setBpmSource } from '../src/lib/server/library/bpm';
 
 let failures = 0;
@@ -41,6 +42,22 @@ assert(resolveBpmForTracks(db, ['t1']).get('t1')?.provider === 'rekordbox', 'fro
 db.prepare(`UPDATE file_analysis SET status = 'no_pulse', bpm = NULL`).run();
 setBpmSource('booth');
 assert(resolveBpmForTracks(db, ['t1']).get('t1')?.provider === 'rekordbox', "a pulseless analysis doesn't hide rekordbox's tempo");
+// Your grid edit leads under either setting: it's what the deck draws and the stick carries.
+saveGridEdit(db, { id: 'f1', fingerprint: null }, { tempoCenti: 12345, firstBeatMs: 0, firstBeatInBar: 1 }, 'edited', 'booth');
+for (const src of ['booth', 'rekordbox'] as const) {
+	setBpmSource(src);
+	const e = resolveBpmForTracks(db, ['t1']).get('t1');
+	assert(e?.value === 123.45 && e.provider === 'edit', `edit leads under ${src}`);
+}
+setBpmSource('booth');
+
+// After a takeover the track streams a managed copy with its own analysis: the shown tempo is that file's, as in the deck.
+db.prepare(`INSERT INTO audio_file (id, path) VALUES ('f2', '/booth/song.mp3')`).run();
+db.prepare(`INSERT INTO file_analysis (file_id, version, status, bpm) VALUES ('f2', 1, 'ok', 99.99)`).run();
+db.prepare(`INSERT INTO match_key (entity_kind, entity_id, key_type, key_value) VALUES ('track', 't1', 'file_path', '/booth/song.mp3')`).run();
+const tk = resolveBpmForTracks(db, ['t1']).get('t1');
+assert(tk?.value === 99.99 && tk.provider === 'booth', `reads the file playback streams (got ${JSON.stringify(tk)})`);
+
 // A database without the analysis table (an older snapshot on Booth Cloud) still resolves.
 const old = new Database(':memory:');
 runMigrations(old);
