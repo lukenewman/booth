@@ -3,6 +3,7 @@
  * library's rekordbox analysis and all a CDJ uses. Built by fitting the beats a
  * tracker reports, so a missed or doubled beat doesn't bend the grid.
  */
+import type { GridSpec } from '../../deck/types';
 
 export interface Grid {
 	periodMs: number;
@@ -175,4 +176,13 @@ export function shiftFromStart(startMs: number, path: string): number {
 
 export function rekordboxShiftMs(path: string): number {
 	return shiftFromStart(probeStartMs(path), path);
+}
+
+/**
+ * A grid edit as a StoredGrid, so `beatsFromStored` writes it: the edit's
+ * tempo is already whole hundredths, so the mid-track pin changes nothing and
+ * every beat is the edit's own, plus `shiftMs` onto rekordbox's clock.
+ */
+export function storedFromSpec(s: GridSpec, shiftMs: number): StoredGrid {
+	return { periodMs: 6_000_000 / s.tempoCenti, offsetMs: s.firstBeatMs, barPhase: (5 - s.firstBeatInBar) % 4, shiftMs };
 }

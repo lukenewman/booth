@@ -74,4 +74,26 @@ if (process.env.KEEP_ANLZ) {
 	writeFileSync(join(process.env.KEEP_ANLZ, 'cued.DAT'), cued.dat);
 	writeFileSync(join(process.env.KEEP_ANLZ, 'cued.EXT'), cued.ext);
 }
+// Your grid edit replaces Booth's grid on the stick, shifted onto rekordbox's clock there and only there.
+const { saveGridEdit } = await import('../src/lib/server/grid/edits');
+const { loadAnalysis } = await import('../src/lib/server/analysis/store');
+db.prepare(`UPDATE file_analysis SET start_ms = 25 WHERE file_id = 'f1'`).run();
+const keyBefore = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+const spec = { tempoCenti: 12400, firstBeatMs: 200, firstBeatInBar: 2 };
+saveGridEdit(db, { id: 'f1', fingerprint: null }, spec, 'edited', 'booth');
+const editKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+assert(editKey !== keyBefore && editKey.includes(':grid:'), 'an edit changes the analysis key');
+const edited = analysisFiles(db, { ...(planned as object), analysisKey: editKey } as never, copied, rb)!;
+const beats = readBeatGrid(edited.dat)!.beats;
+const shift = loadAnalysis(db, 'f1', { waveforms: false })!.shiftMs!;
+assert(Math.abs(shift - (25 + 19.6)) < 1e-9, 'shift from the stored start time');
+assert(beats[0].tempoCenti === 12400 && Math.abs(beats[0].timeMs - (200 + shift)) <= 1 && beats[0].beatInBar === 2, `stick grid is the edit plus the shift (${beats[0].timeMs} vs ${(200 + shift).toFixed(1)})`);
+assert(edited.tempoCenti === 12400, 'tempo for the cue writer is the edit’s');
+
+// A corrected shift (BOO-153) changes the key and moves the stick grid by the change, while the edit row is untouched.
+db.prepare(`UPDATE file_analysis SET start_ms = 30 WHERE file_id = 'f1'`).run();
+const shiftedKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
+assert(shiftedKey !== editKey, 'a new shift changes the key');
+const moved = readBeatGrid(analysisFiles(db, { ...(planned as object), analysisKey: shiftedKey } as never, copied, rb)!.dat)!.beats;
+assert(Math.abs(moved[0].timeMs - beats[0].timeMs - 5) <= 1, `stick grid moved by the shift change only (${moved[0].timeMs - beats[0].timeMs})`);
 if (failures) process.exit(1);

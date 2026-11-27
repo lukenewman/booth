@@ -5,16 +5,19 @@
  * tracks it has analysed (copied with the path rewritten, so hand-fixed grids
  * survive). A track with neither goes on without analysis and the player
  * analyses it itself. Either way the track carries the hot and memory cues
- * rekordbox's collection export gave it.
+ * rekordbox's collection export gave it. Your grid edit, where there is one,
+ * replaces whichever grid would have gone (Booth's or rekordbox's), shifted
+ * onto rekordbox's clock here and only here.
  */
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { loadAnalysis } from '../analysis/store';
-import { beatsFromStored } from '../analysis/grid';
+import { beatsFromStored, rekordboxShiftMs, storedFromSpec } from '../analysis/grid';
+import { gridEditFor, type StoredGridEdit } from '../grid/edits';
 import { buildAnalysisFiles } from '../cdj/anlzBuild';
-import { withPath, type LocalAnalysis } from '../cdj/anlz';
+import { withBeatGrid, withPath, type LocalAnalysis } from '../cdj/anlz';
 import { vbrIndex } from '../cdj/vbr';
 import { withCues, type Cue } from '../cdj/cues';
 import { mp3Frames, seekHint } from '../cdj/mp3';
@@ -42,13 +45,32 @@ export function cuesFor(db: Database, trackId: string): Cue[] {
 	}
 }
 
+/** The file's shift onto rekordbox's clock: from its stored start time, else probed. */
+function shiftOf(db: Database, fileId: string, path: string): number {
+	return loadAnalysis(db, fileId, { waveforms: false })?.shiftMs ?? rekordboxShiftMs(path);
+}
+
+function editOf(db: Database, fileId: string): StoredGridEdit | null {
+	const f = db.prepare(`SELECT id, fingerprint FROM audio_file WHERE id = ?`).get(fileId) as { id: string; fingerprint: string | null } | null;
+	return f ? gridEditFor(db, f) : null;
+}
+
+const gridKey = (e: StoredGridEdit, shift: number) =>
+	createHash('sha1').update(JSON.stringify([e.tempoCenti, e.firstBeatMs, e.firstBeatInBar, shift.toFixed(1)])).digest('hex').slice(0, 12);
+
 /**
  * Which analysis a track should carry; a different key on the next sync means rewrite its analysis.
  * Cues add a hash of themselves, so editing them in rekordbox rewrites the files; a track
- * without cues keeps the key it had before cues were carried.
+ * without cues keeps the key it had before cues were carried. A grid edit adds a hash
+ * of itself and the shift it's written with, so editing it, or correcting the shift,
+ * rewrites the files.
  */
 export function analysisKeyFor(db: Database, fileId: string, trackId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
-	const base = baseAnalysisKey(db, fileId, path, durationMs, rbIndex);
+	let base = baseAnalysisKey(db, fileId, path, durationMs, rbIndex);
+	if (base !== 'none') {
+		const e = editOf(db, fileId);
+		if (e) base += `:grid:${gridKey(e, shiftOf(db, fileId, path))}`;
+	}
 	const cues = cuesFor(db, trackId);
 	if (base === 'none' || !cues.length) return base;
 	return `${base}:cues:${createHash('sha1').update(JSON.stringify(cues)).digest('hex').slice(0, 12)}`;
@@ -62,7 +84,7 @@ function baseAnalysisKey(db: Database, fileId: string, path: string, durationMs:
 	const row = db.prepare(`SELECT version, analysed_at, has_waveform FROM file_analysis WHERE file_id = ? AND status IN ('ok', 'no_pulse', 'no_grid')`).get(fileId) as
 		| { version: number; analysed_at: string; has_waveform: number }
 		| null;
-	return row?.has_waveform ? `booth:${row.version}:${row.analysed_at}` : 'none';
+	return row?.has_waveform ? `booth:${row.version}:${row.analysed_at}:s${shiftOf(db, fileId, path).toFixed(1)}` : 'none';
 }
 
 /** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy. */
@@ -108,17 +130,26 @@ export function analysisFiles(
 	stickFile: string,
 	rbIndex: Map<string, LocalAnalysis[]>,
 ): { dat: Uint8Array; ext: Uint8Array; tempoCenti: number } | null {
+	const e = t.analysisKey.includes(':grid:') ? editOf(db, t.fileId) : null;
+	const editBeats = (e: StoredGridEdit, durationMs: number) => beatsFromStored(storedFromSpec(e, shiftOf(db, t.fileId, t.desired.path)), durationMs);
 	if (t.analysisKey.startsWith('rekordbox:')) {
 		const rb = rekordboxFor(t.desired.path, t.desired.durationMs, rbIndex);
 		if (rb) {
-			const dat = withPath(readFileSync(join(rb.dir, 'ANLZ0000.DAT')), t.usbPath);
-			const ext = withPath(readFileSync(join(rb.dir, 'ANLZ0000.EXT')), t.usbPath);
+			let dat = withPath(readFileSync(join(rb.dir, 'ANLZ0000.DAT')), t.usbPath);
+			let ext = withPath(readFileSync(join(rb.dir, 'ANLZ0000.EXT')), t.usbPath);
+			if (e) {
+				const beats = editBeats(e, t.desired.durationMs ?? rb.grid?.beats.at(-1)?.timeMs ?? 0);
+				dat = withBeatGrid(dat, beats);
+				ext = withBeatGrid(ext, beats);
+				return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: e.tempoCenti });
+			}
 			return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: rb.grid?.beats[0]?.tempoCenti ?? 0 });
 		}
 	}
 	const a = loadAnalysis(db, t.fileId);
 	if (!a?.waveforms) return null;
-	const beats = a.grid ? beatsFromStored(a.grid, a.durationMs ?? t.desired.durationMs ?? 0) : [];
+	const durationMs = a.durationMs ?? t.desired.durationMs ?? 0;
+	const beats = e ? editBeats(e, durationMs) : a.grid ? beatsFromStored(a.grid, durationMs) : [];
 	const { dat, ext } = buildAnalysisFiles({ usbPath: t.usbPath, beats, waveforms: a.waveforms, vbr: vbrIndex(stickFile) });
 	return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: beats[0]?.tempoCenti ?? 0 });
 }
