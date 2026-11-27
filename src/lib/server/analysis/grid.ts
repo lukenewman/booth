@@ -61,6 +61,16 @@ export function fitGrid(beats: number[]): Grid | null {
 	return { periodMs: period, offsetMs: offset, inliers: used.length / beats.length };
 }
 
+/** How well a tracker's beats fit a fitted (unfolded) grid: the share within 25 ms of a grid line. beat_this works in 20 ms frames. */
+export function gridConfidence(g: Grid, beatsMs: number[]): number {
+	if (!beatsMs.length) return 0;
+	const on = beatsMs.filter((b) => Math.abs(b - (g.offsetMs + Math.round((b - g.offsetMs) / g.periodMs) * g.periodMs)) <= 25).length;
+	return on / beatsMs.length;
+}
+
+/** Below this, the deck says "grid unsure". Calibrated on the 300-track sample against rekordbox (docs/CONTEXT.md, "Track deck"). */
+export const GRID_UNSURE_BELOW = 0.6; // provisional until Task 4 Step 5
+
 /**
  * Which beat of four the bar starts on: the grid position (mod 4) that most of
  * the tracker's downbeats land on. 0 when there are no downbeats to go on.
