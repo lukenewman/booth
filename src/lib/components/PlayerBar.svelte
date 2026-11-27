@@ -3,7 +3,7 @@
   import StarButton from './StarButton.svelte';
   import { PREV_RESTART_THRESHOLD_S } from '$lib/queue';
   import { formatPitch } from '$lib/pitch';
-  import { formatBpm, formatBpmRange, pitchedBpm } from '$lib/bpm';
+  import { bpmProviderLabel, formatBpm, formatBpmRange, pitchedBpm } from '$lib/bpm';
   import { untrack } from 'svelte';
   import { deck } from '$lib/stores/deck.svelte';
   import WaveCanvas from './deck/WaveCanvas.svelte';
@@ -41,7 +41,10 @@
 
   // Resting tempo. Absent for most tracks until more BPM sources land, so every
   // readout below is gated on it rather than rendering a dash.
-  const baseBpm = $derived(player.nowPlaying?.bpm?.value ?? null);
+  // The deck's grid when it's for the playing track, so an edit shows here at once.
+  const deckGrid = $derived(deck.track && deck.track.trackId === player.nowPlaying?.trackId ? deck.track.grid : null);
+  const baseBpm = $derived(deckGrid?.bpm ?? player.nowPlaying?.bpm?.value ?? null);
+  const bpmFrom = $derived(deckGrid?.source === 'edit' ? 'from your grid' : deckGrid ? (deckGrid.source === 'booth' ? "from Booth's analysis" : 'from rekordbox') : player.nowPlaying?.bpm ? bpmProviderLabel(player.nowPlaying.bpm.provider) : 'estimated');
   const liveBpm = $derived(baseBpm === null ? null : pitchedBpm(baseBpm, player.pitchPercent));
 
   // Deck data follows what's loaded. A chosen file plays via /api/stream/file/<id>.
@@ -141,7 +144,7 @@
       {#if baseBpm !== null && liveBpm !== null}
         <!-- Live tempo on top, because that is the number being mixed against;
              the resting value and the range the fader can reach sit under it. -->
-        <div class="bpm" title="{formatBpm(baseBpm)} BPM {player.nowPlaying?.bpm?.provider === 'tag' ? 'from file tag' : player.nowPlaying?.bpm?.provider === 'rekordbox' ? 'from rekordbox' : player.nowPlaying?.bpm?.provider === 'booth' ? "from Booth's analysis" : 'estimated'}">
+        <div class="bpm" title="{formatBpm(baseBpm)} BPM {bpmFrom}">
           <span class="bpm-live" class:pitched={player.pitchPercent !== 0}>{formatBpm(Math.round(liveBpm * 10) / 10)}</span>
           <span class="bpm-sub">
             {formatBpm(baseBpm)} · {formatBpmRange(baseBpm, player.pitchRange)}

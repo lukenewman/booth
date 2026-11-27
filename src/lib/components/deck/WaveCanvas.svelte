@@ -34,6 +34,9 @@
   let dragging = $state(false);
   /** Where an overview drag would seek to; shown as the playhead, sought on release (each seek is a new range request). */
   let dragMs = $state<number | null>(null);
+  /** Scroll mode: the pointer's last x while dragging the grid. */
+  let lastX = 0;
+  const gridDraggable = $derived(mode === 'scroll' && deck.canEdit && !!track?.grid);
 
   // Read once from the CSS custom properties in app.css.
   let colours = { blue: '#2f7cf6', white: '#cfe3ff', shade: 'rgba(0,0,0,.45)', beat: 'rgba(255,255,255,.18)', bar: 'rgba(255,80,80,.8)', playhead: '#fff' };
@@ -220,10 +223,15 @@
 
   function onPointerDown(e: PointerEvent) {
     if (mode === 'scroll') {
-      // A cue flag jumps there; anywhere else does nothing yet (dragging nudges the grid in milestone 2).
+      // A cue flag jumps there; anywhere else drags the grid, which follows the pointer.
       const x = e.clientX - canvas.getBoundingClientRect().left;
       const hit = flags.find((f) => Math.abs(f.x - x) <= 7);
       if (hit) onSeek?.(hit.ms);
+      else if (gridDraggable) {
+        canvas.setPointerCapture(e.pointerId);
+        dragging = true;
+        lastX = x;
+      }
       return;
     }
     if (!onSeek) return;
@@ -232,10 +240,19 @@
     dragMs = msAt(e);
   }
   function onPointerMove(e: PointerEvent) {
-    if (dragging) dragMs = msAt(e);
+    if (!dragging) return;
+    if (mode === 'scroll') {
+      const x = e.clientX - canvas.getBoundingClientRect().left;
+      if (x !== lastX && width) deck.nudge(((x - lastX) / width) * spanMs, true);
+      lastX = x;
+    } else dragMs = msAt(e);
   }
   function onPointerUp(e: PointerEvent) {
     if (!dragging) return;
+    if (mode === 'scroll') {
+      dragging = false;
+      return;
+    }
     const ms = msAt(e);
     if (ms !== null) onSeek?.(ms);
     dragging = false;
@@ -249,6 +266,7 @@
     style:width="{width}px"
     style:height="{heightPx}px"
     class:seekable={mode === 'overview' && !!onSeek}
+    class:draggable={gridDraggable}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
@@ -261,4 +279,5 @@
   .wave { width: 100%; position: relative; }
   canvas { display: block; }
   .seekable { cursor: pointer; }
+  .draggable { cursor: ew-resize; }
 </style>

@@ -38,6 +38,8 @@ export interface KeyboardActions {
   toggleDeck: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
+  /** Nudge the open deck's grid by this many ms. */
+  nudgeGrid: (ms: number) => void;
 }
 
 export interface KeyboardGuards {
@@ -140,6 +142,11 @@ export function installKeyboard(actions: KeyboardActions, guards: KeyboardGuards
     if (e.key === 'd' || e.key === 'D')                     { e.preventDefault(); actions.toggleDeck();     return; }
     if (e.key === '+' || e.key === '=')                     { e.preventDefault(); actions.zoomIn();         return; }
     if (e.key === '-')                                      { e.preventDefault(); actions.zoomOut();        return; }
+    if (e.key === ',' || e.key === '.' || e.key === '<' || e.key === '>') {
+      e.preventDefault();
+      actions.nudgeGrid(e.key === ',' ? -1 : e.key === '.' ? 1 : e.key === '<' ? -10 : 10);
+      return;
+    }
     if (e.key === '?')                                      { e.preventDefault(); actions.toggleShortcuts(); return; }
   }
 

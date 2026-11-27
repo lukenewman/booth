@@ -8,6 +8,7 @@
   import { player } from '$lib/stores/player.svelte';
   import { deck } from '$lib/stores/deck.svelte';
   import WaveCanvas from './WaveCanvas.svelte';
+  import GridControls from './GridControls.svelte';
 
   const DECK_H = '236px';
 
@@ -20,22 +21,32 @@
   });
 
   const t = $derived(deck.track);
-  const status = $derived.by(() => {
-    if (!t) return 'Loading…';
-    switch (t.status) {
-      case 'ok': {
-        if (!t.grid) return 'No beat grid';
-        const parts = [`${t.grid.bpm.toFixed(2)} BPM · ${t.grid.source === 'booth' ? "Booth's" : "rekordbox's"} grid`];
-        if (t.cueSource === 'rekordbox') parts.push(`${t.cues.length} ${t.cues.length === 1 ? 'cue' : 'cues'} from rekordbox`);
-        return parts.join(' · ');
-      }
-      case 'pending': return 'Analysing…';
-      case 'no_pulse': return 'No steady beat: waveform only';
-      case 'no_grid': return 'No beat grid on this Mac (needs Apple Silicon)';
-      case 'failed': return "Couldn't analyse this file";
-      case 'missing': return 'File not found';
-      case 'no_file': return 'No audio file for this track';
+  /** The status line, as parts; "grid unsure" is a flag, drawn in the warning colour. */
+  const status = $derived.by((): { text: string; unsure?: boolean }[] => {
+    if (!t) return [{ text: 'Loading…' }];
+    const parts: { text: string; unsure?: boolean }[] = [];
+    if (t.grid && (t.status === 'ok' || t.status === 'no_pulse' || t.status === 'no_grid')) {
+      const whose = t.grid.source === 'edit'
+        ? t.edit === 'confirmed' ? `confirmed ${t.base?.source === 'rekordbox' ? "rekordbox's" : "Booth's"} grid` : 'your grid'
+        : t.grid.source === 'booth' ? "Booth's grid" : "rekordbox's grid";
+      parts.push({ text: `${t.grid.bpm.toFixed(2)} BPM · ${whose}` });
+      if (t.gridUnsure) parts.push({ text: 'grid unsure', unsure: true });
+    } else {
+      parts.push({ text: (() => {
+        switch (t.status) {
+          case 'ok': return 'No beat grid';
+          case 'pending': return 'Analysing…';
+          case 'no_pulse': return 'No steady beat: waveform only';
+          case 'no_grid': return 'No beat grid on this Mac (needs Apple Silicon)';
+          case 'failed': return "Couldn't analyse this file";
+          case 'missing': return 'File not found';
+          case 'no_file': return 'No audio file for this track';
+        }
+      })() });
     }
+    if (t.cueSource === 'rekordbox') parts.push({ text: `${t.cues.length} ${t.cues.length === 1 ? 'cue' : 'cues'} from rekordbox` });
+    if (deck.saveError) parts.push({ text: "couldn't save", unsure: true });
+    return parts;
   });
 
   // Walking a list with ↑/↓ moves focus between rows; the open deck loads the
@@ -81,7 +92,7 @@
         <span class="title">{player.nowPlaying.title}</span>
         <span class="artist">{player.nowPlaying.artist}</span>
       </div>
-      <span class="status" class:busy={t?.status === 'pending'} data-status={t?.status ?? 'loading'}>{status}</span>
+      <span class="status" class:busy={t?.status === 'pending'} data-status={t?.status ?? 'loading'}>{#each status as p, i}{#if i} · {/if}{#if p.unsure}<span data-unsure>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
       <button class="close" type="button" onclick={() => deck.toggle()} aria-label="Close deck" title="Close deck (D)">⌄</button>
     </header>
     <WaveCanvas mode="scroll" wave={deck.wave} track={t} heightPx={120} spanMs={deck.spanMs} onSeek={seek} />
@@ -92,7 +103,7 @@
         <span class="zoom-value">{zoomLabel}</span>
         <button type="button" onclick={() => deck.zoomIn()} aria-label="Zoom in">+</button>
       </div>
-      <span class="hint">+ − zoom · D close · space play</span>
+      <GridControls />
     </footer>
   </section>
 {/if}
@@ -146,7 +157,7 @@
   footer {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 12px;
     font-size: 11px;
     color: var(--text-subtle);
   }
@@ -163,5 +174,5 @@
   }
   .zoom button:hover { color: var(--text); }
   .zoom-value { font-family: var(--font-mono); min-width: 44px; text-align: center; color: var(--text-muted); }
-  .hint { font-family: var(--font-mono); }
+  [data-unsure] { color: var(--warn); }
 </style>

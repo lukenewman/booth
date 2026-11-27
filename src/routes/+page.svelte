@@ -192,6 +192,8 @@
           if (back) { back.click(); return; }
         },
         undoLast: async () => {
+          // The open deck's grid edits come first while it has any to undo.
+          if (deck.open && deck.canUndo) { deck.undo(); return; }
           // Prefer the visible Remove button in the detail pane — it handles
           // persistent removal via the server-side instance_id facet lookup,
           // not just this-session items.
@@ -284,6 +286,7 @@
         // Zoom only means something while the deck is showing.
         zoomIn: () => { if (deck.open) deck.zoomIn(); },
         zoomOut: () => { if (deck.open) deck.zoomOut(); },
+        nudgeGrid: (ms) => { if (deck.open) deck.nudge(ms, true); },
         removeFromPlaylist: () => {
           if (explorerState.nav.section !== 'playlist') return;
           const active = document.activeElement;

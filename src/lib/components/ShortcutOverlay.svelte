@@ -23,6 +23,8 @@
     { key: 'del', label: 'Remove focused track (in a playlist)' },
     { key: 'd', label: 'Open / close the track deck' },
     { key: '+  −', label: 'Zoom the deck in / out' },
+    { key: ',  .', label: 'Nudge the grid 1 ms (⇧ for 10 ms)' },
+    { key: '⌘Z', label: 'Undo the last grid change (deck open)' },
     { key: '?', label: 'Toggle this overlay' },
   ];
 </script>
