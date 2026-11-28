@@ -124,7 +124,7 @@
       </div>
       <span class="status" class:busy={t?.status === 'pending'} data-status={t?.status ?? 'loading'}>{#each status as p, i}{#if i} · {/if}{#if p.unsure}<span data-unsure>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
       {#if t?.prep}
-        <button type="button" class="ready" class:on={t.prep.ready} disabled={!deck.canEdit || deck.readyBusy}
+        <button type="button" class="ready" class:on={t.prep.ready} disabled={!t.fileId || deck.readyBusy}
           onclick={() => deck.toggleReady()} aria-pressed={t.prep.marked}
           title={t.prep.marked ? 'You marked this ready. Click to unmark.' : t.prep.ready ? 'Ready: grid checked and has a cue. Mark it to keep it ready whatever changes.' : 'Mark ready anyway'}>
           {t.prep.marked ? '✓ Marked ready' : t.prep.ready ? '✓ Ready' : 'Mark ready'}

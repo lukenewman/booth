@@ -47,6 +47,8 @@ assert(!validCues([{ num: 0, ms: 10, name: 'x'.repeat(65), rgb: null }]), 'long 
 assert(validCues([{ num: 0, ms: 10, name: '', rgb: [255, 55, 111] }]), "rekordbox's own colours (outside the 16) are kept on the copy-over");
 assert(!validCues([{ num: 0, ms: 10, name: '', rgb: [1, 2, 300] }]) && !validCues([{ num: 0, ms: 10, name: '', rgb: [1, 2] as never }]), 'a colour out of range refused');
 assert(!validCues([{ num: -1, ms: 10, name: '', rgb: [48, 90, 255] }]), 'memory cues have no colour');
+assert(validCues([{ num: 2, ms: 1000, end: 3000, name: '', rgb: null }, { num: -1, ms: 1000, end: 2000, name: '', rgb: null }]), 'hot and memory loops');
+assert(!validCues([{ num: 2, ms: 1000, end: 1000, name: '', rgb: null }]), 'a loop that ends where it starts refused');
 
 type Route = { PUT: (e: never) => Promise<Response> | Response };
 const put = (route: Route, body: unknown) => route.PUT({ params: { trackId }, request: new Request('http://x', { method: 'PUT', body: JSON.stringify(body) }) } as never);
@@ -66,6 +68,17 @@ assert(threw === 404, "another track's file is refused");
 threw = 0;
 try { await put(cuesRoute, { fileId: 'f-one', cues: [{ num: 9, ms: 0, name: '', rgb: null }] }); } catch (e) { threw = (e as { status: number }).status; }
 assert(threw === 400, 'bad cues refused');
+
+// "Mark ready anyway" is for exactly the tracks Booth can't help with: no waveform (analysis failed) still lets you mark it.
+db.prepare(`UPDATE file_analysis SET status = 'failed', has_waveform = 0 WHERE file_id = 'f-one'`).run();
+const r4 = await put(readyRoute, { fileId: 'f-one' });
+assert((await r4.json()).prep.marked === true, 'a file without a waveform can still be marked ready');
+threw = 0;
+try { await put(cuesRoute, { fileId: 'f-one', cues: [] }); } catch (e) { threw = (e as { status: number }).status; }
+assert(threw === 409, 'but its cues stay uneditable');
+threw = 0;
+try { await put(readyRoute, { fileId: 'f-other-track' }); } catch (e) { threw = (e as { status: number }).status; }
+assert(threw === 404, "another track's file can't be marked through this track");
 
 if (failures) console.error(`${failures} failed`);
 else console.log('all ok');

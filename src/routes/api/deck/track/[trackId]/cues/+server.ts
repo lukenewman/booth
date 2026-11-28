@@ -14,7 +14,8 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 	if (!body || !validCues(body.cues)) throw error(400, 'cues out of range');
 	const db = getDb();
 	const { file } = editTarget(db, params.trackId, body.fileId ?? null);
-	saveBoothCues(db, file, body.cues.map((c) => ({ num: c.num, ms: Math.round(c.ms * 10) / 10, name: c.name.trim(), rgb: c.rgb })));
+	const r = (x: number) => Math.round(x * 10) / 10;
+	saveBoothCues(db, file, body.cues.map((c) => ({ num: c.num, ms: r(c.ms), name: c.name.trim(), rgb: c.rgb, ...(c.end !== undefined ? { end: r(c.end) } : {}) })));
 	writeTracksSoon(db, tracksPlaying(db, file.id));
 	return json(deckTrack(db, params.trackId, file.id));
 };

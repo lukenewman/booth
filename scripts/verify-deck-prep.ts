@@ -8,6 +8,7 @@ import { collate } from '../src/lib/server/library/collate';
 import { setBpmSource } from '../src/lib/server/library/bpm';
 import { prepOf, needsPrep, prepSummary } from '../src/lib/deck/prep';
 import { prepForTracks } from '../src/lib/server/deck/prep';
+import { validCues } from '../src/lib/deck/cueEdit';
 import { deckTrack } from '../src/lib/server/deck/deckData';
 import { getTracksByIds } from '../src/lib/server/library/queries';
 import { saveBoothCues } from '../src/lib/server/grid/cues';
@@ -89,6 +90,20 @@ assert(prepForTracks(db, [id.nopulse]).get(id.nopulse)!.ready, 'marked ready');
 db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'cues', ?)`)
 	.run(id.nopulse, JSON.stringify([{ start: 4, num: -1, name: 'Out', rgb: [230, 40, 40] }]));
 assert(deckTrack(db, id.nopulse)!.cues[0].rgb === null, 'memory cues show without colour');
+
+// A rekordbox loop keeps its end through the deck (so the first edit's copy-over keeps it).
+db.prepare(`UPDATE source_facets SET value = ? WHERE entity_id = ? AND key = 'cues'`)
+	.run(JSON.stringify([{ start: 4, end: 8, num: 2, name: 'Loop' }, { start: 4, num: -1, name: '' }, { start: 10, end: 12, num: -1, name: '' }]), id.nopulse);
+const looped = deckTrack(db, id.nopulse)!;
+const hotLoop = looped.cues.find((c) => c.num === 2)!;
+assert(hotLoop.end !== undefined && Math.abs(hotLoop.end - hotLoop.ms - 4000) < 1e-6, 'a hot loop keeps its end on the deck clock');
+assert(looped.cues.filter((c) => c.num < 0).length === 2 && looped.cues.some((c) => c.num < 0 && c.end !== undefined), 'a memory loop keeps its end');
+
+// rekordbox sets Booth wouldn't store as they are (a long name, a pad past H) are made storable on the way in.
+db.prepare(`UPDATE source_facets SET value = ? WHERE entity_id = ? AND key = 'cues'`)
+	.run(JSON.stringify([{ start: 4, num: 0, name: 'x'.repeat(80) }, { start: 6, num: 9, name: 'far pad' }]), id.nopulse);
+const odd = deckTrack(db, id.nopulse)!;
+assert(odd.cues.length === 1 && odd.cues[0].name.length === 64 && validCues(odd.cues), "rekordbox's long names are cut and pads past H dropped, so the set stays editable");
 
 // Rows and the deck agree.
 const rows = getTracksByIds(db, Object.values(id));

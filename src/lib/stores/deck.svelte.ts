@@ -192,7 +192,7 @@ class DeckStore {
 	/** "Mark ready": saved at once, no undo (pressing it again is the undo). */
 	async toggleReady() {
 		const t = this.track;
-		if (!t?.fileId || !t.prep || !this.canEdit || this.readyBusy) return;
+		if (!t?.fileId || !t.prep || this.readyBusy) return;
 		this.readyBusy = true;
 		const url = `/api/deck/track/${encodeURIComponent(t.trackId)}/ready`;
 		try {

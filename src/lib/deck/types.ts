@@ -24,6 +24,8 @@ export interface DeckCue {
 	num: number;
 	name: string;
 	rgb: [number, number, number] | null;
+	/** Loop end (rekordbox's loops, kept as they are; Booth doesn't make or resize loops). */
+	end?: number;
 }
 
 export type DeckStatus = 'ok' | 'no_pulse' | 'no_grid' | 'mix' | 'failed' | 'pending' | 'missing' | 'no_file';

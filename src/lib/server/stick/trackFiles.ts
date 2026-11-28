@@ -61,7 +61,7 @@ export function stickCues(db: Database, fileId: string, trackId: string, path: s
 	const mine = f ? boothCueSetFor(db, f) : null;
 	if (mine) {
 		const shift = mine.length ? shiftOf(db, fileId, path) : 0;
-		const cues = mine.map((c): Cue => ({ start: Math.max(0, c.ms + shift) / 1000, num: c.num, name: c.name, ...(c.rgb ? { rgb: c.rgb } : {}) }));
+		const cues = mine.map((c): Cue => ({ start: Math.max(0, c.ms + shift) / 1000, num: c.num, name: c.name, ...(c.rgb ? { rgb: c.rgb } : {}), ...(c.end !== undefined ? { end: (c.end + shift) / 1000 } : {}) }));
 		return { cues, key: `bcues:${hash12([mine, shift.toFixed(1)])}` };
 	}
 	const cues = rekordboxCuesFor(db, [trackId]).get(trackId) ?? [];

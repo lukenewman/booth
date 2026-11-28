@@ -76,6 +76,11 @@ const cued = deckTrack(db, id.one)!;
 assert(cued.cueSource === 'rekordbox' && cued.cues.length === 2, 'rekordbox cues shown');
 assert(near(cued.cues[0].ms, 10_000 - grid.shiftMs) && cued.cues[0].name === 'Drop' && cued.cues[0].rgb?.[0] === 230, 'cue on the browser time base');
 assert(cued.cues[1].num === -1 && cued.cues[1].rgb === null, 'memory cue without colour');
+const tenth = (x: number) => Math.abs(x * 10 - Math.round(x * 10)) < 1e-6;
+db.prepare(`UPDATE file_analysis SET grid_shift_ms = 44.657 WHERE file_id = 'f-one'`).run();
+const oddShift = deckTrack(db, id.one)!;
+db.prepare(`UPDATE file_analysis SET grid_shift_ms = ? WHERE file_id = 'f-one'`).run(grid.shiftMs);
+assert(oddShift.cues.every((c) => tenth(c.ms)) && cued.cues.every((c) => tenth(c.ms)), `rekordbox's times shown on the 0.1 ms Booth stores, so a saved set matches the screen (${oddShift.cues.map((c) => c.ms)})`);
 assert(cued.grid?.source === 'booth', "setting on Booth: Booth's grid even with rekordbox's present");
 
 setBpmSource('rekordbox');

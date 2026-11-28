@@ -125,6 +125,10 @@ assert(analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb) === 'booth:1:
 	const bback = readCues(bfiles.ext);
 	assert(bback.some((c) => c.num === 1 && c.name === 'Drop' && c.colour?.[0] === 0x2a && Math.abs(c.start * 1000 - (2000 + sh)) <= 1), 'pad B, red, named, at the shifted time in the .EXT');
 	assert(bback.length === 2 && !bback.some((c) => c.name === 'new'), "rekordbox's cues don't go out beside Booth's");
+	// A loop goes out as a loop, shifted like its start.
+	saveBoothCues(db, { id: 'f1', fingerprint: null }, [{ num: 2, ms: 1000, end: 3000, name: '', rgb: null }]);
+	const lc = stickCues(db, 'f1', 't1', mp3).cues[0];
+	assert(lc.end !== undefined && Math.abs((lc.end - lc.start) * 1000 - 2000) < 1e-6 && Math.abs(lc.start * 1000 - (1000 + sh)) < 1e-6, 'a Booth loop goes on the stick as a loop');
 	// rekordbox's cue at the very start, copied over a hair before zero, goes out at zero at worst.
 	saveBoothCues(db, { id: 'f1', fingerprint: null }, [{ num: 0, ms: -sh - 5, name: '', rgb: null }]);
 	assert(stickCues(db, 'f1', 't1', mp3).cues[0].start === 0, 'a cue before the start of the file goes out at zero');

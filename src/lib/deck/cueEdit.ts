@@ -29,30 +29,34 @@ export function validCues(list: unknown): list is DeckCue[] {
 		if (!Number.isFinite(c.ms) || c.ms < EARLIEST_MS || c.ms > 6 * 3600_000) return false;
 		if (typeof c.name !== 'string' || c.name.length > MAX_CUE_NAME) return false;
 		if (c.rgb !== null && !(c.num >= 0 && isColour(c.rgb))) return false;
+		if (c.end !== undefined && !(Number.isFinite(c.end) && c.end > c.ms && c.end <= 6 * 3600_000)) return false;
 		if (c.num >= 0) { if (pads.has(c.num)) return false; pads.add(c.num); }
 		else if (++memory > MAX_MEMORY_CUES) return false;
 	}
 	return true;
 }
-export type CueRef = { num: number; ms: number };
+/** Hot cues by pad; memory cues by time, and by loop end, since a memory cue and a memory loop can share a start. */
+export type CueRef = { num: number; ms: number; end?: number };
 const SAME_SPOT_MS = 1;
 
 export const hotLetter = (num: number) => 'ABCDEFGH'[num] ?? '?';
-const isRef = (c: DeckCue, ref: CueRef) => (ref.num >= 0 ? c.num === ref.num : c.num < 0 && Math.abs(c.ms - ref.ms) < 1e-6);
+const isRef = (c: DeckCue, ref: CueRef) => (ref.num >= 0 ? c.num === ref.num : c.num < 0 && Math.abs(c.ms - ref.ms) < 1e-6 && c.end === ref.end);
 export const cueAt = (cues: DeckCue[], ref: CueRef) => cues.find((c) => isRef(c, ref));
 export const hotCue = (cues: DeckCue[], num: number) => cues.find((c) => c.num === num);
-export const memoryCues = (cues: DeckCue[]) => cues.filter((c) => c.num < 0).sort((a, b) => a.ms - b.ms);
+export const memoryCues = (cues: DeckCue[]) => cues.filter((c) => c.num < 0).sort((a, b) => a.ms - b.ms || (a.end ?? 0) - (b.end ?? 0));
 export const sortCues = (cues: DeckCue[]) => [...cues.filter((c) => c.num >= 0).sort((a, b) => a.num - b.num), ...memoryCues(cues)];
 
 /** Where a new or moved cue goes: the nearest beat of the shown grid, or exactly here with Shift or without a grid. */
 export function placeMs(grid: GridSpec | null, ms: number, exact: boolean): number {
+	// To the 0.1 ms the server stores, so a saved cue still matches the one on screen.
+	const r = (x: number) => Math.round(x * 10) / 10;
 	const at = Math.max(0, ms);
-	if (exact || !grid) return at;
+	if (exact || !grid) return r(at);
 	const b = nearestBeat(grid, at).ms;
-	return b < 0 ? b + 6_000_000 / grid.tempoCenti : b;
+	return r(b < 0 ? b + 6_000_000 / grid.tempoCenti : b);
 }
 
-const memoryTaken = (cues: DeckCue[], ms: number, except?: CueRef) => cues.some((c) => c.num < 0 && Math.abs(c.ms - ms) < SAME_SPOT_MS && !(except && isRef(c, except)));
+const memoryTaken = (cues: DeckCue[], ms: number, except?: CueRef) => cues.some((c) => c.num < 0 && c.end === undefined && Math.abs(c.ms - ms) < SAME_SPOT_MS && !(except && isRef(c, except)));
 
 export function setHot(cues: DeckCue[], num: number, ms: number): DeckCue[] {
 	const old = hotCue(cues, num);
@@ -70,6 +74,7 @@ export const renameCue = (cues: DeckCue[], ref: CueRef, name: string) => change(
 export const recolourCue = (cues: DeckCue[], ref: CueRef, rgb: DeckCue['rgb']) => (ref.num < 0 ? cues : change(cues, ref, (c) => ({ ...c, rgb })));
 export function moveCue(cues: DeckCue[], ref: CueRef, ms: number): DeckCue[] {
 	if (ref.num < 0 && memoryTaken(cues, ms, ref)) return cues;
-	return change(cues, ref, (c) => ({ ...c, ms }));
+	// A moved loop becomes a plain cue: Booth can't set its length.
+	return change(cues, ref, ({ end: _end, ...c }) => ({ ...c, ms }));
 }
 export const deleteCue = (cues: DeckCue[], ref: CueRef) => cues.filter((c) => !isRef(c, ref));

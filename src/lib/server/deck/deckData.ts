@@ -16,6 +16,7 @@ import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
 import { boothCueSetFor } from '../grid/cues';
 import { readyMarksFor } from '../grid/ready';
 import { prepOf } from '$lib/deck/prep';
+import { HOT_CUES, MAX_CUE_NAME } from '$lib/deck/cueEdit';
 import { toDeckGrid } from '$lib/deck/gridEdit';
 import type { DeckCue, DeckGrid, DeckTrack } from '$lib/deck/types';
 import type { Cue } from '../cdj/cues';
@@ -98,8 +99,17 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 		if (cues?.length) {
 			out.cueSource = 'rekordbox';
 			const sh = shift();
-			// Memory cues carry no colour in Booth (the players draw none), so the first edit's copy-over stays a valid set.
-			out.cues = cues.map((c): DeckCue => ({ ms: c.start * 1000 - sh, num: c.num, name: c.name ?? '', rgb: c.num < 0 ? null : c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null) }));
+			// Shown as Booth would store them, so the first edit's copy-over is a valid set that matches the screen:
+			// times to 0.1 ms, memory cues without colour (the players draw none), names cut to Booth's length,
+			// pads past H left out, loops keeping their end.
+			const r = (x: number) => Math.round(x * 10) / 10;
+			out.cues = cues.filter((c) => c.num < HOT_CUES).map((c): DeckCue => ({
+				ms: r(c.start * 1000 - sh),
+				num: c.num,
+				name: (c.name ?? '').slice(0, MAX_CUE_NAME),
+				rgb: c.num < 0 ? null : c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null),
+				...(c.end !== undefined && c.end > c.start ? { end: r(c.end * 1000 - sh) } : {}),
+			}));
 		}
 	}
 	out.prep = prepOf({

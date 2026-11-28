@@ -11,14 +11,14 @@
 <div class="memory" aria-label="Memory cues">
   <button type="button" class="add" disabled={!deck.canEdit} onclick={(e) => deck.addMemoryHere(e.shiftKey)} title="Add a memory cue at the playhead (M; ⇧ for exactly here)">+ Memory</button>
   <div class="list">
-    {#each list as c (c.ms)}
+    {#each list as c (`${c.ms}:${c.end ?? ''}`)}
       <button
         type="button"
         class="mem"
         onclick={() => deck.jumpTo(c.ms)}
-        oncontextmenu={(e) => { if (!deck.canEdit) return; e.preventDefault(); onMenu({ num: -1, ms: c.ms }, e.clientX, e.clientY); }}
+        oncontextmenu={(e) => { if (!deck.canEdit) return; e.preventDefault(); onMenu({ num: -1, ms: c.ms, end: c.end }, e.clientX, e.clientY); }}
         title="Jump here (right-click to edit)"
-      ><span class="t">{fmt(c.ms)}</span>{#if c.name}<span class="nm">{c.name}</span>{/if}</button>
+      ><span class="t">{fmt(c.ms)}{#if c.end !== undefined} ⟳{/if}</span>{#if c.name}<span class="nm">{c.name}</span>{/if}</button>
     {/each}
   </div>
 </div>

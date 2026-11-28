@@ -33,6 +33,12 @@ c = deleteCue(c, { num: 2, ms: 0 });
 assert(!cueAt(c, { num: 2, ms: 0 }), 'delete');
 assert(validCues(c), 'still valid');
 assert(hotLetter(0) === 'A' && hotLetter(7) === 'H', 'letters');
+const loops: DeckCue[] = [{ num: 0, ms: 1000, end: 3000, name: '', rgb: null }];
+assert(renameCue(loops, { num: 0, ms: 0 }, 'L')[0].end === 3000, 'renaming a loop keeps it a loop');
+assert(moveCue(loops, { num: 0, ms: 0 }, 5000)[0].end === undefined, 'moving a loop makes it a plain cue (its length was set elsewhere)');
+const memLoop: DeckCue[] = [{ num: -1, ms: 1000, name: '', rgb: null }, { num: -1, ms: 1000, end: 2000, name: '', rgb: null }];
+assert(memoryCues(memLoop).length === 2, 'a memory loop and a memory cue on the same spot are both kept');
+assert(Number.isInteger(placeMs(grid, 1320.123, true) * 10), 'placed times are on the 0.1 ms the server stores');
 
 if (failures) { console.error(`${failures} failed`); process.exit(1); }
 console.log('all ok');

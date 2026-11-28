@@ -4,16 +4,19 @@
    * delete. Opens at the pointer; Esc or a click outside closes it. Keys typed in
    * the name field never reach the app's shortcuts.
    */
+  import { untrack } from 'svelte';
   import { deck } from '$lib/stores/deck.svelte';
   import { HOT_CUE_PALETTE } from '$lib/deck/cuePalette';
   import { cueAt, hotLetter, type CueRef } from '$lib/deck/cueEdit';
 
   let { at, x, y, onClose }: { at: CueRef; x: number; y: number; onClose: () => void } = $props();
   const cue = $derived(deck.track ? cueAt(deck.track.cues, at) : undefined);
-  let name = $state('');
-  $effect(() => { name = cue?.name ?? ''; });
+  // Seeded once, when the menu opens: a recolour or a save landing replaces the cue object, and must not wipe what you're typing.
+  let name = $state(untrack(() => cue?.name ?? ''));
   const same = (a: [number, number, number] | null, b: [number, number, number] | null) => !!a && !!b && a.every((v, i) => v === b[i]);
   const commitName = () => { if (cue) deck.renameCue(at, name); };
+  /** Other actions save the typed name first, so it's never lost to them. */
+  const then = (f: () => void) => { commitName(); f(); };
   function onKey(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === 'Enter') { commitName(); onClose(); }
@@ -35,13 +38,13 @@
     <input class="name" placeholder="Name" maxlength="64" bind:value={name} onkeydown={onKey} autofocus aria-label="Cue name" />
     {#if cue.num >= 0}
       <div class="swatches" role="group" aria-label="Colour">
-        <button type="button" class="swatch none" class:on={!cue.rgb} onclick={() => deck.recolourCue(at, null)} title="No colour" aria-label="No colour"></button>
+        <button type="button" class="swatch none" class:on={!cue.rgb} onclick={() => then(() => deck.recolourCue(at, null))} title="No colour" aria-label="No colour"></button>
         {#each HOT_CUE_PALETTE as p (p.code)}
-          <button type="button" class="swatch" class:on={same(cue.rgb, p.rgb)} style:background="rgb({p.rgb.join(',')})" onclick={() => deck.recolourCue(at, p.rgb)} aria-label="Colour {p.code}"></button>
+          <button type="button" class="swatch" class:on={same(cue.rgb, p.rgb)} style:background="rgb({p.rgb.join(',')})" onclick={() => then(() => deck.recolourCue(at, p.rgb))} aria-label="Colour {p.code}"></button>
         {/each}
       </div>
     {/if}
-    <button type="button" role="menuitem" onclick={(e) => { deck.moveCueHere(at, e.shiftKey); onClose(); }} title="Snaps to the beat; ⇧ for exactly here">Move to playhead</button>
+    <button type="button" role="menuitem" onclick={(e) => { then(() => deck.moveCueHere(at, e.shiftKey)); onClose(); }} title="Snaps to the beat; ⇧ for exactly here">Move to playhead</button>
     <button type="button" role="menuitem" class="danger" onclick={() => { deck.deleteCue(at); onClose(); }}>Delete</button>
   </div>
 {/if}
