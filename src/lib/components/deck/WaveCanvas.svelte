@@ -32,10 +32,14 @@
   let canvas: HTMLCanvasElement;
   let width = $state(0);
   let dragging = $state(false);
-  /** Where an overview drag would seek to; shown as the playhead, sought on release (each seek is a new range request). */
+  /** Where a drag would seek to; drawn as the playhead, sought on release (each seek is a new range request). */
   let dragMs = $state<number | null>(null);
-  /** Scroll mode: the pointer's last x while dragging the grid. */
+  /** Scroll mode: ⌥-drag moves the grid instead of the waveform. */
+  let draggingGrid = false;
+  /** Scroll mode: the pointer's last x while dragging the grid; where a scrub started. */
   let lastX = 0;
+  let scrubFromX = 0;
+  let scrubFromMs = 0;
   const gridDraggable = $derived(mode === 'scroll' && deck.canEdit && !!track?.grid);
 
   // Read once from the CSS custom properties in app.css.
@@ -123,7 +127,7 @@
   let flags: { x: number; ms: number }[] = [];
 
   function drawScroll(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    const v = scrollViewport(player.preciseTime() * 1000, spanMs, w, PLAYHEAD_FRAC);
+    const v = scrollViewport(dragMs ?? player.preciseTime() * 1000, spanMs, w, PLAYHEAD_FRAC);
     const top = FLAG_H;
     const wh = h - top;
     // Past the stored detail (a column wider than a pixel), draw the decoded audio once it's ready.
@@ -223,15 +227,20 @@
 
   function onPointerDown(e: PointerEvent) {
     if (mode === 'scroll') {
-      // A cue flag jumps there; anywhere else drags the grid, which follows the pointer.
+      // A cue flag jumps there; ⌥-drag moves the grid; any other drag moves the
+      // waveform under the playhead, like a jog wheel, and seeks on release.
       const x = e.clientX - canvas.getBoundingClientRect().left;
       const hit = flags.find((f) => Math.abs(f.x - x) <= 7);
-      if (hit) onSeek?.(hit.ms);
-      else if (gridDraggable) {
-        canvas.setPointerCapture(e.pointerId);
-        dragging = true;
-        lastX = x;
+      if (hit) {
+        onSeek?.(hit.ms);
+        return;
       }
+      draggingGrid = e.altKey && gridDraggable;
+      if (!draggingGrid && !onSeek) return;
+      canvas.setPointerCapture(e.pointerId);
+      dragging = true;
+      lastX = scrubFromX = x;
+      scrubFromMs = player.preciseTime() * 1000;
       return;
     }
     if (!onSeek) return;
@@ -243,14 +252,23 @@
     if (!dragging) return;
     if (mode === 'scroll') {
       const x = e.clientX - canvas.getBoundingClientRect().left;
-      if (x !== lastX && width) deck.nudge(((x - lastX) / width) * spanMs, true);
-      lastX = x;
+      if (draggingGrid) {
+        if (x !== lastX && width) deck.nudge(((x - lastX) / width) * spanMs, true);
+        lastX = x;
+      } else if (width && x !== scrubFromX) {
+        const dur = durationMs();
+        const ms = scrubFromMs - ((x - scrubFromX) / width) * spanMs;
+        dragMs = Math.max(0, dur ? Math.min(dur, ms) : ms);
+      }
     } else dragMs = msAt(e);
   }
   function onPointerUp(e: PointerEvent) {
     if (!dragging) return;
     if (mode === 'scroll') {
+      if (dragMs !== null) onSeek?.(dragMs);
       dragging = false;
+      draggingGrid = false;
+      dragMs = null;
       return;
     }
     const ms = msAt(e);
@@ -266,11 +284,12 @@
     style:width="{width}px"
     style:height="{heightPx}px"
     class:seekable={mode === 'overview' && !!onSeek}
-    class:draggable={gridDraggable}
+    class:scrubbable={mode === 'scroll' && !!onSeek}
+    title={mode === 'scroll' ? (gridDraggable ? 'Drag to move through the track · ⌥-drag to move the grid' : 'Drag to move through the track') : undefined}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
-    onpointercancel={() => { dragging = false; dragMs = null; }}
+    onpointercancel={() => { dragging = false; draggingGrid = false; dragMs = null; }}
     aria-label={mode === 'overview' ? 'Track overview, click to seek' : 'Track waveform'}
   ></canvas>
 </div>
@@ -279,5 +298,6 @@
   .wave { width: 100%; position: relative; }
   canvas { display: block; }
   .seekable { cursor: pointer; }
-  .draggable { cursor: ew-resize; }
+  .scrubbable { cursor: grab; }
+  .scrubbable:active { cursor: grabbing; }
 </style>
