@@ -6,7 +6,7 @@ import { canDecode, decodeForDeck, type DecodedAudio } from '$lib/deck/decoded';
 import { player } from '$lib/stores/player.svelte';
 import { barOneAt, double as doubleGrid, halve as halveGrid, nudge as nudgeGrid, specOf, toDeckGrid, withBpm } from '$lib/deck/gridEdit';
 import { history, saver, type EditState } from '$lib/deck/editHistory';
-import { addMemory, cueAt, deleteCue as dropCue, hotCue as findHot, moveCue, placeMs, recolourCue as recolour, renameCue as rename, setHot, type CueRef } from '$lib/deck/cueEdit';
+import { addMemory, cueAt, deleteCue as dropCue, hotCue as findHot, moveCue, moveTargetMs, placeMs, recolourCue as recolour, renameCue as rename, setHot, type CueRef } from '$lib/deck/cueEdit';
 import { refreshPrep } from '$lib/deck/prep';
 
 const OPEN_KEY = 'booth.deck.open';
@@ -184,7 +184,9 @@ class DeckStore {
 	moveCueHere(ref: CueRef, exact: boolean) {
 		const t = this.track;
 		if (!t) return;
-		const next = moveCue(t.cues, ref, placeMs(this.spec(), this.here(), exact));
+		const cue = cueAt(t.cues, ref);
+		if (!cue) return;
+		const next = moveCue(t.cues, ref, moveTargetMs(this.spec(), this.here(), cue.ms, exact));
 		if (next !== t.cues) this.applyCues(next);
 	}
 	deleteCue(ref: CueRef) { const t = this.track; if (t && cueAt(t.cues, ref)) this.applyCues(dropCue(t.cues, ref)); }

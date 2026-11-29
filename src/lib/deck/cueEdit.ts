@@ -56,6 +56,18 @@ export function placeMs(grid: GridSpec | null, ms: number, exact: boolean): numb
 	return r(b < 0 ? b + 6_000_000 / grid.tempoCenti : b);
 }
 
+/**
+ * Where "Move to playhead" puts a cue at `fromMs`: as placeMs, except that when the
+ * nearest beat is the one the cue already sits on, it takes the next beat towards
+ * the playhead, so moving never silently does nothing.
+ */
+export function moveTargetMs(grid: GridSpec | null, ms: number, fromMs: number, exact: boolean): number {
+	const to = placeMs(grid, ms, exact);
+	if (exact || !grid || Math.abs(to - fromMs) >= 1 || Math.abs(ms - fromMs) < 1) return to;
+	const beat = 6_000_000 / grid.tempoCenti;
+	return placeMs(grid, ms < fromMs ? to - beat : to + beat, false);
+}
+
 const memoryTaken = (cues: DeckCue[], ms: number, except?: CueRef) => cues.some((c) => c.num < 0 && c.end === undefined && Math.abs(c.ms - ms) < SAME_SPOT_MS && !(except && isRef(c, except)));
 
 export function setHot(cues: DeckCue[], num: number, ms: number): DeckCue[] {
