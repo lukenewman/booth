@@ -10,6 +10,7 @@
   import type { DeckTrack } from '$lib/deck/types';
   import { beatsIn, columnRange, cuesIn, msToX, needsDecoded, scrollViewport, xToMs, type Viewport } from '$lib/deck/geometry';
   import { envelope } from '$lib/deck/decoded';
+  import { Scrubber } from '$lib/deck/scrub';
   import { deck } from '$lib/stores/deck.svelte';
 
   let {
@@ -40,6 +41,9 @@
   let lastX = 0;
   let scrubFromX = 0;
   let scrubFromMs = 0;
+  /** A track playing when a scrub starts pauses for it and plays on from where it's let go. */
+  let resumeAfterScrub = false;
+  const scrubber = new Scrubber();
   const gridDraggable = $derived(mode === 'scroll' && deck.canEdit && !!track?.grid);
 
   // Read once from the CSS custom properties in app.css.
@@ -241,6 +245,12 @@
       dragging = true;
       lastX = scrubFromX = x;
       scrubFromMs = player.preciseTime() * 1000;
+      if (!draggingGrid) {
+        resumeAfterScrub = player.isPlaying;
+        if (resumeAfterScrub) player.pause();
+        deck.ensureDecoded();
+        scrubber.begin(scrubFromMs);
+      }
       return;
     }
     if (!onSeek) return;
@@ -259,16 +269,25 @@
         const dur = durationMs();
         const ms = scrubFromMs - ((x - scrubFromX) / width) * spanMs;
         dragMs = Math.max(0, dur ? Math.min(dur, ms) : ms);
+        scrubber.move(dragMs, deck.decoded);
       }
     } else dragMs = msAt(e);
+  }
+  function endDrag() {
+    if (dragging && mode === 'scroll' && !draggingGrid) {
+      scrubber.end();
+      if (resumeAfterScrub) player.resume();
+    }
+    resumeAfterScrub = false;
+    dragging = false;
+    draggingGrid = false;
+    dragMs = null;
   }
   function onPointerUp(e: PointerEvent) {
     if (!dragging) return;
     if (mode === 'scroll') {
       if (dragMs !== null) onSeek?.(dragMs);
-      dragging = false;
-      draggingGrid = false;
-      dragMs = null;
+      endDrag();
       return;
     }
     const ms = msAt(e);
@@ -289,7 +308,7 @@
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
-    onpointercancel={() => { dragging = false; draggingGrid = false; dragMs = null; }}
+    onpointercancel={endDrag}
     aria-label={mode === 'overview' ? 'Track overview, click to seek' : 'Track waveform'}
   ></canvas>
 </div>
