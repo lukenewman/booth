@@ -44,7 +44,7 @@
         {/each}
       </div>
     {/if}
-    <button type="button" role="menuitem" onclick={(e) => { then(() => deck.moveCueHere(at, e.shiftKey)); onClose(); }} title="Snaps to the beat; ⇧ for exactly here">Move to playhead</button>
+    <button type="button" role="menuitem" onclick={() => { then(() => deck.moveCueHere(at)); onClose(); }}>Move to playhead</button>
     <button type="button" role="menuitem" class="danger" onclick={() => { deck.deleteCue(at); onClose(); }}>Delete</button>
   </div>
 {/if}
