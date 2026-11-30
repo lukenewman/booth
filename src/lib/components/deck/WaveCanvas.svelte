@@ -47,7 +47,7 @@
   const gridDraggable = $derived(mode === 'scroll' && deck.canEdit && !!track?.grid);
 
   // Read once from the CSS custom properties in app.css.
-  let colours = { blue: '#2f7cf6', white: '#cfe3ff', shade: 'rgba(0,0,0,.45)', beat: 'rgba(255,255,255,.18)', bar: 'rgba(255,80,80,.8)', playhead: '#fff' };
+  let colours = { blue: '#2f7cf6', white: '#cfe3ff', shade: 'rgba(0,0,0,.45)', beat: 'rgba(255,255,255,.18)', bar: 'rgba(255,80,80,.8)', playhead: '#fff', loop: 'rgba(255,150,30,.28)' };
   /** Blue mixed toward white by whiteness 0–7. */
   let columnColours: string[] = [];
 
@@ -66,6 +66,7 @@
       beat: v('--wave-beat', colours.beat),
       bar: v('--wave-bar', colours.bar),
       playhead: v('--wave-playhead', colours.playhead),
+      loop: v('--wave-loop', colours.loop),
     };
     const [b, w] = [hex(colours.blue), hex(colours.white)];
     columnColours = Array.from({ length: 8 }, (_, i) => {
@@ -111,6 +112,7 @@
     const px = msToX(v, dragMs ?? player.preciseTime() * 1000);
     ctx.fillStyle = colours.shade;
     ctx.fillRect(0, 0, px, h);
+    drawLoops(ctx, v, 0, h);
     for (const c of track?.cues ?? []) {
       const x = msToX(v, c.ms);
       ctx.fillStyle = cueColour(c);
@@ -122,6 +124,16 @@
     }
     ctx.fillStyle = colours.playhead;
     ctx.fillRect(px - 1, 0, 2, h);
+  }
+
+  /** Saved loops as a shaded span from start to end. */
+  function drawLoops(ctx: CanvasRenderingContext2D, v: Viewport, top: number, h: number) {
+    ctx.fillStyle = colours.loop;
+    for (const c of track?.cues ?? []) {
+      if (c.end === undefined || c.end < v.startMs || c.ms > v.endMs) continue;
+      const x0 = msToX(v, c.ms);
+      ctx.fillRect(x0, top, Math.max(2, msToX(v, c.end) - x0), h);
+    }
   }
 
   const CUE_LETTERS = 'ABCDEFGH';
@@ -166,6 +178,7 @@
         ctx.fillRect(b.bar ? x - 1 : x, top, b.bar ? 2 : 1, wh);
       }
     }
+    drawLoops(ctx, v, top, wh);
     if (deep && deck.decodeState === 'loading') {
       ctx.font = '10px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'right';

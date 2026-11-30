@@ -60,6 +60,8 @@
   --wave-beat: rgba(255, 255, 255, .18);
   --wave-bar: rgba(255, 80, 80, .8);
   --wave-playhead: #fff;
+  /* A saved loop's span: rekordbox and the players draw loops orange. */
+  --wave-loop: rgba(255, 150, 30, .28);
 }
 
 html[data-desktop] { --titlebar-h: 38px; }

@@ -17,8 +17,9 @@
         class="mem"
         onclick={() => deck.jumpTo(c.ms)}
         oncontextmenu={(e) => { if (!deck.canEdit) return; e.preventDefault(); onMenu({ num: -1, ms: c.ms, end: c.end }, e.clientX, e.clientY); }}
-        title="Jump here (right-click to edit)"
-      ><span class="t">{fmt(c.ms)}{#if c.end !== undefined} ⟳{/if}</span>{#if c.name}<span class="nm">{c.name}</span>{/if}</button>
+        class:loop={c.end !== undefined}
+        title={c.end !== undefined ? `Loop ${fmt(c.ms)}–${fmt(c.end)}: jump here (right-click to edit)` : 'Jump here (right-click to edit)'}
+      ><span class="t">{#if c.end !== undefined}⟳ {fmt(c.ms)}–{fmt(c.end)}{:else}{fmt(c.ms)}{/if}</span>{#if c.name}<span class="nm">{c.name}</span>{/if}</button>
     {/each}
   </div>
 </div>
@@ -30,5 +31,6 @@
   .list { display: flex; gap: 4px; overflow-x: auto; min-width: 0; scrollbar-width: thin; }
   .mem { height: 22px; display: flex; gap: 4px; align-items: center; padding: 0 6px; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-muted); font-size: 11px; white-space: nowrap; }
   .mem:hover { color: var(--text); }
+  .mem.loop { border-color: rgba(255, 150, 30, .6); }
   .t { font-family: var(--font-mono); }
 </style>
