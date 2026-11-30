@@ -1,11 +1,22 @@
 import { error } from '@sveltejs/kit';
 import { existsSync } from 'node:fs';
+import { needsPlayCopy, playCopy } from './playCopy';
 
 export { mimeFromPath } from './audioMime';
 
-/** An audio file on disk as a response, honouring Range so the player can seek. */
-export function serveAudioFile(path: string, mimeType: string, request: Request): Response {
+/**
+ * An audio file on disk as a response, honouring Range so the player can seek.
+ * An MP3 is served as a WAV copy, because Chrome seeks MP3s by estimate (playCopy.ts).
+ */
+export async function serveAudioFile(path: string, mimeType: string, request: Request): Promise<Response> {
   if (!existsSync(path)) throw error(404, 'Audio file not found on disk');
+  if (needsPlayCopy(path)) {
+    const wav = await playCopy(path);
+    if (wav) {
+      path = wav;
+      mimeType = 'audio/wav';
+    }
+  }
 
   const file = Bun.file(path);
   const fileSize = file.size;
