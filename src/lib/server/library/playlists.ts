@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { ulid } from 'ulid';
 import { getTracksByIds, listFilteredTrackIds, type TrackRow } from './queries';
-import { isEmptyRule, ruleToFilter, validateRule, type SmartRule } from '$lib/smartRule';
+import { addedBounds, isEmptyRule, ruleToFilter, validateRule, type SmartRule } from '$lib/smartRule';
 import { folderPath } from './playlistFolders';
 
 export interface PlaylistSummary {
@@ -105,7 +105,13 @@ function assertNotSmart(db: Database, playlistId: string): void {
 /** A smart playlist's tracks, newest added first. An empty rule matches nothing. */
 function smartTrackIds(db: Database, rule: SmartRule): string[] {
   if (isEmptyRule(rule)) return [];
-  return listFilteredTrackIds(db, { genre: ruleToFilter(rule), starred: rule.starred || undefined, sort: 'added-desc' });
+  const b = rule.added ? addedBounds(rule.added) : undefined;
+  return listFilteredTrackIds(db, {
+    genre: ruleToFilter(rule),
+    starred: rule.starred,
+    added: b && { from: b.from?.toISOString(), until: b.until?.toISOString() },
+    sort: 'added-desc',
+  });
 }
 
 /**

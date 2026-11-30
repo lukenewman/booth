@@ -316,6 +316,8 @@ export interface TrackFilterArgs {
   sort?: SortKey;
   starred?: boolean;
   genre?: GenreFilter;
+  /** Effective date added, as ISO instants: at or after `from`, before `until`. */
+  added?: { from?: string; until?: string };
 }
 
 /**
@@ -350,6 +352,19 @@ function buildTrackQuery(args: TrackFilterArgs): {
   }
   if (args.starred !== undefined) {
     where.push(args.starred ? `track.starred_at IS NOT NULL` : `track.starred_at IS NULL`);
+  }
+  if (args.added && (args.added.from || args.added.until)) {
+    // Facet values are JSON strings of toISOString() output, so plain string
+    // comparison against another toISOString() orders correctly. A track with
+    // no local date (Discogs-only) never matches a date rule.
+    const conds: string[] = [];
+    if (args.added.from) { conds.push(`json_extract(value, '$') >= ?`); params.push(args.added.from); }
+    if (args.added.until) { conds.push(`json_extract(value, '$') < ?`); params.push(args.added.until); }
+    where.push(
+      `track.id IN (SELECT entity_id FROM source_facets
+                     WHERE entity_kind='track' AND source='local' AND key='dateAdded'
+                       AND ${conds.join(' AND ')})`,
+    );
   }
   if (args.q) {
     where.push(`(track.title LIKE ? OR artist.name LIKE ? OR track.album LIKE ?)`);

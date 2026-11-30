@@ -29,7 +29,7 @@ const tags: Check = (v) =>
     Object.keys(v).sort().join() === 'genres,styles' &&
     strList((v as { genres: unknown }).genres) &&
     strList((v as { styles: unknown }).styles));
-const RULE_KEYS = ['genres', 'styles', 'starred'];
+const RULE_KEYS = ['genres', 'styles', 'starred', 'added'];
 const rule: Check = (v) =>
   typeof v === 'object' && v !== null && Object.keys(v).every((k) => RULE_KEYS.includes(k)) && validateRule(v) !== null;
 const oneOf = (values: readonly string[]): Check => (v) => typeof v === 'string' && values.includes(v);

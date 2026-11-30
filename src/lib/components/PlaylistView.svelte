@@ -18,6 +18,7 @@
   import GenreFilterBar from './GenreFilterBar.svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { isEmptyRule, ruleSummary, type SmartRule } from '$lib/smartRule';
+  import AddedRuleControl from './AddedRuleControl.svelte';
 
   let {
     selectedId = null,
@@ -314,10 +315,19 @@
 
   {#if smart && editingRule}
     <div class="rule-editor">
-      <GenreFilterBar value={ruleDraft} onchange={(v) => (ruleDraft = { ...v, starred: ruleDraft.starred })}>
+      <GenreFilterBar value={ruleDraft} onchange={(v) => (ruleDraft = { ...ruleDraft, genres: v.genres, styles: v.styles })}>
         {#snippet actions()}
-          <label class="starred-toggle"><input type="checkbox" checked={!!ruleDraft.starred}
-            onchange={(e) => (ruleDraft = { ...ruleDraft, starred: e.currentTarget.checked || undefined })} /> starred only</label>
+          <select class="starred-select" aria-label="Starred"
+            value={ruleDraft.starred === undefined ? 'any' : ruleDraft.starred ? 'starred' : 'unstarred'}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              ruleDraft = { ...ruleDraft, starred: v === 'any' ? undefined : v === 'starred' };
+            }}>
+            <option value="any">starred or not</option>
+            <option value="starred">starred</option>
+            <option value="unstarred">unstarred</option>
+          </select>
+          <AddedRuleControl value={ruleDraft.added} onchange={(added) => (ruleDraft = { ...ruleDraft, added })} />
           <button class="rule-save" onclick={saveRule}>Save rule</button>
         {/snippet}
       </GenreFilterBar>
@@ -462,7 +472,11 @@
   .rule-line { display: block; color: var(--text-muted); font-size: 12px; margin: 2px 0; }
   .smart-mark { color: var(--accent); margin-right: 6px; }
   .rule-editor { border-bottom: 1px solid var(--border); }
-  .starred-toggle { display: inline-flex; gap: 4px; align-items: center; color: var(--text-muted); cursor: pointer; }
+  .starred-select {
+    height: 22px; padding: 0 6px; background: var(--bg-input); border: 1px solid var(--border-strong);
+    border-radius: 4px; font: inherit; color: var(--text);
+  }
+  .starred-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .rule-save {
     background: var(--accent); color: var(--bg-sunken); border: 0; border-radius: 4px;
     padding: 3px 10px; font: inherit; cursor: pointer;
