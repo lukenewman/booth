@@ -48,6 +48,7 @@
   let confirming = $state(false);
   let clearRekordbox = $state(false);
   let ejectNote = $state<string | null>(null);
+  let ejecting = $state(false);
   let setupName = $state('');
   let setupError = $state('');
 
@@ -71,17 +72,36 @@
       return;
     }
     void load(id);
-    // Self-scheduling. The delay is read untracked: the first tick runs inside the effect,
-    // and depending on the page would re-run it (and reset the takeover question) on every load.
+    // Self-scheduling; the page is read untracked so a load doesn't re-run the effect (and reset the takeover question).
+    // While a sync runs, poll only the job, fast, so progress moves smoothly; reload the whole page once it ends.
+    // Idle, reload the page every 5 s. The 250 ms tick also picks up a sync started from this page straight away.
     let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    let lastLoad = Date.now();
     const tick = () => {
+      if (stopped) return;
       timer = setTimeout(async () => {
-        await load(id);
+        const running = untrack(() => isRunning(page?.job ?? null));
+        if (running) {
+          const r = await fetch(`/api/sticks/${id}/sync`).catch(() => null);
+          const job = r?.ok ? ((await r.json()) as { job: StickJob | null }).job : null;
+          if (page && item === id && isRunning(job)) page.job = job;
+          else {
+            await load(id);
+            lastLoad = Date.now();
+          }
+        } else if (Date.now() - lastLoad >= 5000) {
+          await load(id);
+          lastLoad = Date.now();
+        }
         tick();
-      }, untrack(() => isRunning(page?.job ?? null)) ? 1500 : 5000);
+      }, 250);
     };
     tick();
-    return () => clearTimeout(timer);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   });
 
   $effect(() => {
@@ -138,12 +158,14 @@
   async function eject() {
     if (!page) return;
     busy = true;
+    ejecting = true;
     try {
       const r = await (await fetch(`/api/sticks/${page.stick.id}/eject`, { method: 'POST' })).json();
       ejectNote = r.ok ? 'Ejected. Safe to unplug.' : `Couldn’t eject: ${r.reason ?? 'the stick is in use'}.`;
       void sticks.load();
     } finally {
       busy = false;
+      ejecting = false;
     }
   }
 
@@ -185,8 +207,10 @@
 
   function phaseText(j: Extract<StickJob, { state: 'syncing' }>): string {
     const p = j.progress;
-    if (p.phase === 'copying') return `Copying ${p.done + (p.done < p.total ? 1 : 0)} of ${p.total}${p.current ? ` · ${p.current}` : ''}`;
-    if (p.phase === 'analysis') return `Writing analysis ${p.done} of ${p.total}`;
+    const at = `${p.done + (p.done < p.total ? 1 : 0)} of ${p.total}`;
+    if (p.phase === 'copying') return `Copying ${at}${p.current ? ` · ${p.current}` : ''}`;
+    if (p.phase === 'analysis') return `Writing analysis ${at}${p.current ? ` · ${p.current}` : ''}`;
+    if (p.phase === 'artwork') return `Adding artwork ${at}`;
     if (p.phase === 'database') return 'Writing the playlists';
     if (p.phase === 'cleaning') return 'Tidying up';
     return 'Checking the stick';
@@ -283,7 +307,8 @@
           <p>Analysing {plural(job.waiting, 'track')} first…</p>
         {:else if job.state === 'syncing'}
           <p>{phaseText(job)}</p>
-          {#if job.progress.total}<progress max={job.progress.total} value={job.progress.done}></progress>{/if}
+          {#if job.progress.bytesTotal}<progress max={job.progress.bytesTotal} value={job.progress.bytesDone ?? 0}></progress>
+          {:else if job.progress.total}<progress max={job.progress.total} value={job.progress.done}></progress>{/if}
         {/if}
         <p class="warn">Don’t unplug.</p>
         <button class="button link" onclick={cancel}>Stop</button>
@@ -322,7 +347,7 @@
           {/if}
           <div class="actions">
             <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || p.bytesToCopy > p.freeBytes || (!p.add && !p.remove && !p.recopy && !p.reanalyse && page.behind === 0)} onclick={() => sync()}>Sync</button>
-            <button class="button secondary" disabled={busy} onclick={eject}>Eject</button>
+            <button class="button secondary" disabled={busy} onclick={eject}>{ejecting ? 'Ejecting…' : 'Eject'}</button>
           </div>
         {/if}
       {/if}
@@ -378,7 +403,7 @@
 </div>
 
 <style>
-  .stick-view { padding: 20px 28px 40px; overflow-y: auto; height: 100%; max-width: 760px; }
+  .stick-view { padding: 20px 28px 40px; overflow-y: auto; height: 100%; }
   header { margin-bottom: 14px; }
   h2 { margin: 0 0 4px; font-size: 20px; }
   h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-subtle); margin: 22px 0 8px; }

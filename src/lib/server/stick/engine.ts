@@ -39,10 +39,13 @@ export type SyncProblem =
 	| { kind: 'cancelled'; copied: number };
 
 export interface SyncProgress {
-	phase: 'checking' | 'copying' | 'analysis' | 'database' | 'cleaning' | 'done';
+	phase: 'checking' | 'copying' | 'analysis' | 'artwork' | 'database' | 'cleaning' | 'done';
 	done: number;
 	total: number;
 	current?: string;
+	/** While copying: bytes of audio copied so far and in all, for a bar that moves within a track. */
+	bytesDone?: number;
+	bytesTotal?: number;
 }
 
 export interface SyncResult {
@@ -126,6 +129,9 @@ const fileTypeOf = (usbPath: string) => {
 	const ext = extname(usbPath).toLowerCase().slice(1);
 	return (FileType as Record<string, number>)[ext === 'aif' ? 'aiff' : ext] ?? 0;
 };
+
+/** Writing analysis and removing files is synchronous: let the server answer progress checks between tracks. */
+const yieldToServer = () => new Promise<void>((r) => setTimeout(r, 0));
 
 const writeAtomic = (path: string, bytes: Uint8Array) => {
 	mkdirSync(dirname(path), { recursive: true });
@@ -299,18 +305,22 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	// 2. Copy.
 	const copied: PlannedTrack[] = [];
 	const facts = new Map<string, { size: number; sampleRate: number; bitrate: number }>();
+	const bytesTotal = plan.copy.reduce((a, p) => a + p.bytes, 0);
+	let bytesBefore = 0;
 	for (const [i, p] of plan.copy.entries()) {
 		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: copied.length } };
-		progress({ phase: 'copying', done: i, total: plan.copy.length, current: label(p) });
+		const step = (bytesDone: number) => progress({ phase: 'copying', done: i, total: plan.copy.length, current: label(p), bytesDone, bytesTotal });
+		step(bytesBefore);
 		try {
-			await copyAudio(p.desired.path, join(root, p.usbPath), p.convert);
+			await copyAudio(p.desired.path, join(root, p.usbPath), p.convert, (n) => step(bytesBefore + Math.min(n, p.bytes)));
 			const pr = probe(join(root, p.usbPath));
 			facts.set(p.fileId, { size: statSync(join(root, p.usbPath)).size, sampleRate: pr.sampleRate, bitrate: pr.bitrate });
 			copied.push(p);
 		} catch (e) {
 			failed.push({ label: label(p), reason: (e as Error).message });
 		}
-		progress({ phase: 'copying', done: i + 1, total: plan.copy.length, current: label(p) });
+		bytesBefore += p.bytes;
+		progress({ phase: 'copying', done: i + 1, total: plan.copy.length, current: label(p), bytesDone: bytesBefore, bytesTotal });
 	}
 	if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: copied.length } };
 	const copiedIds = new Set(copied.map((p) => p.fileId));
@@ -341,6 +351,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const toAnalyse = [...copied, ...plan.reanalyse];
 	for (const [i, p] of toAnalyse.entries()) {
 		progress({ phase: 'analysis', done: i, total: toAnalyse.length, current: label(p) });
+		await yieldToServer();
 		const slot = slotFor(p);
 		const at = join(root, slot.folder, slot.stem);
 		const files = analysisFiles(db, p, join(root, p.usbPath), rbIndex);
@@ -360,7 +371,9 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const artwork = new Map((record?.artwork ?? []).map((a) => [a.hash, a.id]));
 	let nextArt = Math.max(0, ...artwork.values()) + 1;
 	const artOf = new Map<string, number>();
-	for (const p of copied) {
+	for (const [i, p] of copied.entries()) {
+		progress({ phase: 'artwork', done: i, total: copied.length, current: label(p) });
+		await yieldToServer();
 		const thumbs = thumbnailsFor(join(root, p.usbPath)) ?? thumbnailsFor(p.desired.path);
 		if (!thumbs) {
 			artOf.set(p.fileId, 0);
@@ -476,6 +489,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	// 5. Remove what's gone (only what Booth's record says it wrote).
 	for (const [i, t] of plan.remove.entries()) {
 		progress({ phase: 'cleaning', done: i, total: plan.remove.length });
+		await yieldToServer();
 		rmSync(join(root, t.usbPath), { force: true });
 		for (const ext of ['DAT', 'EXT', '2EX']) rmSync(join(root, t.anlz.folder, `${t.anlz.stem}.${ext}`), { force: true });
 		removeEmptyDirs(root, dirname(join(root, t.usbPath)));

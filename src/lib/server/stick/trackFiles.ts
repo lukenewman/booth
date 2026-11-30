@@ -12,7 +12,8 @@
  */
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, rekordboxShiftMs, storedFromSpec } from '../analysis/grid';
@@ -109,13 +110,14 @@ function withTrackCues(db: Database, t: PlannedTrack, stickFile: string, files: 
 	return { dat: withCues(files.dat, 'DAT', cues, bpm, seek), ext: withCues(files.ext, 'EXT', cues, bpm, seek), tempoCenti: files.tempoCenti };
 }
 
-/** Copies (or converts) a track's audio to `dest` through a `.part` file, so a pulled stick never holds a half file under the real name. */
-export async function copyAudio(src: string, dest: string, convert: 'aiff' | 'mp3' | null): Promise<void> {
+/** Copies (or converts) a track's audio to `dest` through a `.part` file, so a pulled stick never holds a half file under the real name.
+ * A plain copy streams in chunks, reporting bytes as it goes and leaving the server free to answer progress checks meanwhile. */
+export async function copyAudio(src: string, dest: string, convert: 'aiff' | 'mp3' | null, onBytes?: (copied: number) => void): Promise<void> {
 	mkdirSync(dirname(dest), { recursive: true });
 	const part = `${dest}.part`;
 	try {
 		if (!convert) {
-			copyFileSync(src, part);
+			await streamCopy(src, part, onBytes);
 		} else {
 			const codec = convert === 'aiff' ? ['-f', 'aiff', '-c:a', 'pcm_s16be', '-write_id3v2', '1'] : ['-f', 'mp3', '-c:a', 'libmp3lame', '-b:a', '320k', '-id3v2_version', '3'];
 			const run = async (withArt: boolean) => {
@@ -132,6 +134,26 @@ export async function copyAudio(src: string, dest: string, convert: 'aiff' | 'mp
 	} catch (e) {
 		rmSync(part, { force: true });
 		throw e;
+	}
+}
+
+async function streamCopy(src: string, dest: string, onBytes?: (copied: number) => void): Promise<void> {
+	const from = await open(src, 'r');
+	const to = await open(dest, 'w');
+	try {
+		const buf = Buffer.allocUnsafe(1 << 20);
+		let copied = 0;
+		for (;;) {
+			const { bytesRead } = await from.read(buf, 0, buf.length, null);
+			if (!bytesRead) break;
+			let off = 0;
+			while (off < bytesRead) off += (await to.write(buf, off, bytesRead - off)).bytesWritten;
+			copied += bytesRead;
+			onBytes?.(copied);
+		}
+	} finally {
+		await from.close();
+		await to.close();
 	}
 }
 
