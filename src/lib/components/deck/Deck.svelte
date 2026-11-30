@@ -122,7 +122,7 @@
         <span class="title">{player.nowPlaying.title}</span>
         <span class="artist">{player.nowPlaying.artist}</span>
       </div>
-      <span class="status" class:busy={t?.status === 'pending'} data-status={t?.status ?? 'loading'}>{#each status as p, i}{#if i} · {/if}{#if p.unsure}<span data-unsure>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
+      <span class="status" class:busy={t?.status === 'pending'} data-status={t?.status ?? 'loading'}>{#each status as p, i}{#if i}{' · '}{/if}{#if p.unsure}<span data-unsure>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
       {#if t?.prep}
         <button type="button" class="ready" class:on={t.prep.ready} disabled={!t.fileId || deck.readyBusy}
           onclick={() => deck.toggleReady()} aria-pressed={t.prep.marked}
