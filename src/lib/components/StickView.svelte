@@ -49,6 +49,7 @@
   let clearRekordbox = $state(false);
   let ejectNote = $state<string | null>(null);
   let setupName = $state('');
+  let setupError = $state('');
 
   async function load(id: string) {
     const r = await fetch(`/api/sticks/${id}`);
@@ -159,9 +160,12 @@
     try {
       const r = await fetch('/api/sticks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uuid: volume.uuid, name: setupName.trim() || volume.name }) });
       if (r.ok) {
+        setupError = '';
         const { id } = await r.json();
         await sticks.load();
         onNavigate({ section: 'stick', item: id });
+      } else {
+        setupError = ((await r.json().catch(() => null)) as { message?: string } | null)?.message ?? "Booth couldn't set up this drive.";
       }
     } finally {
       busy = false;
@@ -238,6 +242,7 @@
         <button class="button primary" type="submit" disabled={busy}>Set up</button>
         <button class="button link" type="button" onclick={notAStick}>Not a DJ stick</button>
       </form>
+      {#if setupError}<p class="warn" role="alert">{setupError}</p>{/if}
     {:else}
       <p class="muted">That drive isn’t plugged in any more.</p>
     {/if}

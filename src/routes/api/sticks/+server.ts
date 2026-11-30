@@ -10,7 +10,14 @@ export const GET: RequestHandler = () => json(sticksOverview(getDb()));
 export const POST: RequestHandler = async ({ request }) => {
   const body = (await request.json().catch(() => ({}))) as { uuid?: unknown; name?: unknown };
   if (typeof body.uuid !== 'string') throw error(400, 'uuid required');
-  const stick = setUpVolume(getDb(), body.uuid, typeof body.name === 'string' ? body.name.trim() : '');
+  let stick;
+  try {
+    stick = setUpVolume(getDb(), body.uuid, typeof body.name === 'string' ? body.name.trim() : '');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'EPERM' || code === 'EACCES') throw error(403, "macOS isn't letting Booth write to this drive. In System Settings → Privacy & Security → Files & Folders, allow Removable Volumes for the app Booth runs in, then try again.");
+    throw error(500, `Booth couldn't write to this drive (${code ?? (e as Error).message}).`);
+  }
   if (!stick) throw error(404, 'that drive is no longer plugged in');
   return json({ id: stick.id });
 };

@@ -5,6 +5,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
+import { ulid } from 'ulid';
 import { listFolders } from '../library/playlistFolders';
 import { previewSync } from './engine';
 import { desiredState } from './desired';
@@ -41,10 +42,11 @@ export function setUpVolume(db: Database, uuid: string, name: string): Stick | n
 	if (!v) return null;
 	const existing = readRecord(v.mountPoint);
 	if (existing) return getStick(db, existing.stickId) ?? createStick(db, name, existing.stickId);
-	const stick = createStick(db, name || v.name);
-	writeRecord(v.mountPoint, { version: 1, stickId: stick.id, writtenAt: new Date().toISOString(), pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
+	// The record goes on first: a drive Booth can't write to must not leave a stick nothing will ever match.
+	const stickId = ulid();
+	writeRecord(v.mountPoint, { version: 1, stickId, writtenAt: new Date().toISOString(), pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
 	forgetVolumeCache();
-	return stick;
+	return createStick(db, name || v.name, stickId);
 }
 
 /**
