@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Library hub mockup v5</title>
+<style>
+:root{--bg-sunken:#1f1f1d;--bg:#262624;--bg-raised:#2e2e2b;--bg-input:#353532;--border:#42423e;--text:#e6e3dc;--text-muted:#a39f96;--text-subtle:#8d8a82;--accent:#a58cf0;--accent-bg:#373249;--accent-border:#594c84;--warn:#d69a2c;--ok:#6fbf73;--font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg-sunken);color:var(--text);font:14px/1.45 var(--font)}
+.top{padding:12px 20px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.top b{font-size:13px;color:var(--text-muted);font-weight:500;margin-right:8px}
+.top .sep{width:1px;height:20px;background:var(--border);margin:0 8px}
+.pill{background:var(--bg-raised);border:1px solid var(--border);color:var(--text-muted);padding:5px 12px;border-radius:999px;cursor:pointer;font:13px var(--font)}
+.pill.on{background:var(--accent-bg);border-color:var(--accent-border);color:var(--text)}
+.app{display:flex;min-height:calc(100vh - 54px)}
+.side{width:190px;background:var(--bg);border-right:1px solid var(--border);padding:14px 10px;flex-shrink:0;font-size:13px}
+.side div{padding:5px 10px;border-radius:4px;color:var(--text-muted)}
+.side .on{background:var(--accent-bg);color:var(--text)}
+.side .h{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-subtle);margin-top:14px}
+.main{flex:1;padding:32px 40px}
+h1{font-size:22px;margin:0 0 18px;font-weight:600}
+/* tabs layout */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:16px;max-width:760px}
+.tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--text-muted);padding:8px 12px;font:14px var(--font);cursor:pointer;display:flex;gap:7px;align-items:center;margin-bottom:-1px}
+.tab.on{color:var(--text);border-bottom-color:var(--accent)}
+.badge{background:var(--warn);color:#1f1f1d;font-size:11px;font-weight:700;border-radius:999px;padding:0 6px;line-height:17px;min-width:17px;text-align:center}
+body.tabs-l .sec{display:none;max-width:760px}
+body.tabs-l .sec.on{display:block}
+body.tabs-l .sec > .sh{display:none}
+/* bento layout */
+body.bento-l .tabs{display:none}
+.grid{display:block}
+body.bento-l .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:1080px;align-items:start}
+body.bento-l .sec{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:16px 18px}
+body.bento-l .grid{grid-auto-rows:min-content}body.bento-l .sec[data-p=src]{grid-column:1;grid-row:1 / span 2}body.bento-l .sec[data-p=bak]{grid-column:1;grid-row:3 / span 2}body.bento-l .sec[data-p=att]{grid-column:2;grid-row:1}body.bento-l .sec[data-p=mig]{grid-column:2;grid-row:3 / span 2}
+.sh{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.sh h2{font-size:15px;margin:0;font-weight:600}
+/* content */
+.why{background:var(--bg-raised);border-radius:4px;padding:8px 10px 8px 30px;margin-bottom:12px;color:var(--text-muted);font-size:12.5px;position:relative}.why::before{content:'i';position:absolute;left:10px;top:9px;width:13px;height:13px;border:1px solid var(--text-subtle);border-radius:50%;font:600 9px/13px var(--font);text-align:center;color:var(--text-subtle)}
+.why b{display:none}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
+li:last-child{border-bottom:0}
+.i{width:18px;text-align:center;flex-shrink:0}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.todo{color:var(--text-subtle)}.now{color:var(--accent)}
+.t{flex:1}.t small{display:block;color:var(--text-subtle);font-size:12px}
+li.off .t{color:var(--text-muted)}
+li.current{background:var(--accent-bg);border:1px solid var(--accent-border);border-radius:6px;padding:10px 12px;margin:4px -13px}
+li.later .t{color:var(--text-subtle)}
+a{color:var(--accent);text-decoration:none;font-size:13px;white-space:nowrap}
+.btn{background:var(--accent);color:#1c1830;border-radius:4px;padding:5px 11px;font-weight:600}
+.ghost{border:1px solid var(--accent-border);border-radius:4px;padding:4px 10px}
+.lead{color:var(--text-muted);margin:4px 0 8px}
+.bar{height:4px;background:var(--bg-input);border-radius:2px;overflow:hidden;margin:2px 0 8px}.bar i{display:block;height:100%;background:var(--accent)}
+[data-v]{display:none}
+body.luke [data-v=luke],body.cristof [data-v=cristof]{display:revert}
+body.luke .grid[data-v=luke],body.cristof .grid[data-v=cristof]{display:block}
+body.bento-l.luke .grid[data-v=luke],body.bento-l.cristof .grid[data-v=cristof]{display:grid}
+.when{color:var(--text-subtle);font-size:12px;margin-left:6px}.ic{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;color:var(--text-muted);font-size:15px;cursor:pointer}.ic:hover{background:var(--bg-raised);color:var(--text)}.acts{display:flex;gap:2px}.hi{width:26px;height:26px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}.hi svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.sec[data-p=src] .hi{color:#6f9fd8;background:#6f9fd822}.sec[data-p=src] .sh h2{color:#6f9fd8}body.bento-l .sec[data-p=src]{border-top:2px solid #6f9fd888}.sec[data-p=att] .hi{color:#d69a2c;background:#d69a2c22}.sec[data-p=att] .sh h2{color:#d69a2c}body.bento-l .sec[data-p=att]{border-top:2px solid #d69a2c88}.sec[data-p=bak] .hi{color:#6fbf73;background:#6fbf7322}.sec[data-p=bak] .sh h2{color:#6fbf73}body.bento-l .sec[data-p=bak]{border-top:2px solid #6fbf7388}.sec[data-p=mig] .hi{color:#a58cf0;background:#a58cf022}.sec[data-p=mig] .sh h2{color:#a58cf0}body.bento-l .sec[data-p=mig]{border-top:2px solid #a58cf088}.sync{border:1px solid var(--border);border-radius:4px;padding:3px 9px;font-size:12px;color:var(--text);background:var(--bg-raised);cursor:pointer;white-space:nowrap}.lock{font-size:12px;color:var(--text-subtle)}.sec[data-p=ana] .hi{color:#4fb3a9;background:#4fb3a922}.sec[data-p=ana] .sh h2{color:#4fb3a9}body.bento-l .sec[data-p=ana]{border-top:2px solid #4fb3a988}body.bento-l .sec[data-p=ana]{grid-column:2;grid-row:2}</style></head>
+<body class="luke bento-l">
+<div class="top"><b>Mockup v12</b>
+<button class="pill on" data-k="who" data-c="luke">Your library today</button>
+<button class="pill" data-k="who" data-c="cristof">Cristof, day one</button>
+<span class="sep"></span>
+<button class="pill on" data-k="lay" data-c="bento-l">Bento</button>
+<button class="pill" data-k="lay" data-c="tabs-l">Tabs</button></div>
+<div class="app">
+<nav class="side">
+<div class="on">⌂ Your library</div>
+<div>Library</div><div>Playlists</div><div>Crates</div><div>Gigs</div>
+<div class="h">Sticks</div><div>XDJ stick</div>
+</nav>
+<main class="main">
+<h1>Your library</h1>
+
+<!-- ============ LUKE ============ -->
+<div data-v="luke">
+<div class="tabs">
+ <button class="tab on" data-p="src">Sources</button>
+ <button class="tab" data-p="att">Needs attention</button>
+ <button class="tab" data-p="bak">Backups</button>
+ <button class="tab" data-p="ana">Analysis</button>
+ <button class="tab" data-p="mig">Your files</button>
+</div>
+<div class="grid" data-v="luke">
+ <section class="sec on" data-p="src">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><h2>Sources</h2></div>
+  <div class="why"><b>Why</b>Booth reads your music where it already lives. Nothing is moved or changed.</div>
+  <ul>
+   <li><span class="i ok">✓</span><span class="t">Apple Music<span class="when">synced 16:05</span></span><span class="acts"><span class="sync">Sync now</span><span class="ic" title="Settings">⚙</span></span></li>
+   <li><span class="i ok">✓</span><span class="t">rekordbox<span class="when">synced 16:04</span></span><span class="acts"><span class="sync">Sync now</span><span class="ic" title="Settings">⚙</span></span></li>
+   <li><span class="i ok">✓</span><span class="t">Discogs<span class="when">synced 2 h ago</span></span><span class="acts"><span class="sync">Sync now</span><span class="ic" title="Settings">⚙</span></span></li>
+   <li><span class="i ok">✓</span><span class="t">Bandcamp<span class="when">synced yesterday</span></span><span class="acts"><span class="sync">Sync now</span><span class="ic" title="Settings">⚙</span></span></li>
+   <li class="off"><span class="i todo">+</span><span class="t">A folder<small>Downloads, old USB dumps, an external drive</small></span><a class="ghost" href="#">Add</a></li>
+  </ul>
+ </section>
+ <section class="sec" data-p="att">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg></span><h2>Needs attention</h2></div>
+  <div class="why"><b>Why</b>Things Booth noticed but won't decide for you, like the same song in two places. Nothing is deleted without you.</div>
+  <p class="lead">Nothing right now.</p>
+  <a href="#">Show what's been settled</a>
+ </section>
+ <section class="sec" data-p="bak">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/><path d="m9 12 2 2 4-4"/></svg></span><h2>Backups</h2></div>
+  <div class="why"><b>Why</b>Your stars, notes and playlists live in Booth. A copy on another drive keeps them safe if this Mac doesn't make it.</div>
+  <ul>
+   <li><span class="i ok">✓</span><span class="t">T7 Shield<small>Backed up yesterday</small></span><a href="#">Back up now</a></li>
+   <li><span class="i ok">✓</span><span class="t">2 more places</span><a href="#">Settings</a></li>
+  </ul>
+ </section>
+ <section class="sec" data-p="ana">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/></svg></span><h2>Analysis</h2></div>
+  <div class="why"><b>Why</b>Booth works out BPM, beat grids and waveforms itself, so your sticks have them without rekordbox.</div>
+  <ul><li><span class="i ok">✓</span><span class="t">All 4,457 files analysed<small>Booth's analysis leads over rekordbox's</small></span><span class="ic" title="Settings">⚙</span></li></ul>
+ </section>
+ <section class="sec wide" data-p="mig">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></span><h2>Your files</h2></div>
+  <div class="why"><b>Why</b>Booth keeps its own tidy, tagged copies of your files, so your names, stars and dates travel with the music. Apple Music and rekordbox can then play those copies. One release at a time, with undo.</div>
+  <p class="lead">Booth manages 17 of your 1,515 releases.</p>
+  <div class="bar"><i style="width:1.1%"></i></div>
+  <ul>
+   <li class="current"><span class="i now">→</span><span class="t">Let Booth manage your files<small>17 releases so far</small></span><a class="btn" href="#">Manage more</a></li>
+   <li class="later"><span class="i todo">○</span><span class="t">Point Apple Music and rekordbox at Booth's copies<small>Opens once Booth manages half your library (17 of 758 so far)</small></span><span class="lock">Later</span></li>
+   <li class="later"><span class="i todo">○</span><span class="t">Clear out the old copies</span></li>
+  </ul>
+ </section>
+</div>
+</div>
+
+<!-- ============ CRISTOF ============ -->
+<div data-v="cristof">
+<div class="tabs">
+ <button class="tab on" data-p="src">Sources</button>
+ <button class="tab" data-p="att">Needs attention <span class="badge">212</span></button>
+ <button class="tab" data-p="bak">Backups <span class="badge">!</span></button>
+ <button class="tab" data-p="ana">Analysis</button>
+ <button class="tab" data-p="mig">Your files</button>
+</div>
+<div class="grid" data-v="cristof">
+ <section class="sec on" data-p="src">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><h2>Sources</h2></div>
+  <div class="why"><b>Why</b>Booth reads your music where it already lives. Nothing is moved or changed.</div>
+  <ul>
+   <li><span class="i ok">✓</span><span class="t">Apple Music<span class="when">synced just now</span><small>2,140 tracks · 14 playlists</small></span><span class="acts"><span class="sync">Sync now</span><span class="ic" title="Settings">⚙</span></span></li>
+   <li><span class="i ok">✓</span><span class="t">USB dumps<span class="when">synced just now</span><small>Folder · 1,380 files</small></span><span class="acts"><span class="sync">Sync now</span><span class="ic" title="Settings">⚙</span></span></li>
+   <li class="off"><span class="i todo">+</span><span class="t">rekordbox<small>Cues, grids and playlists</small></span><a class="ghost" href="#">Connect</a></li>
+   <li class="off"><span class="i todo">+</span><span class="t">Discogs<small>Your record collection</small></span><a class="ghost" href="#">Connect</a></li>
+   <li class="off"><span class="i todo">+</span><span class="t">Bandcamp<small>Purchases and downloads</small></span><a class="ghost" href="#">Connect</a></li>
+   <li class="off"><span class="i todo">+</span><span class="t">Another folder</span><a class="ghost" href="#">Add</a></li>
+  </ul>
+ </section>
+ <section class="sec" data-p="att">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg></span><h2>Needs attention <span class="badge">212</span></h2></div>
+  <div class="why"><b>Why</b>Things Booth noticed but won't decide for you, like the same song in two places. Nothing is deleted without you.</div>
+  <ul>
+   <li><span class="i warn">!</span><span class="t">203 tracks are in both Apple Music and a folder</span><a href="#">Look</a></li>
+   <li><span class="i warn">!</span><span class="t">9 tracks Apple Music lists aren't on disk</span><a href="#">Look</a></li>
+  </ul>
+ </section>
+ <section class="sec" data-p="bak">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/><path d="m9 12 2 2 4-4"/></svg></span><h2>Backups <span class="badge">!</span></h2></div>
+  <div class="why"><b>Why</b>Your stars, notes and playlists live in Booth. A copy on another drive keeps them safe if this Mac doesn't make it.</div>
+  <p class="lead">No backups set up yet.</p>
+  <a class="btn" href="#">Set up a backup</a>
+ </section>
+ <section class="sec" data-p="ana">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/></svg></span><h2>Analysis</h2></div>
+  <div class="why"><b>Why</b>Booth works out BPM, beat grids and waveforms itself, so your sticks have them without rekordbox.</div>
+  <p class="lead">Analysing 1,324 of 3,310 files · about 20 minutes left</p><div class="bar"><i style="width:40%"></i></div><ul><li><span class="i now">↯</span><span class="t">Fast mode<small>Uses more cores; fans will run</small></span><a class="ghost" href="#">Turn on</a></li></ul>
+ </section>
+ <section class="sec wide" data-p="mig">
+  <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></span><h2>Your files</h2></div>
+  <div class="why"><b>Why</b>Booth keeps its own tidy, tagged copies of your files, so your names, stars and dates travel with the music. Apple Music can then play those copies. One release at a time, with undo.</div>
+  <p class="lead">Not started. Your files stay where they are until you choose.</p>
+  <ul>
+   <li class="later"><span class="i todo">○</span><span class="t">Back up first</span></li>
+   <li class="later"><span class="i todo">○</span><span class="t">Let Booth manage your files</span></li>
+   <li class="later"><span class="i todo">○</span><span class="t">Point Apple Music at Booth's copies</span></li>
+   <li class="later"><span class="i todo">○</span><span class="t">Clear out the old copies</span></li>
+  </ul>
+ </section>
+</div>
+</div>
+
+</main></div>
+<script>
+const st={who:'luke',lay:'bento-l'};
+function apply(){document.body.className=st.who+' '+st.lay;document.querySelectorAll('.pill').forEach(p=>p.classList.toggle('on',st[p.dataset.k]===p.dataset.c))}
+document.querySelectorAll('.pill').forEach(p=>p.onclick=()=>{st[p.dataset.k]=p.dataset.c;apply()});
+document.querySelectorAll('.tabs').forEach(g=>g.addEventListener('click',e=>{const t=e.target.closest('.tab');if(!t)return;
+ g.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+ g.parentElement.querySelectorAll('.sec').forEach(s=>s.classList.toggle('on',s.dataset.p===t.dataset.p));}));
+</script>
+</body></html>
