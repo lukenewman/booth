@@ -24,6 +24,7 @@
   import RunoutFilter from './RunoutFilter.svelte';
   import AttentionView from './AttentionView.svelte';
   import StickView from './StickView.svelte';
+  import SourceModal from './hub/SourceModal.svelte';
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
   import MusicLibraryBanner from './MusicLibraryBanner.svelte';
@@ -436,6 +437,7 @@ import RecordingPill from './RecordingPill.svelte';
   {/if}
   </div>
   <Deck />
+  <SourceModal />
   <PlayerBar deckToggle onOpenRelease={(id) => (isAttention ? openAttentionRelease(id) : openReleaseFromPlayer(id))} />
 </div>
 
