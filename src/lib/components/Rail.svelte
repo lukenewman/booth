@@ -5,8 +5,22 @@
   import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
   import { sticks, isRunning, type StickSummary } from '$lib/stores/sticks.svelte';
   import { onMount } from 'svelte';
+  import { hub } from '$lib/stores/hub.svelte';
+  import { backup } from '$lib/stores/backup.svelte';
+  import { attentionTotal, backupNeedsYou } from '$lib/hub';
 
-  onMount(() => sticks.start());
+  onMount(() => {
+    sticks.start();
+    void hub.load();
+    void backup.load();
+  });
+
+  // Small badges on Your library, only when something needs the user.
+  const hubAttention = $derived(hub.summary ? attentionTotal(hub.summary.attention) : 0);
+  const hubBackupFlag = $derived(
+    !!backup.status && !!hub.summary &&
+      backupNeedsYou({ destinations: backup.status.destinations.length, daysSince: backup.status.daysSince, lastBackupAt: backup.status.lastBackupAt }, hub.summary.files.managed),
+  );
 
   /** One line saying where a stick stands. */
   function stickStatus(s: StickSummary): string {
@@ -248,6 +262,14 @@
 
 <aside class="rail">
   <div class="section">
+    <button class="item" class:active={isActive('hub', 'library')} onclick={() => onSelect?.({ section: 'hub', item: 'library' })}>
+      <span>Your library</span>
+      {#if hubAttention > 0}<span class="count attention" title="Needs attention">{hubAttention.toLocaleString()}</span>{/if}
+      {#if hubBackupFlag}<span class="flag" class:alone={hubAttention === 0} title="Backups need you">!</span>{/if}
+    </button>
+  </div>
+
+  <div class="section">
     <div class="label">Library</div>
     <button
       class="item"
@@ -475,6 +497,8 @@
   .dot.local    { background: var(--src-local); }
   .dot.dim { opacity: 0.35; }
   .item .count.attention { color: var(--accent); }
+  .item .flag { color: var(--warn, #d69a2c); font-weight: 700; font-size: 12px; }
+  .item .flag.alone { margin-left: auto; }
 
   .item.drop-target {
     background: var(--accent-bg);

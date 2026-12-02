@@ -96,3 +96,21 @@ export function analysisEtaMinutes(first: { at: number; done: number } | null, l
   if (rate <= 0) return null;
   return Math.ceil(Math.max(0, latest.total - latest.done) / rate / 60_000);
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** "synced 16:05" today, "synced 28 Nov" before, in the viewer's time zone. */
+export function syncedLabel(iso: string | null, now = new Date()): string {
+  if (!iso) return 'not synced yet';
+  const d = new Date(iso);
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return sameDay ? `synced ${pad(d.getHours())}:${pad(d.getMinutes())}` : `synced ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+export function backedUpLabel(daysSince: number | null): string {
+  if (daysSince === null) return 'never backed up';
+  if (daysSince <= 0) return 'backed up today';
+  if (daysSince === 1) return 'backed up yesterday';
+  return `backed up ${daysSince} days ago`;
+}

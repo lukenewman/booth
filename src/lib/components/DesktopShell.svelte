@@ -25,6 +25,7 @@
   import AttentionView from './AttentionView.svelte';
   import StickView from './StickView.svelte';
   import SourceModal from './hub/SourceModal.svelte';
+  import LibraryHub from './hub/LibraryHub.svelte';
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
   import MusicLibraryBanner from './MusicLibraryBanner.svelte';
@@ -57,6 +58,7 @@ import RecordingPill from './RecordingPill.svelte';
   const isPlaylistView = $derived(c.isPlaylistView);
   const isAttention = $derived(c.isAttentionView);
   const isStick = $derived(c.isStickView);
+  const isHub = $derived(c.isHubView);
   // A gig always has a right pane: the crate, or a crate record's tracklist.
   const isGig = $derived(isPlaylistView && !!playlists.openPlaylist?.isGig);
 
@@ -141,7 +143,7 @@ import RecordingPill from './RecordingPill.svelte';
 <Player />
 
 <div class="shell">
-  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail) || isStick}>
+  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail) || isStick || isHub}>
   <Rail
     nav={explorerState.nav}
     entity={currentEntity}
@@ -179,7 +181,9 @@ import RecordingPill from './RecordingPill.svelte';
   />
 
   <section class="middle">
-    {#if isStick}
+    {#if isHub}
+      <LibraryHub />
+    {:else if isStick}
       <StickView item={explorerState.nav.item} onNavigate={(nav) => explorerState.setNav(nav)} />
     {:else if isPlaylistView && isGig}
       <GigView
@@ -370,8 +374,8 @@ import RecordingPill from './RecordingPill.svelte';
         <ReleasePane data={attnDetail.data} stylesFilter={false} />
       </section>
     {/if}
-  {:else if isStick}
-    <!-- The stick page spans the width; no detail pane. -->
+  {:else if isStick || isHub}
+    <!-- The stick page and the library hub span the width; no detail pane. -->
   {:else}
   <section class="right">
     {#if !explorerState.id && isSourcesView && selectedSource}

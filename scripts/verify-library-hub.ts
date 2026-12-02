@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { libraryHub } from '../src/lib/server/library/hub';
-import { analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt } from '../src/lib/hub';
+import { syncedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt } from '../src/lib/hub';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -53,6 +53,13 @@ assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 30_000, done: 50, total: 100
 assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 60_000, done: 10, total: 100 }) === 9, '10/min, 90 left → 9');
 assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 60_000, done: 7, total: 100 }) === 14, 'rounded up');
 assert(analysisEtaMinutes({ at: 0, done: 5 }, { at: 120_000, done: 5, total: 100 }) === null, 'no progress → no ETA');
+
+const now = new Date(2026, 11, 1, 18, 30);
+assert(syncedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'synced 16:05', 'today shows the time');
+assert(syncedLabel(new Date(2026, 10, 28, 9, 0).toISOString(), now) === 'synced 28 Nov', 'earlier shows the day');
+assert(syncedLabel(null, now) === 'not synced yet', 'never synced');
+assert(backedUpLabel(0) === 'backed up today' && backedUpLabel(1) === 'backed up yesterday' && backedUpLabel(2) === 'backed up 2 days ago', 'backup age');
+assert(backedUpLabel(null) === 'never backed up', 'never backed up');
 
 // Server summary on the fixture
 const db = new Database(':memory:');
