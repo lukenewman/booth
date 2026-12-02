@@ -18,8 +18,8 @@
 - **Landing:** the app opens on the hub when the URL has no `nav` and nothing is connected yet (no Apple Music, rekordbox, folder, Discogs token or Bandcamp user). Luke's daily launches still open the library. One line to change if Luke wants the hub every time; flag it in the commit.
 - **Sources leave the sidebar** on desktop only. A desktop URL with `nav=sources:*` is sent to the hub. The phone shell's Sources sheet and `SyncRunHistory` stay as they are (phone unchanged). The per-source track lists go with the sidebar items.
 - **Folders:** every folder row's gear and "Add a folder" open one Folders modal holding today's folder panel (which lists and adds all folders). Splitting it per folder is a follow-up.
-- **Bandcamp has no sync time** (it keeps no sync runs). Its row's small grey text is "N purchases"; its Sync now re-posts the saved username, which re-fetches. Its modal has no History tab.
-- **History tab:** the run list is pulled out of `SyncRunHistory` into `SyncRunList`, used by both. Apple Music, rekordbox and folders show the `local` runs; Discogs shows its own.
+- **Bandcamp rides the local sync** (the spec's "Bandcamp syncs on its own" is wrong: every local sync re-fetches the purchase list and re-matches it, and page tags are fetched behind it). So its row shows the local sync time, its Sync now runs the local sync, and its History tab shows the `local` runs, like Apple Music, rekordbox and folders.
+- **History tab:** the run list is pulled out of `SyncRunHistory` into `SyncRunList`, used by both. Apple Music, rekordbox, folders and Bandcamp show the `local` runs; Discogs shows its own.
 - **Discogs "connected" means a token is saved.** The hub also asks `/api/setup/discogs` once in the background (what the old gate did): `invalid_token` turns the row into a `!` row, "Discogs stopped accepting Booth's key" with **Reconnect**; `unreachable` changes nothing.
 - **The Discogs connect step** is the token part of the old setup screen, moved into `DiscogsConnect.svelte`; the old screen and its Apple Music step are deleted (Apple Music connect lives in its own modal).
 - **Without a Discogs token,** Add → Discogs shows "Connect Discogs to search for records and add them to your collection." with **Connect Discogs**, which opens the Discogs modal. Search, barcode scan and add are all inside that view, so this one gate covers them.
@@ -27,7 +27,7 @@
 - **Your files numbers:** releases = distinct releases with at least one local track; managed = releases with a Booth copy (loose tracks not counted); handed over = complete hand-over units; originals waiting = kept originals. Hand-over opens at `managed >= ceil(releases / 2)` (`HANDOVER_SHARE = 0.5`). Hidden when `releases > 0 && managed === releases && handedOver === managed && keptOriginals === 0` (so in practice not before BOO-165).
 - **Backup flag** (amber `!` on the card title): no destination, or `managed > 0` and `daysSince >= 7` (the nudge's `STALE_DAYS`) or never backed up.
 - **Analysis ETA** is measured on the page: rate from the first and latest progress samples the card has seen (at least 60 s apart), minutes left rounded up; no ETA until then or while paused. Copy: "Analysing 1,324 of 3,310 files · about 20 minutes left".
-- **Sync now on the three local rows is one button state:** while the local sync runs, all three show "Syncing…" and are disabled.
+- **Sync now on the local rows is one button state:** Apple Music, rekordbox, Bandcamp and folders all run the local sync; while it runs, all of them show "Syncing…" and are disabled.
 - **Booth Cloud** is a Backups row: "Booth Cloud: your phone, and a copy of your database", gear opens today's cloud panel in a modal (loaded the same guarded way `SyncRunHistory` loads it).
 
 ## Global Constraints
@@ -52,9 +52,9 @@
 
 - **Day one, nothing configured** (empty database, no settings file): the app opens on the hub with no error toast, Sources lists all four sources plus "Add a folder" as not connected, Needs attention says "Nothing right now", Backups says "No backups set up yet", Analysis says there's nothing to analyse yet, Your files says "Not started. Your files stay where they are until you choose.", and Add → Discogs shows the connect state. Test in Task 5 (fresh scratch server).
 - **An empty or tiny library in Your files:** 0 releases gives "Not started", no NaN or "0 of 0" bar, and the hand-over step greyed with a sensible count (1 release → opens at 1). Test in Task 1.
-- **A folder source whose drive is unplugged:** its row reads "not connected right now" as its small line (no `!`, no alarm), and Sync now on the others still works. Test in Task 1 (online passes through) and Task 5 (row copy).
+- **A folder source whose drive is unplugged:** its row reads "not connected right now" as its small line (no `!`, no alarm), and Sync now on the other rows still works. Test in Task 1 (online passes through) and Task 5 (row copy).
 - **A revoked Discogs token:** the app isn't blocked; the Discogs row shows `!` and Reconnect, which opens the modal on the connect step. Offline (`unreachable`) shows nothing alarming. Test in Task 5 with a bogus token in the scratch settings file (expect `unreachable` or `invalid_token`; assert the matching row).
-- **Clicking Sync now twice, or on two local rows:** one sync runs; all three local rows show "Syncing…" until it ends, then the synced time updates. Test in Task 3 step (CDP, against the scratch server's fixture folder).
+- **Clicking Sync now twice, or on two local rows:** one sync runs; every local row shows "Syncing…" until it ends, then the synced time updates. Test in Task 3 step (CDP, against the scratch server's fixture folder).
 
 ---
 
@@ -71,7 +71,7 @@
   - `type AttentionKind = 'duplicate' | 'missing' | 'unsupported' | 'takeover'`
   - `interface AttentionRow { kind: AttentionKind; count: number }`
   - `interface FilesState { releases: number; managed: number; handedOver: number; keptOriginals: number }`
-  - `interface HubSummary { sources: { appleMusic: boolean; rekordbox: boolean; discogs: { connected: boolean; lastSyncedAt: string | null }; bandcamp: { connected: boolean; purchases: number }; folders: { id: string; path: string; online: boolean | null }[]; localLastSyncedAt: string | null; anyConnected: boolean }; attention: AttentionRow[]; files: FilesState }`
+  - `interface HubSummary { sources: { appleMusic: boolean; rekordbox: boolean; discogs: { connected: boolean; lastSyncedAt: string | null }; bandcamp: boolean; folders: { id: string; path: string; online: boolean | null }[]; localLastSyncedAt: string | null; anyConnected: boolean }; attention: AttentionRow[]; files: FilesState }`
   - `HANDOVER_SHARE = 0.5`, `BACKUP_STALE_DAYS = 7`
   - `attentionSentence(row: AttentionRow): string`
   - `attentionTotal(rows: AttentionRow[]): number`
@@ -138,7 +138,7 @@ Expected: FAIL to import `../src/lib/hub`.
 
 - [ ] **Step 3: Implement the pure rules in `src/lib/hub.ts`** (signatures above). Step notes: manage "N releases so far" (or "Not started. Your files stay where they are until you choose." at 0); handover open note "One release at a time from its details"; clear note "Comes later". The first unlocked step not done is `current`; `backup` is done when it's absent, `manage` is never done while `managed < releases`.
 
-- [ ] **Step 4: Implement `libraryHub` and the route.** Counts per the "Your files numbers" and "Needs attention counts" decisions; folders from `folderStatus(db)` with paths through `tildePath`; Discogs sync time from `source_state` row `discogs`; Bandcamp purchases from `bandcampStatus`. `anyConnected` = any of Apple Music, rekordbox, a folder, Discogs token, Bandcamp user. The route calls `runMigrations(db)` like the takeover route.
+- [ ] **Step 4: Implement `libraryHub` and the route.** Counts per the "Your files numbers" and "Needs attention counts" decisions; folders from `folderStatus(db)` with paths through `tildePath`; Discogs sync time from `source_state` row `discogs`. `anyConnected` = any of Apple Music, rekordbox, a folder, Discogs token, Bandcamp user. The route calls `runMigrations(db)` like the takeover route.
 
 - [ ] **Step 5: Run it to verify it passes**
 
@@ -166,12 +166,12 @@ Expected: `all ok`; check reports 0 errors.
   - `SyncRunList.svelte` props `{ sourceId: string; syncing?: boolean; reloadKey?: number }` — everything `SyncRunHistory` does below its header today (load, poll, rows).
   - `DiscogsConnect.svelte` props `{ reason?: 'no_token' | 'invalid_token'; onConnected: (username: string) => void }`.
   - `type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'backup' | 'cloud' | 'analysis' | 'takeover'`
-  - `hub` store: `summary: HubSummary | null`, `discogsProblem: 'invalid_token' | null`, `syncing: 'local' | 'discogs' | 'bandcamp' | null`, `modal: { key: HubSourceKey; tab: 'settings' | 'history' } | null`, `load(): Promise<void>`, `checkDiscogs(): Promise<void>`, `sync(which: 'local' | 'discogs' | 'bandcamp'): Promise<void>` (no-op while `syncing` is set; bandcamp re-posts the saved username), `open(key, tab = 'settings')`, `close()` (reloads the summary and the backup store).
+  - `hub` store: `summary: HubSummary | null`, `discogsProblem: 'invalid_token' | null`, `syncing: 'local' | 'discogs' | null`, `modal: { key: HubSourceKey; tab: 'settings' | 'history' } | null`, `load(): Promise<void>`, `checkDiscogs(): Promise<void>`, `sync(which: 'local' | 'discogs'): Promise<void>` (no-op while `syncing` is set), `open(key, tab = 'settings')`, `close()` (reloads the summary and the backup store).
   - `SourceModal.svelte` reads `hub.modal` and renders, inside `Modal`:
     - apple-music: Settings = `MusicLibraryConnect` when not connected, then `PlaylistImportPanel`; History = `SyncRunList sourceId="local"`
     - rekordbox: `RekordboxPanel` + `PlaylistImportPanel source="rekordbox" app="rekordbox"`; History `local`
     - discogs: `DiscogsConnect` when no token or `discogsProblem`, else "Connected" with a Replace key link that shows `DiscogsConnect`; History `discogs`
-    - bandcamp: `BandcampPanel`; no tabs
+    - bandcamp: `BandcampPanel`; History `local`
     - folders: `FolderSourcesPanel`; History `local`
     - backup: `BackupPanel`; cloud: the cloud panel (guarded import, as in `SyncRunHistory`); analysis: `AnalysisPanel`; takeover: `TakeoverPanel` — no tabs
 - Deletes nothing yet (Task 4 removes the old screens).
@@ -208,7 +208,7 @@ Card rules (layout, colours and icons from the mockup's Bento view; rows are mar
 
 - [ ] **Step 1: Wire the nav and rail.** `?nav=hub:library` renders an empty `LibraryHub`; the rail item is first and `navRailNext/Prev` reach it. `bun check` 0 errors.
 - [ ] **Step 2: Build the five cards** per the rules above; `LibraryHub` calls `hub.load()` and `hub.checkDiscogs()` on mount and `backup.load()`.
-- [ ] **Step 3: Verify over CDP on the scratch server with the DB copy** (1400×900): snapshot the hub as JSON (card titles in order, each row's mark + sentence + action label, badges). Expected: five cards in the fixed placement (four if Your files is hidden), Apple Music / rekordbox / folder rows connected with synced times matching `/api/library/hub`, attention rows matching its `attention`, Your files numbers matching its `files`. Then the Review Focus double-sync check: scratch server with one fixture folder source (a scratch folder with two tagged mp3s from `scripts/fixtures`), click Sync now on Apple Music then rekordbox within 200 ms; expected: one new `local` run in `/api/sources/local/runs`, all three local rows showed "Syncing…", then a new synced time. Screenshot both widths for Luke.
+- [ ] **Step 3: Verify over CDP on the scratch server with the DB copy** (1400×900): snapshot the hub as JSON (card titles in order, each row's mark + sentence + action label, badges). Expected: five cards in the fixed placement (four if Your files is hidden), Apple Music / rekordbox / folder rows connected with synced times matching `/api/library/hub`, attention rows matching its `attention`, Your files numbers matching its `files`. Then the Review Focus double-sync check: scratch server with one fixture folder source (a scratch folder with two tagged mp3s from `scripts/fixtures`), click Sync now on Apple Music then rekordbox within 200 ms; expected: one new `local` run in `/api/sources/local/runs`, every local row showed "Syncing…", then a new synced time. Screenshot both widths for Luke.
 - [ ] **Step 4: Commit** — `feat(hub): Your library page with five cards (BOO-166)`
 
 ---
@@ -247,7 +247,6 @@ Card rules (layout, colours and icons from the mockup's Bento view; rows are mar
 ## Deferred to follow-up tickets (file in Task 5)
 
 - One modal per folder instead of one Folders modal for all of them.
-- Bandcamp sync time (needs Bandcamp to record sync runs).
 - Your files' hand-over step linking to a "managed releases" list, if the library has no such filter yet.
 - Decide whether the hub should open on every launch, not only the first (Luke's call after Cristof's session).
 - Remove the now-unreachable desktop Sources code paths in the explorer controller once the phone shell's Sources sheet is reworked.

@@ -125,7 +125,7 @@ None in the bento layout; the card titles carry them. **Needs attention** shows 
 
 ## How syncing maps onto the rows
 
-Apple Music, rekordbox and folders are all read by the one local sync, so their "synced" times are that sync's, and **Sync now** on any of them runs it. Discogs and Bandcamp sync on their own. With Discogs optional, the screens that need it (search, barcode scan, adding to the collection) say so and offer to connect, instead of the app being blocked.
+Apple Music, rekordbox, folders and Bandcamp are all read by the one local sync (Bandcamp's purchase list is re-fetched on every local sync), so their "synced" times are that sync's, and **Sync now** on any of them runs it. Discogs syncs on its own. With Discogs optional, the screens that need it (search, barcode scan, adding to the collection) say so and offer to connect, instead of the app being blocked.
 
 ## Left to the builder
 
