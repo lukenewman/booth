@@ -4,6 +4,7 @@ import { env } from '$lib/server/env';
 import { getDb } from '$lib/server/db';
 import { runSync } from '$lib/server/library/sync_run';
 import { listSources } from '$lib/server/sources/registry';
+import { listFolderSources } from '$lib/server/library/folders';
 import { createScheduler, parseIntervalMinutes } from '$lib/server/library/scheduler';
 import { maybeSnapshot, seedPlaylistJournal } from '$lib/server/backup';
 import { loadSettingsFile } from '$lib/server/settings';
@@ -26,6 +27,7 @@ import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
 if (!building) loadSettingsFile();
 
 const triggered = new Set<string>();
+const BOOT_RETRY_MS = 5 * 60_000;
 
 function autoSyncOnce(sourceId: string) {
   if (triggered.has(sourceId)) return;
@@ -41,19 +43,35 @@ function autoSyncOnce(sourceId: string) {
     })
     .catch((e) => {
       console.warn(`[boot] ${sourceId} sync failed:`, e);
-      triggered.delete(sourceId); // allow retry on next request
+      // Allow a retry, but not on the very next request: the UI polls about
+      // once a second, and re-arming straight away turned a persistent failure
+      // (no token, a revoked token) into a failed run every second (BOO-185).
+      const timer = setTimeout(() => triggered.delete(sourceId), BOOT_RETRY_MS);
+      (timer as unknown as { unref?: () => void }).unref?.();
     });
 }
 
 /**
- * Sources worth syncing: skip stubs, and skip `local` unless ITUNES_XML_PATH
- * is set, since its sync (Apple Music XML parse) would just throw.
+ * Sources worth syncing: skip stubs, skip `local` until there is something
+ * local to sync (see hasLocalMusic), and skip
+ * Discogs until a token is connected. Re-read on every request, so connecting
+ * Discogs makes the next request start its first sync.
  */
 function eligibleSourceIds(): string[] {
   return listSources()
     .filter((s) => !s.isStub)
-    .filter((s) => !(s.id === 'local' && !env.ITUNES_XML_PATH))
+    .filter((s) => !(s.id === 'local' && !hasLocalMusic()))
+    .filter((s) => !(s.id === 'discogs' && !env.DISCOGS_TOKEN?.trim()))
     .map((s) => s.id);
+}
+
+/**
+ * Music.app's library, Booth's chosen folder or a folder source: any one is
+ * enough for the local sync, so music that is only folders syncs too
+ * (BOO-173). Before any is set the sync would only create empty folders.
+ */
+function hasLocalMusic(): boolean {
+  return !!env.ITUNES_XML_PATH?.trim() || !!env.BOOTH_LIBRARY_PATH?.trim() || listFolderSources(getDb()).length > 0;
 }
 
 /**
