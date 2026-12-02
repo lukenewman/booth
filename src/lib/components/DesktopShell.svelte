@@ -13,7 +13,6 @@
   import EmptyState from './EmptyState.svelte';
   import Scanner from './Scanner.svelte';
   import SessionLog from './SessionLog.svelte';
-  import SyncRunHistory from './SyncRunHistory.svelte';
   import PlaylistView from './PlaylistView.svelte';
   import GigView from './GigView.svelte';
   import CratePanel from './CratePanel.svelte';
@@ -28,8 +27,7 @@
   import LibraryHub from './hub/LibraryHub.svelte';
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
-  import MusicLibraryBanner from './MusicLibraryBanner.svelte';
-  import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
+  import { hub } from '$lib/stores/hub.svelte';
   import { onMount } from 'svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
@@ -44,7 +42,6 @@ import RecordingPill from './RecordingPill.svelte';
   // exposes getters — a plain const would snapshot the value once.
   const sources = $derived(c.sources);
   const counts = $derived(c.counts);
-  const syncing = $derived(c.syncing);
   const listItems = $derived(c.listItems);
   const listTotal = $derived(c.listTotal);
   const listHasMore = $derived(c.listHasMore);
@@ -76,7 +73,6 @@ import RecordingPill from './RecordingPill.svelte';
   const showReleaseOnlySourceEmpty = $derived(c.showReleaseOnlySourceEmpty);
   const toolbarPlaceholder = $derived(c.toolbarPlaceholder);
   const discogsSearchUrl = $derived(c.discogsSearchUrl);
-  const syncRunsReloadKey = $derived(c.syncRunsReloadKey);
   const sourceMetaForDetail = $derived(c.sourceMetaForDetail);
   const releaseDetailCta = $derived(c.releaseDetailCta);
 
@@ -93,7 +89,6 @@ import RecordingPill from './RecordingPill.svelte';
   const onAddRowSelect = c.onAddRowSelect;
   const popDrill = c.popDrill;
   const handleUndo = c.handleUndo;
-  const handleSync = c.handleSync;
 
   // Desktop-only view state: no controller logic reads these, and MobileShell
   // will want its own.
@@ -115,7 +110,21 @@ import RecordingPill from './RecordingPill.svelte';
   }
   $effect(() => { if (!isAttention) attnDetail = null; });
 
-  onMount(() => void musicLibrary.load());
+  // First run lands on Your library: no nav in the URL and nothing connected yet. Daily launches open the library.
+  // To open the hub on every launch, drop the anyConnected check.
+  onMount(() => {
+    if (new URLSearchParams(location.search).has('nav')) return;
+    void hub.load().then(() => {
+      if (hub.summary && !hub.summary.sources.anyConnected && explorerState.nav.section === 'library' && explorerState.nav.item === 'all') {
+        explorerState.setNav({ section: 'hub', item: 'library' });
+      }
+    });
+  });
+  // Sources left the desktop sidebar: their panels and history live in Your library's modals.
+  $effect(() => {
+    if (explorerState.nav.section === 'sources') explorerState.setNav({ section: 'hub', item: 'library' });
+  });
+  const addNeedsDiscogs = $derived(isAddView && hub.summary?.sources.discogs.connected === false);
 
   // "Save as smart playlist": the current genre/style filter (plus starred,
   // when browsing Starred) becomes a playlist that keeps itself up to date.
@@ -131,13 +140,6 @@ import RecordingPill from './RecordingPill.svelte';
     if (created) explorerState.setNav({ section: 'playlist', item: created.id });
     else toast.show('Couldn’t create the smart playlist', { kind: 'error' });
   }
-  // Where the Music library offer appears: once in the library (it can be
-  // dismissed), and for good under Sources → Local, which it fills.
-  const musicOffer = $derived(
-    explorerState.nav.section === 'library' ? 'nudge'
-    : explorerState.nav.section === 'sources' && explorerState.nav.item === 'local' ? 'local'
-    : null,
-  );
 </script>
 
 <Player />
@@ -203,6 +205,13 @@ import RecordingPill from './RecordingPill.svelte';
       />
     {:else if isAttention}
       <AttentionView onChanged={() => c.reloadCounts()} openReleaseId={attnDetail?.id ?? null} onOpenRelease={openAttentionRelease} />
+    {:else if addNeedsDiscogs}
+      <!-- Search, barcode scan and adding all live in this view, so one gate covers them. -->
+      <EmptyState
+        title="Connect Discogs to search for records and add them to your collection."
+        cta="Connect Discogs"
+        onCta={() => hub.open('discogs')}
+      />
     {:else}
     <ListviewToolbar
       bind:query={explorerState.q}
@@ -213,11 +222,6 @@ import RecordingPill from './RecordingPill.svelte';
       showEntityToggle={showEntityToggle}
       entity={currentEntity}
       onEntityChange={(e) => explorerState.setEntityKind(e)}
-      showSyncChip={isSourcesView}
-      syncIsStub={selectedSource?.isStub ?? false}
-      syncLastAt={selectedSource?.lastSyncedAt ?? null}
-      syncing={syncing === selectedSource?.id}
-      onSync={handleSync}
       externalSearchUrl={discogsSearchUrl}
       showViewToggle={!isAddView && currentEntity === 'releases'}
       view={releaseView}
@@ -266,12 +270,6 @@ import RecordingPill from './RecordingPill.svelte';
 
     {#if explorerState.nav.section === 'library'}
       <BackupNudge />
-    {/if}
-
-    {#if musicOffer}
-      {#key musicOffer}
-        <MusicLibraryBanner dismissible={musicOffer === 'nudge'} onConnected={c.reloadAfterSync} />
-      {/key}
     {/if}
 
     {#if isSourcesView && selectedSource?.isStub}
@@ -378,15 +376,7 @@ import RecordingPill from './RecordingPill.svelte';
     <!-- The stick page and the library hub span the width; no detail pane. -->
   {:else}
   <section class="right">
-    {#if !explorerState.id && isSourcesView && selectedSource}
-      <SyncRunHistory
-        sourceId={selectedSource.id}
-        sourceName={selectedSource.name}
-        isStub={selectedSource.isStub}
-        syncing={syncing === selectedSource.id}
-        reloadKey={syncRunsReloadKey}
-      />
-    {:else if !explorerState.id}
+    {#if !explorerState.id}
       <EmptyState title={
         currentEntity === 'tracks'  ? 'Select a track to see details'
         : currentEntity === 'artists' ? 'Select an artist to see details'

@@ -1,6 +1,6 @@
 /**
- * Whether the Apple Music library is connected, shared by the library nudge,
- * the Sources → Local view and the first-run screen.
+ * Whether the Apple Music library is connected, for its connect step in
+ * Your library's Apple Music modal.
  */
 class MusicLibraryStore {
   /** null until the first load lands. */

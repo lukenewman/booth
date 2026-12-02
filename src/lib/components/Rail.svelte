@@ -97,17 +97,6 @@
     return nav.section === section && nav.item === item;
   }
 
-  function relativeTime(iso: string | null): string {
-    if (!iso) return '';
-    const seconds = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-    if (seconds < 60) return `${seconds}s ago`;
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}m ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
-    return `${Math.floor(hours / 24)}d ago`;
-  }
-
   const writableSources = $derived(sources.filter((s) => s.id === 'discogs')); // TODO: derive via CollectionWritable when more writable adapters land
 
   let creating = $state(false);
@@ -401,22 +390,6 @@
   {/if}
 
   <div class="section">
-    <div class="label">Sources</div>
-    {#each sources as src}
-      <button
-        class="item"
-        class:active={isActive('sources', src.id)}
-        title={src.lastSyncedAt ? relativeTime(src.lastSyncedAt) : ''}
-        onclick={() => onSelect?.({ section: 'sources', item: src.id })}
-      >
-        <span class="dot {src.id}" class:dim={src.isStub}></span>
-        <span>{src.name}</span>
-        <span class="count">{src.isStub ? '—' : src.count.toLocaleString()}</span>
-      </button>
-    {/each}
-  </div>
-
-  <div class="section">
     <div class="label">Add</div>
     {#each writableSources as src}
       <button
@@ -489,13 +462,6 @@
     margin-left: auto;
     font-variant-numeric: tabular-nums;
   }
-  .dot {
-    width: 6px; height: 6px; border-radius: 50%;
-    flex-shrink: 0;
-  }
-  .dot.discogs   { background: var(--src-discogs); }
-  .dot.local    { background: var(--src-local); }
-  .dot.dim { opacity: 0.35; }
   .item .count.attention { color: var(--accent); }
   .item .flag { color: var(--warn, #d69a2c); font-weight: 700; font-size: 12px; }
   .item .flag.alone { margin-left: auto; }

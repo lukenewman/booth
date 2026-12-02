@@ -12,7 +12,6 @@
   import { player } from '$lib/stores/player.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import PlaylistPicker from '$lib/components/PlaylistPicker.svelte';
-  import DiscogsOnboarding from '$lib/components/DiscogsOnboarding.svelte';
   import { CLOUD } from '$lib/cloudMode';
   // Static, unlike the other cloud screens: it is what shows when their chunk can't be loaded.
   import Unreachable from '$lib/components/cloud/Unreachable.svelte';
@@ -25,7 +24,6 @@
   // one shell then hydrating into the other would flash and double-fetch.
   let isMobile = $state(false);
 
-  let setupNeeded = $state<null | 'no_token' | 'invalid_token'>(null);
   let probed = $state(false);
   let shortcutOpen = $state(false);
   let pickerTarget = $state<{ kind: 'track' | 'release'; id: string } | null>(null);
@@ -77,29 +75,19 @@
     const onShellChange = (e: MediaQueryListEvent) => (isMobile = CLOUD || e.matches);
     mq.addEventListener('change', onShellChange);
 
-    // Fire-and-forget setup probe — kept out of onMount's return path so the
+    // The cloud's first status check, kept out of onMount's return path so the
     // teardown below resolves synchronously (Svelte's onMount can't accept
-    // an async function that also returns a cleanup).
-    // The cloud has no Discogs setup to probe.
-    void (async () => {
-      if (CLOUD) {
+    // an async function that also returns a cleanup). Nothing gates the Mac app:
+    // Discogs is optional and connects from Your library.
+    if (CLOUD) {
+      void (async () => {
         installCloudFetch();
         await checkCloud();
         probed = true;
-        return;
-      }
-      try {
-        const res = await fetch('/api/setup/discogs');
-        const data = await res.json().catch(() => ({}));
-        if (data?.status === 'no_token' || data?.status === 'invalid_token') {
-          setupNeeded = data.status;
-        }
-      } catch {
-        // Treat as no setup error — endpoint failures surface via toast on use.
-      } finally {
-        probed = true;
-      }
-    })();
+      })();
+    } else {
+      probed = true;
+    }
 
     // Listview row navigation (↑/↓ and ⏎-to-open) lives inside Explorer
     // through DOM focus; deeper integration is in BACKLOG.md.
@@ -329,8 +317,6 @@
   <screens.SignIn />
 {:else if CLOUD && screens && cloudSession.waiting}
   <screens.Waiting />
-{:else if setupNeeded}
-  <DiscogsOnboarding reason={setupNeeded} onDone={() => (setupNeeded = null)} />
 {:else}
   {#if isMobile}
     <MobileShell />

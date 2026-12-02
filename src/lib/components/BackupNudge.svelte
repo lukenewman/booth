@@ -47,9 +47,9 @@
     {#if s?.destinations.length && !anyOnline}
       <span class="muted">Connect a backup drive to back up.</span>
     {:else if s?.destinations.length}
-      <button class="primary" onclick={async () => { await backup.start(); explorerState.setNav({ section: 'sources', item: 'local' }); }}>Back up now</button>
+      <button class="primary" onclick={async () => { await backup.start(); explorerState.setNav({ section: 'hub', item: 'library' }); }}>Back up now</button>
     {:else}
-      <button class="primary" onclick={() => explorerState.setNav({ section: 'sources', item: 'local' })}>Pick a backup drive</button>
+      <button class="primary" onclick={() => explorerState.setNav({ section: 'hub', item: 'library' })}>Pick a backup drive</button>
     {/if}
     <button class="dismiss" aria-label="Not now" onclick={dismiss}>Not now</button>
   </div>

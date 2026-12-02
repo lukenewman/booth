@@ -1,5 +1,5 @@
 /**
- * Backup status, shared by the panel in Sources → Local and the nudge above
+ * Backup status, shared by the backup panel, the Backups card in Your library and the nudge above
  * the library. Polls while a run is going.
  */
 export interface DestinationStatus {

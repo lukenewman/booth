@@ -2,7 +2,7 @@
   /**
    * Booth's own analysis of the library (tempo, beat grids, waveforms): how far
    * it has got, fast mode, and — when rekordbox is connected — whose analysis
-   * leads. Shown in Sources → Local beside the rekordbox panel.
+   * leads. Opens from the Analysis card in Your library.
    */
   import { onMount } from 'svelte';
 
