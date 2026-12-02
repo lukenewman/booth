@@ -64,6 +64,23 @@ const spawner: q.WorkerSpawner = () => {
 };
 q.__setEnvironmentForTests({ cores: 10, memGb: 32, onBattery: false, gridsSupported: true, modelReady: true });
 
+// On request (BOO-181): nothing is pending until it's asked for, on a stick, or the whole library is on.
+const { requestAnalysis } = await import('../src/lib/server/analysis/requests');
+db.prepare(`INSERT INTO artist (id, name) VALUES ('ar', 'Artist')`).run();
+db.prepare(`INSERT INTO release (id, title, artist_id) VALUES ('rel', 'Release', 'ar')`).run();
+for (const k of ['a', 'b', 'c']) db.prepare(`INSERT INTO track (id, title, artist_id, release_id) VALUES (?, ?, 'ar', ?)`).run(`t${k}`, k, k === 'c' ? null : 'rel');
+assert(q.analysisScope() === 'requested', 'on request by default');
+assert(q.pendingFiles(db).length === 0, 'nothing pending at connect');
+assert(JSON.stringify(q.pendingFiles(db, { priority: ['fb'] }).map((f) => f.fileId)) === '["fb"]', 'a stick or deck file is pending without asking');
+const asked = requestAnalysis(db, { kind: 'release', id: 'rel' });
+assert(asked.files === 2 && asked.analysed === 0, 'a release asks for its tracks\' files');
+assert(JSON.stringify(q.pendingFiles(db).map((f) => f.fileId)) === '["fb","fa"]', 'requested files are pending');
+assert(requestAnalysis(db, { kind: 'track', id: 'tc' }).files === 1, 'a single track can be asked for');
+assert(requestAnalysis(db, { kind: 'track', id: 'nope' }).files === 0, 'an unknown track asks for nothing');
+db.prepare(`DELETE FROM analysis_request`).run();
+q.setAnalysisScope('library');
+assert(q.pendingFiles(db).length === 3, 'the whole library when switched on');
+
 // Priority first, then newest first.
 assert(JSON.stringify(q.pendingFiles(db).map((f) => f.fileId)) === '["fc","fb","fa"]', 'newest files first; orphan copies skipped');
 assert(q.pendingFiles(db, { priority: ['fa'] })[0].fileId === 'fa', 'priority files first');
@@ -114,5 +131,9 @@ q.setQueueMode('normal', false);
 db.prepare(`DELETE FROM file_analysis WHERE file_id = 'fc'`).run();
 writeFileSync(join(dir, 'analysis', 'fc.wave.tmp'), 'half written');
 assert(q.pendingFiles(db).some((f) => f.fileId === 'fc'), 'a file with only a leftover temp waveform is pending');
+// Back on request: files already analysed are still kept current when they change.
+q.setAnalysisScope('requested');
+utimesSync(files[1].path, new Date(), new Date(Date.now() + 9000));
+assert(q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'on request, an analysed file that changed is pending again');
 q.stopAnalysisQueue();
 if (failures) process.exit(1);

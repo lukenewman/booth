@@ -12,7 +12,7 @@ import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
-import { setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
+import { setAnalysisScope, setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
 import { deckPriorityFiles } from '$lib/server/deck/priority';
 import { stickPriorityFiles } from '$lib/server/stick/sticks';
 import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
@@ -125,6 +125,7 @@ function snapshotOnBoot() {
 // scheduler. The site's demo library depends on it, since a boot sync would
 // pull the whole Discogs collection back into the pruned copy.
 const syncDisabled = env.BOOTH_NO_SYNC === '1';
+let analysisStarted = false;
 
 export const handle: Handle = async ({ event, resolve }) => {
   // Prerendering the cloud build's fallback page lands here; just render it.
@@ -140,11 +141,15 @@ export const handle: Handle = async ({ event, resolve }) => {
   resumeOwnedWritesOnce(getDb());
   // A hand-over interrupted between recording a move and making it is resolved.
   recoverHandoverOnce(getDb());
-  // Booth's own analysis of every library file, in the background.
+  // Booth's own analysis, in the background, of the files that are wanted.
   // BOOTH_NO_ANALYSIS=1 turns it off (demo libraries, throwaway servers).
-  if (env.BOOTH_NO_ANALYSIS !== '1') {
+  // Once per process: a later call would re-scan for pending files on every request.
+  if (env.BOOTH_NO_ANALYSIS !== '1' && !analysisStarted) {
+    analysisStarted = true;
     // The deck's open track first, then tracks headed to a stick.
     setPriorityProvider((db) => [...deckPriorityFiles(), ...stickPriorityFiles(db)]);
+    // On request unless the whole library is switched on (BOO-181); read here, after the settings file.
+    setAnalysisScope(env.BOOTH_ANALYSIS_SCOPE === 'library' ? 'library' : 'requested');
     startAnalysisQueue(getDb());
   }
   setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: env.BOOTH_ANALYSIS_SOURCE, REKORDBOX_XML_PATH: env.REKORDBOX_XML_PATH }));

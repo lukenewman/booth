@@ -1,6 +1,8 @@
 /**
- * The background analysis queue: every audio file a track uses gets Booth's
- * analysis, newest first, files headed to a stick before anything else. The
+ * The background analysis queue: the audio files someone wants analysed get
+ * Booth's analysis, newest first, the deck's track and files headed to a stick
+ * before anything else. "Wanted" is on request (BOO-181, see requests.ts) unless
+ * the whole library is switched on. The
  * database is the queue (pendingFiles), so it survives restarts. Workers are
  * separate processes (see worker.ts); the server stays the only writer. Workers
  * are stopped when nothing is left, which returns their ~5 GB each.
@@ -24,6 +26,8 @@ export interface QueueStatus {
 	done: number;
 	running: number;
 	mode: 'normal' | 'fast';
+	/** 'requested': what was asked for, sticks, the deck, and files already analysed. 'library': everything. */
+	scope: AnalysisScope;
 	onBattery: boolean;
 	batteryOverride: boolean;
 	gridsSupported: boolean;
@@ -35,6 +39,8 @@ export interface QueueStatus {
 	/** Files a track uses that are on disk. */
 	library: number;
 }
+
+export type AnalysisScope = 'requested' | 'library';
 
 export interface WorkerHandle {
 	send(job: { fileId: string; path: string; wavePath: string }): void;
@@ -85,13 +91,21 @@ interface Row {
 	file_size: number | null;
 	file_mtime_ms: number | null;
 	attempts: number | null;
+	wanted: number;
 }
 
-/** Audio files a track uses, on disk, that need (re-)analysis. */
-export function pendingFiles(db: Database, opts: { priority?: string[] } = {}): PendingFile[] {
+/**
+ * Audio files a track uses, on disk, that need (re-)analysis. Unless `everything`
+ * (default: the whole-library setting), only files that are wanted: requested,
+ * already analysed (kept current when they change), or in `priority`.
+ */
+export function pendingFiles(db: Database, opts: { priority?: string[]; everything?: boolean } = {}): PendingFile[] {
+	const everything = opts.everything ?? scope === 'library';
+	const first = new Set(opts.priority ?? []);
 	const rows = db
 		.prepare(
-			`SELECT f.id, f.path, f.first_seen_at, a.version, a.status, a.file_size, a.file_mtime_ms, a.attempts
+			`SELECT f.id, f.path, f.first_seen_at, a.version, a.status, a.file_size, a.file_mtime_ms, a.attempts,
+			        (a.file_id IS NOT NULL OR EXISTS (SELECT 1 FROM analysis_request r WHERE r.file_id = f.id)) AS wanted
 			   FROM audio_file f
 			   LEFT JOIN file_analysis a ON a.file_id = f.id
 			  WHERE f.present = 1
@@ -101,6 +115,7 @@ export function pendingFiles(db: Database, opts: { priority?: string[] } = {}): 
 		.all() as Row[];
 	const out: PendingFile[] = [];
 	for (const r of rows) {
+		if (!everything && !r.wanted && !first.has(r.id)) continue; // Not stat'd: a big library stays cheap to scan.
 		let st;
 		try {
 			st = statSync(r.path);
@@ -116,7 +131,6 @@ export function pendingFiles(db: Database, opts: { priority?: string[] } = {}): 
 			(r.status === 'failed' && (r.attempts ?? 0) > 0 && (r.attempts ?? 0) < MAX_WORKER_DEATHS);
 		if (pending) out.push({ fileId: r.id, path: r.path });
 	}
-	const first = new Set(opts.priority ?? []);
 	return [...out.filter((f) => first.has(f.fileId)), ...out.filter((f) => !first.has(f.fileId))];
 }
 
@@ -138,6 +152,7 @@ let db: Database | null = null;
 let spawn: WorkerSpawner = realSpawner;
 let mode: 'normal' | 'fast' = process.env.BOOTH_ANALYSIS_MODE === 'fast' ? 'fast' : 'normal';
 let batteryOverride = process.env.BOOTH_ANALYSIS_BATTERY_OVERRIDE === '1';
+let scope: AnalysisScope = process.env.BOOTH_ANALYSIS_SCOPE === 'library' ? 'library' : 'requested';
 let modelState: QueueStatus['model'] = 'unavailable';
 let modelError: string | undefined;
 let modelProgress: QueueStatus['modelProgress'];
@@ -172,6 +187,7 @@ export function analysisStatus(): QueueStatus {
 		done,
 		running: workers.filter((w) => !w.exited).length,
 		mode,
+		scope,
 		onBattery: environment.onBattery,
 		batteryOverride,
 		gridsSupported: environment.gridsSupported,
@@ -191,6 +207,16 @@ export function setQueueMode(m: 'normal' | 'fast', override: boolean): void {
 	mode = m;
 	batteryOverride = override;
 	fill();
+}
+
+export function analysisScope(): AnalysisScope {
+	return scope;
+}
+
+/** Whole library or on request; switching re-reads what's pending. */
+export function setAnalysisScope(s: AnalysisScope): void {
+	scope = s;
+	kickAnalysisQueue();
 }
 
 /** Starts the queue once; later calls just kick it. */

@@ -6,6 +6,7 @@
   import { PITCH_RANGES } from '$lib/pitch';
   import { bpmProviderLabel, formatBpm, formatBpmRange, type ResolvedBpm } from '$lib/bpm';
   import { facetLabel, facetValue } from '$lib/facetLabel';
+  import { analyse, fromBoothAnalysis } from '$lib/analysis';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Facet { source: string; key: string; value: string; }
@@ -179,6 +180,9 @@
       onSaved={(value) => (override = { id: track.id, bpm: { value, provider: 'tapped' } })}
     />
   {/if}
+  {#if !CLOUD && !fromBoothAnalysis(shownBpm?.provider)}
+    <button type="button" class="analyse" title="Booth works out the BPM, beat grid and waveform" onclick={() => void analyse({ kind: 'track', id: track.id })}>Analyse this track</button>
+  {/if}
   {#if rekordbox}
     <div class="rekordbox-line">
       <span class="tempo-src">rekordbox</span>
@@ -275,6 +279,17 @@
     margin-top: 3px;
   }
   .tempo-span { color: var(--text-muted); }
+  .analyse {
+    display: block;
+    margin: 4px 0 10px;
+    font-size: 11px;
+    color: var(--text-subtle);
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+  }
+  .analyse:hover { color: var(--text); text-decoration: underline; }
   .tempo-clear {
     margin-top: 6px;
     font-size: 10px;

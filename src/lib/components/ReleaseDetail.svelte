@@ -18,6 +18,7 @@
   import { trackPlayState, transportGlyph, transportLabel } from '$lib/playback';
   import type { PlaybackContext } from '$lib/queue';
   import { CLOUD } from '$lib/cloudMode';
+  import { analyse, fromBoothAnalysis } from '$lib/analysis';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Track {
@@ -408,7 +409,12 @@
 
   {#if tracks.length > 0}
     <div class="tracklist">
-      <div class="tracklist-header">Tracks ({tracks.length})</div>
+      <div class="tracklist-header">
+        Tracks ({tracks.length})
+        {#if !CLOUD && tracks.some((t) => t.canPlay && !fromBoothAnalysis(t.bpm?.provider))}
+          <button type="button" class="analyse" title="Booth works out BPM, beat grids and waveforms for these tracks" onclick={() => void analyse({ kind: 'release', id: release.id })}>Analyse</button>
+        {/if}
+      </div>
       {#each tracks as t}
         {@const playState = trackPlayState(t.id, player.nowPlaying?.trackId, player.isPlaying)}
         {@const isLoaded = playState !== 'idle'}
@@ -862,6 +868,16 @@
     border-top: 1px solid var(--border);
     padding-top: 12px;
   }
+  .tracklist-header .analyse {
+    float: right;
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--text-subtle);
+    cursor: pointer;
+  }
+  .tracklist-header .analyse:hover { color: var(--text); }
   .tracklist-header {
     font-size: 10px;
     text-transform: uppercase;

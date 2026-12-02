@@ -9,6 +9,7 @@
   import type { PlaybackContext } from '$lib/queue';
   import { player } from '$lib/stores/player.svelte';
   import { CLOUD } from '$lib/cloudMode';
+  import { analyse } from '$lib/analysis';
   import { translucentDragImage, startPointerDrag } from '$lib/dnd';
   import { reorderTo, moveByDelta } from '$lib/playlistOrder';
   import EmptyState from './EmptyState.svelte';
@@ -296,6 +297,10 @@
         {#if smart}
           <button class="link" onclick={() => (editingRule = !editingRule)}>{editingRule ? 'Close rule' : 'Edit rule'}</button>
           {#if !CLOUD}<button class="link" onclick={copyToPlaylist} title="Make an editable playlist from what this rule finds now">Copy to playlist</button>{/if}
+        {/if}
+        {#if !CLOUD && open.tracks.length > 0}
+          <button class="link" onclick={() => open && void analyse({ kind: 'playlist', id: open.id })}
+            title="Booth works out BPM, beat grids and waveforms for this playlist's tracks">Analyse</button>
         {/if}
         {#if open.coverUrl && !CLOUD}
           <button class="link" onclick={() => open && playlists.removeCover(open.id)}>Remove custom cover</button>

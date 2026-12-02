@@ -97,6 +97,16 @@ export function analysisEtaMinutes(first: { at: number; done: number } | null, l
   return Math.ceil(Math.max(0, latest.total - latest.done) / rate / 60_000);
 }
 
+/**
+ * Roughly how long analysing `files` takes in normal mode (one worker, about
+ * 8 s a track on an M-series Mac): "about 10 hours", "about 25 minutes".
+ */
+export function analysisDurationLabel(files: number): string {
+  const minutes = Math.ceil((files * 8) / 60);
+  if (minutes < 90) return `about ${Math.max(1, minutes)} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  return `about ${Math.round(minutes / 60)} hours`;
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
 

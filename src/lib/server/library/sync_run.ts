@@ -27,7 +27,7 @@ import {
   startBackgroundAnalysis,
   type AnalysisCounts,
 } from '../analysis/run';
-import { kickAnalysisQueue } from '../analysis/queue';
+import { analysisScope, kickAnalysisQueue } from '../analysis/queue';
 import { restoreDeckFromTags } from '../grid/restore';
 
 export { listSyncRuns } from './sync_history';
@@ -229,7 +229,9 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     // nobody is waiting on. The ffmpeg check is cached and costs ~10ms, so
     // whether it can run at all is decided here and lands on the row
     // immediately rather than surfacing later.
-    const candidates = pendingAnalysis(db);
+    // Only with the whole library switched on (BOO-181): otherwise connecting a
+    // library would have ffmpeg decode every file in it on its own.
+    const candidates = analysisScope() === 'library' ? pendingAnalysis(db) : [];
     if (candidates.length > 0) {
       if (!(await hasFfmpeg())) {
         summary.analysis = { state: 'unavailable', pending: candidates.length };
