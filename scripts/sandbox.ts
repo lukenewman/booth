@@ -169,7 +169,12 @@ switch (cmd) {
     break;
   case 'open': {
     const app = appPath() ?? die('not built yet: bun scripts/sandbox.ts build');
-    Bun.spawnSync(['open', app]);
+    // A clean environment: bun has loaded the repo's .env into ours, and `open`
+    // hands it to the app, where any setting the sandbox's settings.env doesn't
+    // name (Bandcamp, rekordbox) would come from the real setup.
+    const keep = ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'TMPDIR', 'LANG'];
+    const env = Object.fromEntries(keep.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
+    Bun.spawnSync(['open', app], { env });
     break;
   }
   case 'status': {
