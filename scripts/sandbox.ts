@@ -8,6 +8,7 @@
  *   bun scripts/sandbox.ts build            build the app (once, and after code changes)
  *   bun scripts/sandbox.ts reset fresh      empty data folder: a first launch, day one
  *   bun scripts/sandbox.ts reset fixture    a small made-up Apple Music library and a folder of loose files, real audio
+ *   bun scripts/sandbox.ts reset folders    day one with only the folder of loose files: no Apple Music export
  *   bun scripts/sandbox.ts open             open the app
  *   bun scripts/sandbox.ts status           what's built, what's in the data folder, whether it's running
  *
@@ -101,7 +102,7 @@ function seedUsbDump() {
     mkdirSync(join(root, f.dir), { recursive: true });
     makeLoop(join(root, f.dir, f.file), f.bpm, f.tags);
   }
-  console.log(`loose files: ${USB_DUMP.length} in ${root.replace(homedir(), '~')} (add it as a folder in Sources)`);
+  console.log(`loose files: ${USB_DUMP.length} in ${root.replace(homedir(), '~')} (add it as a folder in Your library)`);
 }
 
 function seedFixture() {
@@ -157,13 +158,14 @@ switch (cmd) {
     build();
     break;
   case 'reset':
-    if (arg !== 'fresh' && arg !== 'fixture') die('usage: bun scripts/sandbox.ts reset fresh|fixture');
+    if (arg !== 'fresh' && arg !== 'fixture' && arg !== 'folders') die('usage: bun scripts/sandbox.ts reset fresh|fixture|folders');
     wipe();
     mkdirSync(DATA_DIR, { recursive: true });
     // A stand-in backup drive, wiped with everything else. The folder chooser
     // hides dot-folders, so it's typed into the backup path field instead.
     mkdirSync(BACKUP_DRIVE, { recursive: true });
-    if (arg === 'fixture') { seedFixture(); seedUsbDump(); }
+    if (arg === 'fixture') seedFixture();
+    if (arg === 'fixture' || arg === 'folders') seedUsbDump();
     console.log(`reset ${DATA_DIR} to "${arg}". Open with: bun scripts/sandbox.ts open`);
     console.log(`backup drive: type ${BACKUP_DRIVE.replace(homedir(), '~')} into the backup path field`);
     break;
@@ -185,5 +187,5 @@ switch (cmd) {
     break;
   }
   default:
-    die('usage: bun scripts/sandbox.ts build | reset fresh|fixture | open | status');
+    die('usage: bun scripts/sandbox.ts build | reset fresh|fixture|folders | open | status');
 }
