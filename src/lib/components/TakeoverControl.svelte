@@ -7,6 +7,7 @@
   import { onDestroy } from 'svelte';
   import ManagedWhy from './ManagedWhy.svelte';
   import HandoverControl from './HandoverControl.svelte';
+  import BoothFolderStep from './BoothFolderStep.svelte';
 
   let { releaseId, onState }: { releaseId: string; onState?: (s: { owned: number; inPlace: number }) => void } = $props();
 
@@ -17,13 +18,15 @@
   let copying = $state(false);
   let showWhy = $state(false);
   let problem = $state<string | null>(null);
+  /** Set when Booth's folder hasn't been chosen yet: that question comes first (BOO-182). */
+  let askFolder = $state<{ suggested: string } | null>(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   function stopWatching() { if (timer) clearTimeout(timer); timer = null; copying = false; }
 
   async function load(id: string) {
     stopWatching();
-    s = null; confirming = false; problem = null; showWhy = false;
+    s = null; confirming = false; problem = null; showWhy = false; askFolder = null;
     try { s = await fetch(`/api/takeover/release/${id}`).then((r) => r.json()); } catch { s = null; }
     if (s && id === releaseId) onState?.({ owned: s.owned, inPlace: s.inPlace });
   }
@@ -43,6 +46,12 @@
   async function manage() {
     busy = true;
     problem = null;
+    const folder = (await fetch('/api/takeover').then((r) => r.json()).catch(() => null))?.folder;
+    if (folder && !folder.chosen) {
+      busy = false;
+      askFolder = { suggested: folder.suggested };
+      return;
+    }
     const res = await fetch('/api/takeover', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ releaseIds: [releaseId] }) });
     busy = false;
     if (!res.ok) { problem = (await res.json()).error ?? 'Couldn’t start.'; return; }
@@ -82,6 +91,8 @@
         <button class="link" onclick={() => (showWhy = !showWhy)}>why?</button>
       {/if}
     {/if}
+    {#if askFolder}<div class="why-box"><BoothFolderStep suggested={askFolder.suggested}
+      onChosen={() => { askFolder = null; void manage(); }} onCancel={() => (askFolder = null)} /></div>{/if}
     {#if problem}<span class="problem">{problem}</span>{/if}
     {#if showWhy}<div class="why-box"><ManagedWhy /></div>{/if}
     {#if s.owned && !s.inPlace}<div class="why-box"><HandoverControl unit={releaseId} /></div>{/if}

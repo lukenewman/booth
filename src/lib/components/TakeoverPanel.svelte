@@ -8,6 +8,7 @@
   import { chooseFolder } from '$lib/pickFolder';
   import { formatBytes } from '$lib/stores/backup.svelte';
   import ManagedWhy from './ManagedWhy.svelte';
+  import BoothFolderStep from './BoothFolderStep.svelte';
 
   interface SampleRelease { releaseId: string; title: string; artist: string; files: number; bytes: number; reasons: string[] }
   interface Status {
@@ -88,6 +89,12 @@
     <div class="muted"><span class="spinner" aria-hidden="true"></span>Copying into Booth’s folder… {status.running.releasesDone} of {status.running.releasesTotal} releases · {formatBytes(status.running.bytesDone)} of {formatBytes(status.running.bytesTotal)}</div>
     <progress max={status.running.releasesTotal || 1} value={status.running.releasesDone}></progress>
     <button class="button secondary" onclick={async () => { await fetch('/api/takeover/stop', { method: 'POST' }); await load(); }}>Stop after this release</button>
+  {:else if sample && status && !status.folder.chosen}
+    <!-- The first time, where the copies go is its own question (BOO-182). -->
+    <ManagedWhy />
+    <BoothFolderStep suggested={status.folder.suggested} needBytes={sampleBytes}
+      onChosen={async (path) => { folderChoice = path; await load(); }}
+      onCancel={() => (sample = null)} />
   {:else if sample}
     <ManagedWhy />
     <p class="after">Other apps, like rekordbox, keep using the originals until you hand over, so they won’t see changes Booth makes to these releases.</p>
