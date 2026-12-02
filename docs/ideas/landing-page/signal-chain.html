@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>booth signal chain</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  html, body { margin: 0; }
+  /* Layout: plain, left-aligned, archive-like. Sources → booth → outputs, joined by hairline cables. Stacks on phones. */
+  :root {
+    --bg: #ffffff;
+    --fg: #111111;
+    --muted: #6b6b6b;
+    --subtle: #9b9b9b;
+    --line: #e3e3e3;
+    --cable: #cdcdcd;
+    --block: #f6f6f6;
+    --accent: #6f52e8;
+    --accent-soft: #eeeafd;
+    --cover: #2f5f6a;
+    --cover-dot: #e3ae52;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141414; --fg: #ececec; --muted: #9a9a9a; --subtle: #6c6c6c;
+      --line: #2b2b2b; --cable: #3b3b3b; --block: #1b1b1b;
+      --accent: #a58cf0; --accent-soft: #29233f; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141414; --fg: #ececec; --muted: #9a9a9a; --subtle: #6c6c6c;
+    --line: #2b2b2b; --cable: #3b3b3b; --block: #1b1b1b;
+    --accent: #a58cf0; --accent-soft: #29233f; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+
+  .wrap {
+    max-width: 1180px; margin: 0 auto;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-block: 18px; font-size: 14px; }
+  .top .name { font-weight: 700; letter-spacing: -0.01em; }
+  .top nav { display: flex; gap: 20px; color: var(--muted); }
+  .top nav a { text-decoration: none; }
+  .top nav a:hover { color: var(--fg); }
+  .top .mock { color: var(--subtle); }
+
+  header.hero { padding-block: 72px 32px; }
+  h1 { font-size: clamp(30px, 4.6vw, 50px); line-height: 1.12; letter-spacing: -0.025em; font-weight: 400; margin: 0; max-width: 14em; text-wrap: balance; }
+  .used { position: relative; display: inline-block; white-space: nowrap; }
+  .used svg { position: absolute; left: -3%; bottom: -0.16em; width: 106%; height: 0.3em; overflow: visible; }
+  .used path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; stroke-dasharray: 100; stroke-dashoffset: 0; animation: scrawl .5s .5s cubic-bezier(.6,.1,.4,1) backwards; }
+  @keyframes scrawl { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+  .now { font-size: clamp(30px, 4.6vw, 50px); line-height: 1.12; letter-spacing: -0.025em; color: var(--muted); margin: 0 0 28px; }
+  .lede { color: var(--muted); max-width: 34em; margin: 0; text-wrap: pretty; }
+  .btn {
+    display: inline-block; margin-top: 24px; padding: 9px 16px;
+    border: 1px solid var(--fg); background: var(--fg); color: var(--bg);
+    font-size: 14px; text-decoration: none;
+  }
+  .btn:hover { background: transparent; color: var(--fg); }
+  .btn:focus-visible, .replay-btn:focus-visible, .top a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---------- the stage ---------- */
+  .stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 64px;
+    align-items: center;
+    padding-block: 40px 16px;
+    border-top: 1px solid var(--line);
+  }
+  .cables { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 0; }
+  .cables .wire { fill: none; stroke: var(--cable); stroke-width: 1; }
+  .cables .wire.on { stroke: var(--fg); stroke-opacity: .55; }
+  .cables .pulse { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 6 200; stroke-dashoffset: 6; opacity: 0; }
+  .cables .pulse.go { animation: pulse 1.1s cubic-bezier(.45,0,.55,1) forwards; }
+  @keyframes pulse { 0% { stroke-dashoffset: 6; opacity: 1; } 90% { opacity: 1; } 100% { stroke-dashoffset: -100; opacity: 0; } }
+  .cables .jack { fill: var(--bg); stroke: var(--cable); stroke-width: 1; }
+  .cables .jack.on { stroke: var(--fg); fill: var(--fg); }
+
+  .col { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .col-label { font-size: 12px; color: var(--subtle); margin: 0 0 4px; }
+
+  .card {
+    background: var(--bg); border: 1px solid var(--line);
+    padding: 11px 12px; min-width: 0;
+    transition: border-color .3s;
+  }
+  .card.lit { border-color: var(--fg); }
+  .card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .card h3 { font-size: 13.5px; font-weight: 500; margin: 0; }
+  .count { font-family: var(--mono); font-size: 11px; color: var(--subtle); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .snip { margin-top: 4px; font-size: 12.5px; color: var(--muted); line-height: 1.4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .snip b { color: var(--fg); font-weight: 400; }
+  .wrapline { white-space: normal; }
+  .cover { flex: none; width: 34px; height: 34px; background: radial-gradient(circle at 70% 30%, var(--cover-dot) 0 16%, transparent 17%), var(--cover); }
+  .cover.lg { width: 56px; height: 56px; }
+  .tag { display: inline-block; font-family: var(--mono); font-size: 10.5px; padding: 0 5px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+
+  /* ---------- booth ---------- */
+  .booth {
+    position: relative; z-index: 1; min-width: 0;
+    background: var(--bg);
+    border: 1px solid var(--fg);
+    padding: 14px 16px 14px;
+  }
+  .booth-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .booth-name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+  .leds { display: flex; gap: 12px; }
+  .led { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; color: var(--subtle); }
+  .led span { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--cable); transition: background .25s, border-color .25s; }
+  .led.on { color: var(--fg); }
+  .led.on span { background: var(--accent); border-color: var(--accent); }
+
+  .slot { position: relative; margin-top: 14px; min-height: 128px; }
+  .row {
+    position: absolute; inset: 0 0 auto 0;
+    background: var(--bg); border: 1px solid var(--line);
+    padding: 10px; display: flex; gap: 12px; align-items: flex-start;
+    transition: transform .55s cubic-bezier(.3,.7,.2,1), opacity .45s;
+  }
+  .row .meta { min-width: 0; flex: 1; }
+  .row .title { font-weight: 500; font-size: 14.5px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+  .row .tag.src { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .row .facts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-family: var(--mono); font-size: 11px; color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .row .facts b { color: var(--fg); font-weight: 400; }
+  .ghost { padding: 9px 10px; opacity: 0; background: var(--block); }
+  .ghost .title { font-size: 13.5px; }
+
+  /* phases, driven by data-phase on the stage. No JS = "done". */
+  .stage[data-phase="in"] .merged { opacity: 0; transform: scale(.98); }
+  .stage[data-phase="in"] .ghost.a.show { opacity: 1; transform: translateY(0); }
+  .stage[data-phase="in"] .ghost.b.show { opacity: 1; transform: translateY(62px); }
+  .ghost.a { transform: translateY(-12px); }
+  .ghost.b { transform: translateY(76px); }
+  .stage[data-phase="merge"] .ghost { opacity: 0; transform: translateY(31px) scale(.97); }
+  .stage[data-phase="merge"] .merged, .stage[data-phase="done"] .merged { opacity: 1; transform: none; }
+  .merged .facts span { transition: opacity .35s; }
+  .stage[data-phase="merge"] .merged .facts span { opacity: 0; }
+
+  .booth-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 11px; color: var(--subtle); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+  .booth-foot b { color: var(--fg); font-weight: 400; }
+
+  /* ---------- outputs ---------- */
+  .bar { height: 2px; background: var(--line); margin-top: 9px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--fg); transition: width 1.2s ease-out; }
+  .status { font-family: var(--mono); font-size: 11px; color: var(--subtle); margin-top: 6px; }
+
+  .tracks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; margin-top: 7px; }
+  .tr { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; }
+  .tr em { font-style: normal; font-family: var(--mono); font-size: 10.5px; color: var(--subtle); }
+  .tr i { font-style: normal; margin-left: auto; color: var(--line); transition: color .2s; }
+  .tr.f { color: var(--fg); }
+  .tr.f i { color: var(--fg); }
+  .note { margin-top: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+  .chips { display: flex; gap: 4px; margin-top: 7px; flex-wrap: wrap; }
+
+  .card.soon { border-style: dashed; border-color: var(--cable); }
+  .card.soon h3 { color: var(--muted); }
+  .soon-pill { font-family: var(--mono); font-size: 10.5px; color: var(--subtle); }
+
+  .stage.replay .card.out:not(.soon) .bar i { width: 0; transition: none; }
+
+  .after { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; padding-block: 8px 0; }
+  .caption { color: var(--muted); font-size: 13px; max-width: 38em; margin: 0; text-wrap: pretty; }
+  .replay-btn { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .replay-btn:hover { color: var(--fg); }
+
+  footer { margin-top: 96px; padding-block: 16px 32px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 12px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  /* ---------- phone / narrow: stack it ---------- */
+  @media (max-width: 900px) {
+    header.hero { padding-block: 40px 24px; }
+    .stage { grid-template-columns: minmax(0, 1fr); gap: 48px; padding-block: 28px 12px; }
+    .col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .col-label { grid-column: 1 / -1; }
+    .card { padding: 9px 10px; }
+    .booth { max-width: 520px; width: 100%; justify-self: center; }
+    .top nav .mock { display: none; }
+  }
+  @media (max-width: 420px) {
+    .leds { gap: 7px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .row, .card, .bar i, .led span, .tr i { transition: none !important; }
+    .cables .pulse { display: none; }
+    .used path { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap top">
+  <span class="name">booth</span>
+  <nav><span class="mock">mockup · sample data</span><a href="#chain">Download</a></nav>
+</div>
+
+<header class="wrap hero">
+  <h1>Your collection <span class="used">used to<svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M3 8 C55 3 125 3 197 6"/></svg></span> live in five places.</h1>
+  <p class="now">Now it lives in booth.</p>
+  <p class="lede">booth brings your Discogs collection, Bandcamp purchases, rekordbox library and music files together. Star what's good, note why, and let smart playlists keep up with you. Export a crate for the CDJs, and soon, take the whole library with you on your phone.</p>
+  <a class="btn" href="#chain">Download for Mac</a>
+</header>
+
+<main class="wrap" id="chain">
+  <div class="stage" id="stage" data-phase="done">
+    <svg class="cables" id="cables" aria-hidden="true"></svg>
+
+    <!-- inputs -->
+    <div class="col" aria-label="Sources">
+      <p class="col-label">In</p>
+
+      <div class="card" data-in="discogs">
+        <div class="card-top"><h3>Discogs</h3><span class="count">1,180 releases</span></div>
+        <div class="snip"><b>Low Tide Dubs</b> · Vinyl, 12″</div>
+      </div>
+
+      <div class="card" data-in="bandcamp">
+        <div class="card-top"><h3>Bandcamp</h3><span class="count">312 albums</span></div>
+        <div class="snip"><b>Low Tide Dubs</b> · FLAC</div>
+      </div>
+
+      <div class="card" data-in="rekordbox">
+        <div class="card-top"><h3>rekordbox</h3><span class="count">2,940 tracks</span></div>
+        <div class="snip"><b>Sunday warmup</b> · 8 hot cues</div>
+      </div>
+
+      <div class="card" data-in="files">
+        <div class="card-top"><h3>Music files</h3><span class="count">6,412 files</span></div>
+        <div class="snip"><b>~/Music</b> · rips, promos</div>
+      </div>
+    </div>
+
+    <!-- booth -->
+    <div class="booth" id="booth" aria-label="booth">
+      <div class="booth-head">
+        <div class="booth-name">booth</div>
+        <div class="leds">
+          <div class="led" data-led="discogs"><span></span>DSC</div>
+          <div class="led" data-led="bandcamp"><span></span>BC</div>
+          <div class="led" data-led="rekordbox"><span></span>RB</div>
+          <div class="led" data-led="files"><span></span>FILE</div>
+        </div>
+      </div>
+
+      <div class="slot">
+        <div class="row ghost a">
+          <div class="meta"><div class="title">Low Tide Dubs</div><div class="sub">from Discogs · Vinyl, 12″</div></div>
+        </div>
+        <div class="row ghost b">
+          <div class="meta"><div class="title">Low Tide Dubs</div><div class="sub">from Bandcamp · FLAC</div></div>
+        </div>
+
+        <div class="row merged">
+          <div class="cover lg"></div>
+          <div class="meta">
+            <div class="title">Low Tide Dubs</div>
+            <div class="sub">Ondine Vale · Harbour Sound · 2019</div>
+            <div class="tags">
+              <span class="tag src">vinyl</span>
+              <span class="tag src">FLAC</span>
+              <span class="tag src">8 cues</span>
+            </div>
+            <div class="facts">
+              <span><b>123.0</b> BPM</span>
+              <span><b>8A</b></span>
+              <span><b>★ 2</b> of 4</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="booth-foot">
+        <span><b>1</b> record · <b>3</b> sources</span>
+        <span><b>8,904</b> tracks</span>
+      </div>
+    </div>
+
+    <!-- outputs -->
+    <div class="col" aria-label="What you get">
+      <p class="col-label">Out</p>
+
+      <div class="card out soon" data-out="phone">
+        <div class="card-top"><h3>On your phone</h3><span class="soon-pill">soon</span></div>
+        <div class="snip wrapline">Your whole library, away from your desk. Streaming fills in the rest.</div>
+      </div>
+
+      <div class="card out" data-out="notes">
+        <div class="card-top"><h3>Stars, notes, vetting</h3><span class="count" id="unvetted">412 to vet</span></div>
+        <div class="tracks">
+          <span class="tr"><em>A1</em>Low Tide<i>★</i></span>
+          <span class="tr f"><em>A2</em>Harbour Lights<i>★</i></span>
+          <span class="tr"><em>B1</em>Undertow<i>★</i></span>
+          <span class="tr f"><em>B2</em>Salt Dub<i>★</i></span>
+        </div>
+        <div class="note">B2 is the one. Long dubby intro.</div>
+      </div>
+
+      <div class="card out" data-out="smart">
+        <div class="card-top"><h3>Smart playlists</h3><span class="count"><span id="smartCount">65</span> tracks</span></div>
+        <div class="chips"><span class="tag">Dub Techno or Deep House</span><span class="tag">not Ambient</span><span class="tag">starred</span></div>
+      </div>
+
+      <div class="card out" data-out="usb">
+        <div class="card-top"><h3>CDJ export</h3><span class="count">USB</span></div>
+        <div class="bar"><i></i></div>
+        <div class="status">BPM, key and beat grids included</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="after">
+    <p class="caption">Bought it on vinyl, then again on Bandcamp, cued it in rekordbox years ago? booth knows it's one record.</p>
+    <button class="replay-btn" id="replay" type="button">Play again</button>
+  </div>
+</main>
+
+<footer class="wrap"><span>booth</span><span>A Mac app for people with records</span></footer>
+
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const svg = document.getElementById('cables');
+  const booth = document.getElementById('booth');
+  const NS = 'http://www.w3.org/2000/svg';
+  const ins = [...stage.querySelectorAll('[data-in]')];
+  const outs = [...stage.querySelectorAll('[data-out]')];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wires = {};
+  const starTracks = [...stage.querySelectorAll('.tr.f')];
+  const unvetted = document.getElementById('unvetted');
+  const smartCount = document.getElementById('smartCount');
+
+  function rel(el) {
+    const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height };
+  }
+
+  function curve(a, b, vertical) {
+    if (vertical) {
+      const d = Math.max(24, (b.y - a.y) * 0.55);
+      return `M${a.x},${a.y} C${a.x},${a.y + d} ${b.x},${b.y - d} ${b.x},${b.y}`;
+    }
+    const d = Math.max(24, (b.x - a.x) * 0.55);
+    return `M${a.x},${a.y} C${a.x + d},${a.y} ${b.x - d},${b.y} ${b.x},${b.y}`;
+  }
+
+  function layout() {
+    svg.innerHTML = '';
+    const vertical = getComputedStyle(stage).gridTemplateColumns.split(' ').length === 1;
+    const B = rel(booth);
+    const add = (key, a, b) => {
+      const d = curve(a, b, vertical);
+      const wire = document.createElementNS(NS, 'path');
+      wire.setAttribute('d', d); wire.setAttribute('class', 'wire');
+      const pulse = document.createElementNS(NS, 'path');
+      pulse.setAttribute('d', d); pulse.setAttribute('class', 'pulse'); pulse.setAttribute('pathLength', '100');
+      const ja = document.createElementNS(NS, 'circle'), jb = document.createElementNS(NS, 'circle');
+      [[ja, a], [jb, b]].forEach(([c, p]) => { c.setAttribute('cx', p.x); c.setAttribute('cy', p.y); c.setAttribute('r', 2.5); c.setAttribute('class', 'jack'); });
+      svg.append(wire, pulse, ja, jb);
+      const prev = wires[key];
+      wires[key] = { wire, pulse, jacks: [ja, jb] };
+      if (prev && prev.wire.classList.contains('on')) setOn(key, true);
+    };
+    const spread = (i, n, start, len) => start + len * (n === 1 ? 0.5 : i / (n - 1));
+    ins.forEach((el, i) => {
+      const r = rel(el);
+      const a = vertical ? { x: r.x + r.w / 2, y: r.y + r.h } : { x: r.x + r.w, y: r.y + r.h / 2 };
+      const b = vertical
+        ? { x: spread(i, ins.length, B.x + B.w * 0.3, B.w * 0.4), y: B.y }
+        : { x: B.x, y: spread(i, ins.length, B.y + B.h * 0.32, B.h * 0.36) };
+      add('in-' + el.dataset.in, a, b);
+    });
+    outs.forEach((el, i) => {
+      const r = rel(el);
+      const a = vertical
+        ? { x: spread(i, outs.length, B.x + B.w * 0.3, B.w * 0.4), y: B.y + B.h }
+        : { x: B.x + B.w, y: spread(i, outs.length, B.y + B.h * 0.32, B.h * 0.36) };
+      const b = vertical ? { x: r.x + r.w / 2, y: r.y } : { x: r.x, y: r.y + r.h / 2 };
+      add('out-' + el.dataset.out, a, b);
+      if (el.classList.contains('soon')) wires['out-' + el.dataset.out].wire.setAttribute('stroke-dasharray', '3 5');
+    });
+  }
+
+  function setOn(key, on) {
+    const w = wires[key]; if (!w) return;
+    w.wire.classList.toggle('on', on);
+    w.jacks.forEach(j => j.classList.toggle('on', on));
+  }
+  function fire(key) {
+    const w = wires[key]; if (!w || reduce) return;
+    w.pulse.classList.remove('go'); void w.pulse.getBBox(); w.pulse.classList.add('go');
+  }
+
+  const wait = ms => new Promise(r => setTimeout(r, reduce ? 0 : ms));
+  const $ = s => stage.querySelector(s);
+  let run = 0;
+
+  function allOn(state) {
+    ins.forEach(el => { if (el.dataset.in !== 'files') { setOn('in-' + el.dataset.in, state); el.classList.toggle('lit', false); } });
+    outs.forEach(el => { if (!el.classList.contains('soon')) setOn('out-' + el.dataset.out, state); el.classList.toggle('lit', false); });
+    stage.querySelectorAll('.led').forEach(l => l.classList.toggle('on', state && l.dataset.led !== 'files'));
+  }
+
+  async function play() {
+    const me = ++run;
+    const alive = () => me === run;
+    if (reduce) { stage.dataset.phase = 'done'; allOn(true); return; }
+
+    allOn(false);
+    starTracks.forEach(t => t.classList.remove('f'));
+    unvetted.textContent = '412 to vet';
+    smartCount.textContent = '63';
+    stage.classList.add('replay');
+    stage.dataset.phase = 'in';
+    stage.querySelectorAll('.ghost').forEach(g => g.classList.remove('show'));
+    await wait(500); if (!alive()) return;
+
+    const plug = async (src, ghost) => {
+      const card = $(`[data-in="${src}"]`);
+      card.classList.add('lit'); setOn('in-' + src, true); fire('in-' + src);
+      await wait(700);
+      $(`[data-led="${src}"]`).classList.add('on');
+      if (ghost) $(ghost).classList.add('show');
+      card.classList.remove('lit');
+    };
+    await plug('discogs', '.ghost.a'); if (!alive()) return;
+    await wait(250);
+    await plug('bandcamp', '.ghost.b'); if (!alive()) return;
+    await wait(250);
+    await plug('rekordbox'); if (!alive()) return;
+    await wait(700); if (!alive()) return;
+
+    stage.dataset.phase = 'merge';
+    await wait(700); if (!alive()) return;
+    stage.dataset.phase = 'done';
+    await wait(600); if (!alive()) return;
+
+    stage.classList.remove('replay');
+    stage.querySelectorAll('.card.out .bar i').forEach(b => { b.style.width = '0'; void b.offsetWidth; b.style.width = ''; });
+    for (const o of ['notes', 'smart', 'usb']) {
+      const card = $(`[data-out="${o}"]`);
+      setOn('out-' + o, true); fire('out-' + o);
+      await wait(650); if (!alive()) return;
+      card.classList.add('lit');
+      if (o === 'notes') {
+        for (const t of starTracks) { await wait(260); t.classList.add('f'); }
+        await wait(300); unvetted.textContent = '411 to vet';
+      }
+      if (o === 'smart') {
+        for (const n of ['64', '65']) { await wait(220); smartCount.textContent = n; }
+      }
+      await wait(350);
+    }
+    fire('out-phone');
+    await wait(1600); if (!alive()) return;
+    outs.forEach(el => el.classList.remove('lit'));
+    await wait(4500); if (!alive()) return;
+    play();
+  }
+
+  layout();
+  allOn(true);
+  if ('ResizeObserver' in window) new ResizeObserver(() => layout()).observe(stage);
+  else addEventListener('resize', layout);
+  document.getElementById('replay').addEventListener('click', play);
+
+  if ('IntersectionObserver' in window) {
+    let started = false;
+    new IntersectionObserver(es => { if (!started && es[0].isIntersecting) { started = true; setTimeout(play, 400); } }, { threshold: 0.35 }).observe(stage);
+  } else play();
+})();
+</script>
+</body>
+</html>
