@@ -22,6 +22,7 @@ import * as plist from 'plist';
 
 const ROOT = resolve(import.meta.dir, '..');
 const DATA_DIR = join(homedir(), '.booth-sandbox');
+const BACKUP_DRIVE = join(DATA_DIR, 'backup-drive');
 const BUILD_DIR = join(ROOT, 'desktop', 'build', 'dev-macos-arm64');
 // Chromium's storage for the app (remembered UI choices), keyed by the app's identifier.
 const BROWSER_DIR = join(homedir(), 'Library', 'Application Support', 'com.lukenewman.booth.sandbox');
@@ -136,8 +137,12 @@ switch (cmd) {
     if (arg !== 'fresh' && arg !== 'fixture') die('usage: bun scripts/sandbox.ts reset fresh|fixture');
     wipe();
     mkdirSync(DATA_DIR, { recursive: true });
+    // A stand-in backup drive, wiped with everything else. The folder chooser
+    // hides dot-folders, so it's typed into the backup path field instead.
+    mkdirSync(BACKUP_DRIVE, { recursive: true });
     if (arg === 'fixture') seedFixture();
     console.log(`reset ${DATA_DIR} to "${arg}". Open with: bun scripts/sandbox.ts open`);
+    console.log(`backup drive: type ${BACKUP_DRIVE.replace(homedir(), '~')} into the backup path field`);
     break;
   case 'open': {
     const app = appPath() ?? die('not built yet: bun scripts/sandbox.ts build');
