@@ -17,7 +17,6 @@
 
   onMount(() => {
     void hub.load();
-    void hub.checkDiscogs();
     void backup.load();
   });
 </script>

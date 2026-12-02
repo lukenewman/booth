@@ -28,6 +28,7 @@
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
   import { hub } from '$lib/stores/hub.svelte';
+  import { collection } from '$lib/stores/collection.svelte';
   import { onMount } from 'svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
@@ -113,6 +114,8 @@ import RecordingPill from './RecordingPill.svelte';
   // First run lands on Your library: no nav in the URL and nothing connected yet. Daily launches open the library.
   // To open the hub on every launch, drop the anyConnected check.
   onMount(() => {
+    // A hub sync or a newly connected source refreshes the rail counts, the list, genres and the collection marks.
+    hub.afterSync = () => { void c.reloadAfterSync(); void collection.load(); };
     if (new URLSearchParams(location.search).has('nav')) return;
     void hub.load().then(() => {
       if (hub.summary && !hub.summary.sources.anyConnected && explorerState.nav.section === 'library' && explorerState.nav.item === 'all') {
@@ -124,7 +127,7 @@ import RecordingPill from './RecordingPill.svelte';
   $effect(() => {
     if (explorerState.nav.section === 'sources') explorerState.setNav({ section: 'hub', item: 'library' });
   });
-  const addNeedsDiscogs = $derived(isAddView && hub.summary?.sources.discogs.connected === false);
+  const addNeedsDiscogs = $derived(isAddView && (hub.summary?.sources.discogs.connected === false || hub.discogsProblem !== null));
 
   // "Save as smart playlist": the current genre/style filter (plus starred,
   // when browsing Starred) becomes a playlist that keeps itself up to date.
@@ -208,8 +211,8 @@ import RecordingPill from './RecordingPill.svelte';
     {:else if addNeedsDiscogs}
       <!-- Search, barcode scan and adding all live in this view, so one gate covers them. -->
       <EmptyState
-        title="Connect Discogs to search for records and add them to your collection."
-        cta="Connect Discogs"
+        title={hub.discogsProblem ? 'Discogs stopped accepting Booth’s key. Reconnect to search for records and add them to your collection.' : 'Connect Discogs to search for records and add them to your collection.'}
+        cta={hub.discogsProblem ? 'Reconnect' : 'Connect Discogs'}
         onCta={() => hub.open('discogs')}
       />
     {:else}

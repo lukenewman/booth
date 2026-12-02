@@ -36,7 +36,7 @@
   // A panel that changes what the sync reads asks for the run list again.
   let reloadKey = $state(0);
   let replacingKey = $state(false);
-  const bump = () => { reloadKey++; void hub.load(); };
+  const bump = () => { reloadKey++; void hub.load(); hub.sourcesChanged(); };
 
   const key = $derived(hub.modal?.key ?? null);
   const discogsNeedsKey = $derived(!hub.summary?.sources.discogs.connected || hub.discogsProblem !== null || replacingKey);
@@ -57,7 +57,7 @@
       {#if WITH_HISTORY.includes(key) && hub.modal.tab === 'history'}
         <SyncRunList sourceId={key === 'discogs' ? 'discogs' : 'local'} syncing={hub.syncing === (key === 'discogs' ? 'discogs' : 'local')} {reloadKey} />
       {:else if key === 'apple-music'}
-        {#if hub.summary && !hub.summary.sources.appleMusic}<MusicLibraryConnect onConnected={bump} />{/if}
+        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={bump} />{/if}
         <PlaylistImportPanel />
       {:else if key === 'rekordbox'}
         <RekordboxPanel onConnected={bump} />
@@ -66,7 +66,7 @@
         {#if discogsNeedsKey}
           <DiscogsConnect
             reason={hub.discogsProblem ?? (hub.summary?.sources.discogs.connected ? undefined : 'no_token')}
-            onConnected={() => { hub.discogsProblem = null; void hub.load(); }}
+            onConnected={() => { hub.discogsProblem = null; void hub.load(); hub.sourcesChanged(); }}
           />
         {:else}
           <p class="connected">Connected. Booth keeps your library in step with your Discogs collection.</p>

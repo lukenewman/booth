@@ -4,6 +4,8 @@
  */
 import type { HubSummary } from '$lib/hub';
 import { backup } from './backup.svelte';
+import { musicLibrary } from './musicLibrary.svelte';
+import { toast } from './toast.svelte';
 
 export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'backup' | 'cloud' | 'analysis' | 'takeover';
 
@@ -13,6 +15,15 @@ class HubStore {
   /** The local sync reads Apple Music, rekordbox, folders and Bandcamp, so one state covers all their rows. */
   syncing = $state<'local' | 'discogs' | null>(null);
   modal = $state<{ key: HubSourceKey; tab: 'settings' | 'history' } | null>(null);
+  /**
+   * Whether the Apple Music modal shows its connect step, decided once per opening:
+   * connecting flips the summary mid-import, and the step must stay to show how the import went.
+   */
+  appleMusicConnect = $state(false);
+  /** Bumped when a modal closes, so cards that read their own endpoints refresh. */
+  closedCount = $state(0);
+  /** Set by the shell: what the rest of the app reloads after a sync or a newly connected source (counts, list, genres, collection). */
+  afterSync: (() => void) | null = null;
 
   async load() {
     try {
@@ -32,24 +43,42 @@ class HubStore {
   async sync(which: 'local' | 'discogs') {
     if (this.syncing) return;
     this.syncing = which;
+    let ok = false;
     try {
-      await fetch(`/api/sources/${which}/sync`, { method: 'POST' });
-    } catch { /* the run list says what happened */ }
+      ok = (await fetch(`/api/sources/${which}/sync`, { method: 'POST' })).ok;
+    } catch { /* reported below */ }
     finally {
       this.syncing = null;
     }
+    if (!ok) toast.show('The sync didn’t finish. Its History tab says why.', { kind: 'error' });
+    if (which === 'discogs') void this.checkDiscogs();
     await this.load();
+    this.sourcesChanged();
+  }
+
+  /** A sync finished or a source was connected: the rest of the app reloads what it shows. */
+  sourcesChanged() {
+    this.afterSync?.();
   }
 
   open(key: HubSourceKey, tab: 'settings' | 'history' = 'settings') {
     this.modal = { key, tab };
-    // Opened from outside the hub (Add → Discogs), the modal still needs to know what's connected.
-    if (!this.summary) void this.load();
+    if (key === 'apple-music') {
+      void musicLibrary.load(); // tells the connect step whether a native file picker is there
+      this.appleMusicConnect = false;
+      void (this.summary ? Promise.resolve() : this.load()).then(() => {
+        if (this.modal?.key === 'apple-music') this.appleMusicConnect = !!this.summary && !this.summary.sources.appleMusic;
+      });
+    } else if (!this.summary) {
+      // Opened from outside the hub (Add → Discogs), the modal still needs to know what's connected.
+      void this.load();
+    }
   }
 
   close() {
     const wasDiscogs = this.modal?.key === 'discogs';
     this.modal = null;
+    this.closedCount++;
     void this.load();
     void backup.load();
     if (wasDiscogs) void this.checkDiscogs();

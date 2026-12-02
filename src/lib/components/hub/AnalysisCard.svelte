@@ -46,10 +46,18 @@
     }
   }
 
+  // Every 5 s while running; every 30 s otherwise, so a sync that starts analysis shows up.
+  let lastLoad = 0;
   onMount(() => {
-    void load();
-    const t = setInterval(() => { if (!status || going) void load(); }, 5000);
+    void load().then(() => (lastLoad = Date.now()));
+    const t = setInterval(() => {
+      if (going || Date.now() - lastLoad >= 30_000) { lastLoad = Date.now(); void load(); }
+    }, 5000);
     return () => clearInterval(t);
+  });
+  // A modal closing (fast mode changed in the panel, a source connected) refreshes the card.
+  $effect(() => {
+    if (hub.closedCount > 0) { lastLoad = Date.now(); void load(); }
   });
 </script>
 

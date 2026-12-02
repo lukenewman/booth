@@ -12,6 +12,7 @@
   onMount(() => {
     sticks.start();
     void hub.load();
+    void hub.checkDiscogs(); // a key Discogs refuses shows on the hub and in Add, wherever the app opens
     void backup.load();
   });
 
