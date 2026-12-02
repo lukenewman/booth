@@ -1,0 +1,98 @@
+// The library hub's rules: what the server counts and how the page turns those numbers into rows. Shared by server and page, so no server imports.
+
+export type AttentionKind = 'duplicate' | 'missing' | 'unsupported' | 'takeover';
+/** Open findings of one kind: duplicates and takeovers counted per finding, missing and unsupported per distinct file. */
+export interface AttentionRow { kind: AttentionKind; count: number }
+/** How far moving files to Booth has got, in releases (loose tracks not counted). */
+export interface FilesState { releases: number; managed: number; handedOver: number; keptOriginals: number }
+
+export interface HubSummary {
+  sources: {
+    appleMusic: boolean;
+    rekordbox: boolean;
+    discogs: { connected: boolean; lastSyncedAt: string | null };
+    bandcamp: boolean;
+    folders: { id: string; path: string; online: boolean | null }[];
+    /** The one local sync reads Apple Music, rekordbox, folders and Bandcamp. */
+    localLastSyncedAt: string | null;
+    anyConnected: boolean;
+  };
+  attention: AttentionRow[];
+  files: FilesState;
+}
+
+/** Hand-over opens once Booth manages this share of the library's releases. A starting value (spec). */
+export const HANDOVER_SHARE = 0.5;
+/** Same as the backup nudge's. */
+export const BACKUP_STALE_DAYS = 7;
+
+export const ATTENTION_ORDER: AttentionKind[] = ['duplicate', 'missing', 'unsupported', 'takeover'];
+
+export function attentionSentence({ kind, count }: AttentionRow): string {
+  const one = count === 1;
+  switch (kind) {
+    case 'duplicate': return `${count} ${one ? 'song is' : 'songs are'} in more than one place`;
+    case 'missing': return `${count} ${one ? 'track isn’t' : 'tracks aren’t'} on disk`;
+    case 'unsupported': return `${count} ${one ? 'file' : 'files'} Booth can’t read`;
+    case 'takeover': return `${count} ${one ? 'release' : 'releases'} couldn’t be copied`;
+  }
+}
+
+export const attentionTotal = (rows: AttentionRow[]): number => rows.reduce((n, r) => n + r.count, 0);
+
+export type StepKey = 'backup' | 'manage' | 'handover' | 'clear';
+export interface FilesStep { key: StepKey; mark: 'done' | 'current' | 'later'; locked: boolean; note: string }
+
+/** How many managed releases open hand-over; at least one, so an empty library never shows it open. */
+export const handoverOpensAt = (f: FilesState): number => Math.max(1, Math.ceil(f.releases * HANDOVER_SHARE));
+
+/** The Your files steps in order; the first unlocked step not done is current. The backup step is there only while no backup exists. */
+export function filesSteps(f: FilesState, hasBackup: boolean): FilesStep[] {
+  const opensAt = handoverOpensAt(f);
+  const allManaged = f.releases > 0 && f.managed >= f.releases;
+  const draft: (Omit<FilesStep, 'mark'> & { done: boolean })[] = [];
+  if (!hasBackup) draft.push({ key: 'backup', locked: false, done: false, note: 'Before Booth copies anything' });
+  draft.push({
+    key: 'manage',
+    locked: false,
+    done: allManaged,
+    note: f.managed === 0 ? 'Not started. Your files stay where they are until you choose.' : `${f.managed} ${f.managed === 1 ? 'release' : 'releases'} so far`,
+  });
+  const handoverLocked = f.managed < opensAt;
+  draft.push({
+    key: 'handover',
+    locked: handoverLocked,
+    done: f.releases > 0 && f.handedOver >= f.releases,
+    note: handoverLocked ? `Opens once Booth manages half your library (${f.managed} of ${opensAt} so far)` : 'One release at a time from its details',
+  });
+  draft.push({ key: 'clear', locked: true, done: false, note: 'Comes later' });
+  let current = false;
+  return draft.map(({ done, ...s }) => {
+    if (done) return { ...s, mark: 'done' as const };
+    if (!s.locked && !current) {
+      current = true;
+      return { ...s, mark: 'current' as const };
+    }
+    return { ...s, mark: 'later' as const };
+  });
+}
+
+/** Hidden once every release is managed and handed over and no originals wait to be cleared. */
+export const filesHidden = (f: FilesState): boolean => f.releases > 0 && f.managed === f.releases && f.handedOver === f.managed && f.keptOriginals === 0;
+
+/** The amber ! on Backups: nowhere to back up to, or Booth manages files and the last backup is overdue or never happened. */
+export function backupNeedsYou(b: { destinations: number; daysSince: number | null; lastBackupAt: string | null } | null, managed: number): boolean {
+  if (!b || b.destinations === 0) return true;
+  if (managed === 0) return false;
+  return b.lastBackupAt === null || b.daysSince === null || b.daysSince >= BACKUP_STALE_DAYS;
+}
+
+/** Minutes left, rounded up, from the first and latest progress the page has seen; null until 60 s apart or with no progress. */
+export function analysisEtaMinutes(first: { at: number; done: number } | null, latest: { at: number; done: number; total: number }): number | null {
+  if (!first) return null;
+  const elapsed = latest.at - first.at;
+  if (elapsed < 60_000) return null;
+  const rate = (latest.done - first.done) / elapsed;
+  if (rate <= 0) return null;
+  return Math.ceil(Math.max(0, latest.total - latest.done) / rate / 60_000);
+}

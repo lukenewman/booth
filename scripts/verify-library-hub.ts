@@ -1,0 +1,126 @@
+// The library hub: its pure rules (attention sentences, Your files steps, backup flag, analysis ETA) and the server summary.
+import { Database } from 'bun:sqlite';
+import { runMigrations } from '../src/lib/server/db/migrate';
+import { collate } from '../src/lib/server/library/collate';
+import { libraryHub } from '../src/lib/server/library/hub';
+import { analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt } from '../src/lib/hub';
+
+let failures = 0;
+const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
+
+// Pure rules
+assert(attentionSentence({ kind: 'duplicate', count: 203 }) === '203 songs are in more than one place', 'duplicate sentence');
+assert(attentionSentence({ kind: 'missing', count: 1 }) === '1 track isn’t on disk', 'singular');
+assert(attentionSentence({ kind: 'missing', count: 9 }) === '9 tracks aren’t on disk', 'missing plural');
+assert(attentionSentence({ kind: 'unsupported', count: 2 }) === '2 files Booth can’t read', 'unsupported plural');
+assert(attentionSentence({ kind: 'takeover', count: 1 }) === '1 release couldn’t be copied', 'takeover singular');
+assert(attentionSentence({ kind: 'duplicate', count: 1 }) === '1 song is in more than one place', 'duplicate singular');
+assert(attentionTotal([{ kind: 'duplicate', count: 2 }, { kind: 'missing', count: 9 }]) === 11, 'badge sums rows');
+
+const none = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
+assert(filesSteps(none, false)[0].key === 'backup' && filesSteps(none, false)[0].mark === 'current', 'back up first while no backup');
+assert(filesSteps(none, true).every((s) => s.key !== 'backup'), 'backup step gone once one exists');
+assert(filesSteps(none, true)[0].key === 'manage' && filesSteps(none, true)[0].mark === 'current', 'manage is current with nothing managed');
+assert(filesSteps(none, true)[0].note === 'Not started. Your files stay where they are until you choose.', 'not started note');
+assert(!filesSteps(none, true).some((s) => /NaN|undefined/.test(s.note)), 'no NaN with 0 releases');
+const some = { releases: 1515, managed: 17, handedOver: 0, keptOriginals: 0 };
+assert(filesSteps(some, true)[0].note === '17 releases so far', 'manage note counts');
+assert(handoverOpensAt(some) === 758, 'half, rounded up');
+const ho = filesSteps(some, true).find((s) => s.key === 'handover')!;
+assert(ho.locked && ho.note === 'Opens once Booth manages half your library (17 of 758 so far)', 'hand-over greyed with count');
+assert(ho.mark === 'later', 'locked hand-over is later');
+const open = filesSteps({ ...some, managed: 758 }, true).find((s) => s.key === 'handover')!;
+assert(!open.locked && open.note === 'One release at a time from its details', 'opens at half');
+assert(filesSteps({ ...some, managed: 758 }, true).find((s) => s.key === 'manage')!.mark === 'current', 'manage stays current while not all managed');
+assert(filesSteps(some, true).find((s) => s.key === 'clear')!.locked, 'clear-out always locked (BOO-165)');
+assert(filesSteps(some, true).find((s) => s.key === 'clear')!.note === 'Comes later', 'clear note');
+assert(filesSteps(some, false).filter((s) => s.mark === 'current').length === 1, 'exactly one current step');
+assert(filesSteps(some, false).find((s) => s.key === 'manage')!.mark === 'later', 'manage waits behind backup');
+assert(handoverOpensAt({ ...none, releases: 1 }) === 1, 'one release opens at one');
+assert(!filesHidden(some) && !filesHidden(none), 'shown while not finished or not started');
+assert(filesHidden({ releases: 3, managed: 3, handedOver: 3, keptOriginals: 0 }), 'hidden when all managed, handed over, nothing waiting');
+assert(!filesHidden({ releases: 3, managed: 3, handedOver: 3, keptOriginals: 5 }), 'kept originals keep it shown');
+
+assert(backupNeedsYou({ destinations: 0, daysSince: null, lastBackupAt: null }, 0), 'no destination flags');
+assert(backupNeedsYou(null, 0), 'no backup status flags');
+assert(!backupNeedsYou({ destinations: 1, daysSince: 30, lastBackupAt: 'x' }, 0), 'stale is fine while Booth manages nothing');
+assert(backupNeedsYou({ destinations: 1, daysSince: 7, lastBackupAt: 'x' }, 4), 'stale flags once Booth manages files');
+assert(!backupNeedsYou({ destinations: 1, daysSince: 6, lastBackupAt: 'x' }, 4), 'recent is fine');
+assert(backupNeedsYou({ destinations: 1, daysSince: null, lastBackupAt: null }, 4), 'never backed up flags once managing');
+
+assert(analysisEtaMinutes(null, { at: 0, done: 10, total: 100 }) === null, 'no ETA from one sample');
+assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 30_000, done: 50, total: 100 }) === null, 'no ETA under 60 s');
+assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 60_000, done: 10, total: 100 }) === 9, '10/min, 90 left → 9');
+assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 60_000, done: 7, total: 100 }) === 14, 'rounded up');
+assert(analysisEtaMinutes({ at: 0, done: 5 }, { at: 120_000, done: 5, total: 100 }) === null, 'no progress → no ETA');
+
+// Server summary on the fixture
+const db = new Database(':memory:');
+db.exec('PRAGMA foreign_keys = ON');
+runMigrations(db);
+collate(db, 'local', {
+	releases: [
+		{ externalId: 'relA', title: 'A', artist: 'Artist', year: 2020 },
+		{ externalId: 'relB', title: 'B', artist: 'Artist', year: 2021 },
+		{ externalId: 'relC', title: 'C', artist: 'Artist', year: 2022 },
+	],
+	tracks: [
+		{ externalId: 'ca1', title: 'a1', artist: 'Artist', album: 'A', position: '1', filePath: '/booth/a1.mp3', releaseExternalId: 'relA' },
+		{ externalId: 'fa2', title: 'a2', artist: 'Artist', album: 'A', position: '2', filePath: '/m/a2.mp3', releaseExternalId: 'relA' },
+		{ externalId: 'fb1', title: 'b1', artist: 'Artist', album: 'B', position: '1', filePath: '/m/b1.mp3', releaseExternalId: 'relB' },
+		{ externalId: 'fc1', title: 'c1', artist: 'Artist', album: 'C', position: '1', filePath: '/m/c1.mp3', releaseExternalId: 'relC' },
+		{ externalId: 'cl1', title: 'loose', artist: 'Artist', filePath: '/booth/loose.mp3' },
+	],
+});
+db.prepare(
+	`INSERT OR IGNORE INTO audio_file (id, path) VALUES ('fa1', '/m/a1.mp3'), ('fa2', '/m/a2.mp3'), ('fb1', '/m/b1.mp3'), ('fc1', '/m/c1.mp3'), ('fl1', '/m/loose.mp3'), ('fa0', '/m/a0.mp3')`,
+).run();
+// collate made rows for the linked files; mark the two Booth copies.
+db.prepare(`INSERT OR IGNORE INTO audio_file (id, path) VALUES ('ca1', '/booth/a1.mp3'), ('cl1', '/booth/loose.mp3')`).run();
+db.prepare(`UPDATE audio_file SET ownership = 'booth', copy_of = 'fa1' WHERE id = 'ca1'`).run();
+db.prepare(`UPDATE audio_file SET ownership = 'booth', copy_of = 'fl1' WHERE id = 'cl1'`).run();
+const relA = (db.prepare(`SELECT entity_id FROM source_link WHERE entity_kind = 'release' AND external_id = 'relA'`).get() as { entity_id: string }).entity_id;
+db.prepare(
+	`INSERT INTO handover_file (original_id, unit, from_path, kept_path, place, complete) VALUES ('fa1', ?, '/m/a1.mp3', '/k/a1.mp3', 'kept', 1), ('fa0', ?, '/m/a0.mp3', '/k/a0.mp3', 'kept', 1)`,
+).run(relA, relA);
+const finding = db.prepare(`INSERT INTO finding (id, kind, subject_key, file_ids, state) VALUES (?, ?, ?, ?, ?)`);
+finding.run('d1', 'duplicate', 'k1', JSON.stringify(['x1', 'x2', 'x3']), 'open');
+finding.run('d2', 'duplicate', 'k2', JSON.stringify(['x4', 'x5']), 'open');
+finding.run('m1', 'missing', 'k3', JSON.stringify(['y1', 'y2']), 'open');
+finding.run('m2', 'missing', 'k4', JSON.stringify(['y2', 'y3']), 'open');
+finding.run('m3', 'missing', 'k5', JSON.stringify(['y9']), 'settled');
+finding.run('t1', 'takeover', 'k6', JSON.stringify(['z1']), 'open');
+db.prepare(`INSERT OR REPLACE INTO source_state (source, last_synced_at) VALUES ('local', '2026-12-01T16:05:00.000Z'), ('discogs', '2026-11-28T10:00:00.000Z')`).run();
+const offlineId = 'fs-off';
+db.prepare(`INSERT INTO folder_source (id, path) VALUES ('fs-on', '/tmp/on'), (?, '/Volumes/Gone/Music')`).run(offlineId);
+db.prepare(`INSERT INTO sync_run (id, source, summary) VALUES ('r1', 'local', ?)`).run(
+	JSON.stringify({ folders: [{ root: '/tmp/on', files: 2, online: true }, { root: '/Volumes/Gone/Music', files: 0, online: false }] }),
+);
+
+const s = libraryHub(db, { itunesXml: '/x/Library.xml', rekordboxXml: null, discogsToken: false, bandcampUser: null });
+assert(s.sources.appleMusic && !s.sources.rekordbox && !s.sources.discogs.connected && !s.sources.bandcamp, 'connection flags from settings');
+assert(s.sources.anyConnected, 'apple music counts as connected');
+const emptyDb = new Database(':memory:');
+runMigrations(emptyDb);
+const empty = libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: null });
+assert(!empty.sources.anyConnected, 'empty install: nothing connected');
+assert(JSON.stringify(empty.attention) === '[]' && JSON.stringify(empty.files) === JSON.stringify(none), 'empty install: nothing to attend, nothing to manage');
+assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: true, bandcampUser: null }).sources.anyConnected, 'a Discogs token counts');
+assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: 'me' }).sources.anyConnected, 'a Bandcamp user counts');
+assert(s.sources.folders.find((f) => f.id === offlineId)?.online === false, 'offline folder passes through');
+assert(s.sources.folders.find((f) => f.id === 'fs-on')?.online === true, 'online folder passes through');
+assert(s.sources.localLastSyncedAt === '2026-12-01T16:05:00.000Z', 'local sync time from source_state');
+assert(s.sources.discogs.lastSyncedAt === '2026-11-28T10:00:00.000Z', 'discogs sync time from source_state');
+// Fixture findings: 2 duplicate findings over 5 files, 3 missing over 3 files, 1 takeover; one settled missing finding ignored.
+assert(
+	JSON.stringify(s.attention) === JSON.stringify([{ kind: 'duplicate', count: 2 }, { kind: 'missing', count: 3 }, { kind: 'takeover', count: 1 }]),
+	'attention per kind, open only, empty kinds omitted',
+);
+// Fixture: 3 releases with local tracks, 1 with a copy_of row, 1 complete hand-over unit, 2 kept originals, 1 loose managed track.
+assert(JSON.stringify(s.files) === JSON.stringify({ releases: 3, managed: 1, handedOver: 1, keptOriginals: 2 }), 'files state; loose track not counted');
+
+if (failures) {
+	console.error(`${failures} failed`);
+	process.exit(1);
+}
+console.log('all ok');
