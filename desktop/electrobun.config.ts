@@ -3,10 +3,17 @@ import type { ElectrobunConfig } from "electrobun";
 // BOOTH_VERSION comes from the release tag (v0.1.0 → 0.1.0); local builds are 0.0.0.
 const version = (process.env.BOOTH_VERSION ?? "0.0.0").replace(/^v/, "");
 
+// BOOTH_SANDBOX=1 makes "booth-sandbox": its own app identity (so it runs beside
+// booth.app and keeps its own browser storage), its own data folder, and
+// hand-over to Music turned off. `bun scripts/sandbox.ts build` sets it.
+const sandbox = process.env.BOOTH_SANDBOX === "1";
+const testDataDir = process.env.BOOTH_TEST_DATA_DIR;
+if (sandbox && !testDataDir) throw new Error("a sandbox build needs BOOTH_TEST_DATA_DIR");
+
 export default {
 	app: {
-		name: "booth",
-		identifier: "com.lukenewman.booth",
+		name: sandbox ? "booth-sandbox" : "booth",
+		identifier: sandbox ? "com.lukenewman.booth.sandbox" : "com.lukenewman.booth",
 		version,
 	},
 	build: {
@@ -38,7 +45,8 @@ export default {
 		exitOnLastWindowClosed: true,
 		// Test builds only: pins all of Booth's data to this folder. It has to be
 		// baked in, because the relaunch after a self-update drops the environment.
-		...(process.env.BOOTH_TEST_DATA_DIR ? { testDataDir: process.env.BOOTH_TEST_DATA_DIR } : {}),
+		...(testDataDir ? { testDataDir } : {}),
+		...(sandbox ? { sandbox: true } : {}),
 	},
 	release: {
 		// The updater fetches <baseUrl>/<flat artifact name>, which is exactly

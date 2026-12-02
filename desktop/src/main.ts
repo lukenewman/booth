@@ -9,20 +9,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const boothDir = join(PATHS.RESOURCES_FOLDER, "app", "booth");
-const testDataDir = BuildConfig.getSync().runtime?.["testDataDir"];
+const runtimeConfig = BuildConfig.getSync().runtime;
+const testDataDir = runtimeConfig?.["testDataDir"];
 const dataDir = typeof testDataDir === "string" ? testDataDir : join(homedir(), ".booth");
 const settingsPath = join(dataDir, "settings.env");
-
-if (dataDir !== join(homedir(), ".booth")) {
-	// Booth's defaults all hang off ~/.booth (cover art aside, which only the
-	// Music.app import writes).
-	process.env.BOOTH_DB_PATH = join(dataDir, "booth.db");
-	process.env.BOOTH_BACKUP_PATH = join(dataDir, "backups");
-	process.env.BOOTH_RECORDINGS_PATH = join(dataDir, "recordings");
-	process.env.BOOTH_INBOX_PATH = join(dataDir, "inbox");
-	process.env.BOOTH_LIBRARY_PATH = join(dataDir, "library");
-	process.env.BOOTH_MODELS_PATH = join(dataDir, "models");
-}
 
 // --- Settings ---------------------------------------------------------------
 // The packaged app has no repo .env; its config lives beside the database.
@@ -39,6 +29,24 @@ for (const line of readFileSync(settingsPath, "utf8").split("\n")) {
 	// Empty means "not set": an empty ITUNES_XML_PATH must not count as configured.
 	if (value) process.env[match[1]!] ??= value;
 }
+
+if (dataDir !== join(homedir(), ".booth")) {
+	// Every folder Booth writes defaults to somewhere under ~/.booth; a test
+	// build moves all of them, so nothing it does reaches the real library. After
+	// the settings file, so a folder chosen in the app (saved there) still wins.
+	process.env.BOOTH_DB_PATH ??= join(dataDir, "booth.db");
+	process.env.BOOTH_BACKUP_PATH ??= join(dataDir, "backups");
+	process.env.BOOTH_RECORDINGS_PATH ??= join(dataDir, "recordings");
+	process.env.BOOTH_INBOX_PATH ??= join(dataDir, "inbox");
+	process.env.BOOTH_LIBRARY_PATH ??= join(dataDir, "library");
+	process.env.BOOTH_KEPT_ORIGINALS_PATH ??= join(dataDir, "kept-originals");
+	process.env.BOOTH_MODELS_PATH ??= join(dataDir, "models");
+	process.env.BOOTH_ARTWORK_PATH ??= join(dataDir, "artwork");
+	process.env.BOOTH_ANALYSIS_PATH ??= join(dataDir, "analysis");
+	process.env.BOOTH_PLAY_CACHE_PATH ??= join(dataDir, "play-cache");
+}
+// The sandbox reads the real Music library but must never drive Music.app.
+if (runtimeConfig?.["sandbox"] === true) process.env.BOOTH_SANDBOX = "1";
 
 // Without a Discogs token the page shows its onboarding screen, which saves
 // the token back to this file.
