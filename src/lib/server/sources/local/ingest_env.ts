@@ -11,8 +11,9 @@ export function resolvedInboxRoot(): string {
   return env.BOOTH_INBOX_PATH || defaultInboxRoot();
 }
 
+/** Booth's folder: the one the user chose, else a test build's suggestion, else the default. */
 export function resolvedLibraryRoot(): string {
-  return env.BOOTH_LIBRARY_PATH || defaultLibraryRoot();
+  return env.BOOTH_LIBRARY_PATH || env.BOOTH_SUGGESTED_LIBRARY_PATH || defaultLibraryRoot();
 }
 
 /** Where hand-over keeps the originals: next to Booth's folder unless set. */

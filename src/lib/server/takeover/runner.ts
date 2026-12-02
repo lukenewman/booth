@@ -35,10 +35,17 @@ export function realTakeoverDeps(): TakeoverDeps {
   };
 }
 
-/** Booth's folder: where it is, whether the user chose it, whether it holds files yet. */
-export function boothFolder(): { path: string; chosen: boolean; hasFiles: boolean } {
+/**
+ * Booth's folder: where it is, whether the user chose it, whether it holds files
+ * yet, and what the first takeover offers (a test build suggests one inside its
+ * own data folder, so accepting it never touches the real ~/Music/Booth).
+ */
+export function boothFolder(): { path: string; chosen: boolean; hasFiles: boolean; suggested: string } {
   const path = resolvedLibraryRoot();
-  return { path, chosen: !!env.BOOTH_LIBRARY_PATH, hasFiles: existsSync(path) && listAudioFiles(path).length > 0 };
+  return {
+    path, chosen: !!env.BOOTH_LIBRARY_PATH, hasFiles: existsSync(path) && listAudioFiles(path).length > 0,
+    suggested: env.BOOTH_SUGGESTED_LIBRARY_PATH || DEFAULT_BOOTH_FOLDER,
+  };
 }
 
 /** Choose Booth's folder (asked at the first takeover). Saved as a setting; created if needed by the first run. */

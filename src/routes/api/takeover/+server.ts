@@ -13,7 +13,7 @@ export const GET: RequestHandler = () => {
   runMigrations(db); // the dev server reloads code without reopening the database
   resumeOnce(db);
   const f = boothFolder();
-  return json({ folder: { ...f, path: tildePath(f.path) }, ...takeoverStatus(db), fileWrites: fileWritesLive(db) });
+  return json({ folder: { ...f, path: tildePath(f.path), suggested: tildePath(f.suggested) }, ...takeoverStatus(db), fileWrites: fileWritesLive(db) });
 };
 
 /** POST { releaseIds, sample? } → start taking them over in the background; a loose track is `track:<id>`. 400 before Booth's folder is chosen; 409 while a run is going. */

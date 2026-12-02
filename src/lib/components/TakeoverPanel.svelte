@@ -11,7 +11,7 @@
 
   interface SampleRelease { releaseId: string; title: string; artist: string; files: number; bytes: number; reasons: string[] }
   interface Status {
-    folder: { path: string; chosen: boolean; hasFiles: boolean };
+    folder: { path: string; chosen: boolean; hasFiles: boolean; suggested: string };
     running: { sample: boolean; releasesTotal: number; releasesDone: number; bytesTotal: number; bytesDone: number } | null;
     lastRun: { state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
     resumable: { runId: string; pending: number } | null;
@@ -37,6 +37,7 @@
   async function draw() {
     sample = await fetch(`/api/takeover/sample?seed=${Date.now()}`).then((r) => r.json());
     if (status?.folder.chosen) folderChoice = status.folder.path;
+    else if (status?.folder.suggested) folderChoice = status.folder.suggested;
   }
 
   async function pickFolder() {
