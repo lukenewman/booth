@@ -7,7 +7,7 @@
  *
  *   bun scripts/sandbox.ts build            build the app (once, and after code changes)
  *   bun scripts/sandbox.ts reset fresh      empty data folder: a first launch, day one
- *   bun scripts/sandbox.ts reset fixture    a small made-up Apple Music library with real audio files
+ *   bun scripts/sandbox.ts reset fixture    a small made-up Apple Music library and a folder of loose files, real audio
  *   bun scripts/sandbox.ts open             open the app
  *   bun scripts/sandbox.ts status           what's built, what's in the data folder, whether it's running
  *
@@ -75,6 +75,35 @@ const FIXTURE = [
 ];
 const SECONDS = 45;
 
+/** A short kick loop at `bpm`, tagged with `tags` (ffmpeg metadata keys). */
+function makeLoop(file: string, bpm: number, tags: Record<string, string>) {
+  const beat = (60 / bpm).toFixed(6);
+  const meta = Object.entries(tags).flatMap(([k, v]) => ['-metadata', `${k}=${v}`]);
+  const r = Bun.spawnSync(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-t', String(SECONDS),
+    '-i', `aevalsrc=0.8*sin(2*PI*55*t)*exp(-mod(t\\,${beat})*18)+0.15*sin(2*PI*880*t)*exp(-mod(t+${beat}/2\\,${beat})*60):s=44100:c=stereo`,
+    '-c:a', 'libmp3lame', '-b:a', '192k', ...meta, file]);
+  if (r.exitCode !== 0) die(`ffmpeg failed for ${file}: ${r.stderr.toString()}`);
+}
+
+// Loose files Apple Music doesn't know about, like an old USB stick copied to
+// disk: folder-per-set, uneven names and tags, one file with no tags at all.
+const USB_DUMP: { dir: string; file: string; bpm: number; tags: Record<string, string> }[] = [
+  { dir: 'USB 2019/House', file: 'Kerri Night - Hold Steady (Original Mix).mp3', bpm: 123, tags: { title: 'Hold Steady (Original Mix)', artist: 'Kerri Night' } },
+  { dir: 'USB 2019/House', file: 'Moodswing Collective - Back Room.mp3', bpm: 125, tags: { title: 'Back Room', artist: 'Moodswing Collective', album: 'Back Room EP' } },
+  { dir: 'USB 2019/Techno', file: '03 - Iron Lung.mp3', bpm: 132, tags: { title: 'Iron Lung', artist: 'Dept. of Noise', album: 'Static Rooms', track: '3' } },
+  { dir: 'USB 2019/Techno', file: 'track07.mp3', bpm: 129, tags: {} },
+  { dir: 'Promos', file: 'Unknown Artist - Edit 4 (Promo).mp3', bpm: 121, tags: { title: 'Edit 4 (Promo)' } },
+];
+
+function seedUsbDump() {
+  const root = join(DATA_DIR, 'usb-dump');
+  for (const f of USB_DUMP) {
+    mkdirSync(join(root, f.dir), { recursive: true });
+    makeLoop(join(root, f.dir, f.file), f.bpm, f.tags);
+  }
+  console.log(`loose files: ${USB_DUMP.length} in ${root.replace(homedir(), '~')} (add it as a folder in Sources)`);
+}
+
 function seedFixture() {
   const musicDir = join(DATA_DIR, 'fixture-music');
   const tracks: Record<string, Record<string, unknown>> = {};
@@ -88,14 +117,8 @@ function seedFixture() {
     rel.tracks.forEach((t, i) => {
       const n = i + 1;
       const file = join(albumDir, `${String(n).padStart(2, '0')} ${t.title}.mp3`);
-      const beat = (60 / t.bpm).toFixed(6);
-      const r = Bun.spawnSync(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-t', String(SECONDS),
-        '-i', `aevalsrc=0.8*sin(2*PI*55*t)*exp(-mod(t\\,${beat})*18)+0.15*sin(2*PI*880*t)*exp(-mod(t+${beat}/2\\,${beat})*60):s=44100:c=stereo`,
-        '-c:a', 'libmp3lame', '-b:a', '192k',
-        '-metadata', `title=${t.title}`, '-metadata', `artist=${rel.artist}`, '-metadata', `album_artist=${rel.artist}`,
-        '-metadata', `album=${rel.album}`, '-metadata', `date=${rel.year}`, '-metadata', `track=${n}/${rel.tracks.length}`,
-        '-metadata', `genre=${rel.genre}`, file]);
-      if (r.exitCode !== 0) die(`ffmpeg failed for ${file}: ${r.stderr.toString()}`);
+      makeLoop(file, t.bpm, { title: t.title, artist: rel.artist, album_artist: rel.artist, album: rel.album,
+        date: String(rel.year), track: `${n}/${rel.tracks.length}`, genre: rel.genre });
       id++;
       tracks[String(id)] = {
         'Track ID': id, 'Persistent ID': `5A9DB0C5${String(id).padStart(8, '0')}`,
@@ -140,7 +163,7 @@ switch (cmd) {
     // A stand-in backup drive, wiped with everything else. The folder chooser
     // hides dot-folders, so it's typed into the backup path field instead.
     mkdirSync(BACKUP_DRIVE, { recursive: true });
-    if (arg === 'fixture') seedFixture();
+    if (arg === 'fixture') { seedFixture(); seedUsbDump(); }
     console.log(`reset ${DATA_DIR} to "${arg}". Open with: bun scripts/sandbox.ts open`);
     console.log(`backup drive: type ${BACKUP_DRIVE.replace(homedir(), '~')} into the backup path field`);
     break;
