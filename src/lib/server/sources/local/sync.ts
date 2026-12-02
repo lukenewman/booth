@@ -13,6 +13,7 @@ import { bandcampHostFrom } from '../../genres/bandcampHost';
 import { withCompilationArtist } from './compilation';
 import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
 import { env } from '$lib/server/env';
+import type { Database } from 'bun:sqlite';
 import { getDb } from '../../db';
 import { originalLocations } from '../../handover/engine';
 import {
@@ -62,14 +63,74 @@ function syntheticReleaseId(groupKey: string): string {
   return `itunes-album:${h}`;
 }
 
+/**
+ * The local sync: Music.app's library when one is set, Booth's folder, the
+ * drop folder and any folder sources. Each part is optional, so someone whose
+ * music is only folders syncs without ever setting up Music.app (BOO-173).
+ */
 export async function syncITunesLibrary(): Promise<SyncResult> {
-  const xmlPath = env.ITUNES_XML_PATH;
-  if (!xmlPath) {
+  const db = getDb();
+  const xmlPath = env.ITUNES_XML_PATH?.trim();
+  if (!xmlPath && catalogHasEntries(db, 'music')) {
+    // Music.app's tracks came from a library that is no longer set. Syncing
+    // without it would prune every one of them, stars and playlists with
+    // them; losing a setting must never do that.
     throw new Error(
-      'ITUNES_XML_PATH not set in .env — point at your Music.app Library.xml export',
+      'The Apple Music library file is no longer set, but tracks came from it. Choose the library again in Your library.',
     );
   }
+  const music = xmlPath ? await musicCatalog(xmlPath) : null;
+  const input = music?.input;
 
+  // The drop folder moves settled files into Booth's folder first, so this
+  // sync already sees them.
+  const inboxRoot = resolvedInboxRoot();
+  const libraryRoot = resolvedLibraryRoot();
+  // Drops are checked against the library by audio and tagged on arrival.
+  const knownAudio = db.prepare(`SELECT 1 FROM audio_file WHERE fingerprint = ? AND present = 1 AND excluded = 0`);
+  const ingest = await runInboxIngest(inboxRoot, libraryRoot, {
+    fingerprint: audioFingerprint,
+    writeTags: (path, facts) => writeTags(path, facts),
+    known: (fp) => !!knownAudio.get(fp),
+  });
+
+  // Folder sources: a folder that can't be read (an unplugged drive) is
+  // offline, and keeps its tracks as they were.
+  const folders = listFolderSources(db).map((f) => {
+    const online = folderIsReadable(f.path);
+    return { root: f.path, online, files: online ? listAudioFiles(f.path) : [] };
+  });
+
+  const built = await buildLocalResult(
+    db,
+    { catalogs: music ? [music.catalog] : [], boothFiles: listAudioFiles(libraryRoot), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
+    { fingerprint: audioFingerprint, readTags },
+  );
+
+  return {
+    tracks: built.tracks,
+    releases: built.releases,
+    ...(input ? { input } : {}),
+    files: built.files,
+    fileIds: built.fileIds,
+    offlineFileIds: built.offlineFileIds,
+    ...(built.folders.length ? { folders: built.folders } : {}),
+    ingest: {
+      ingested: ingest.ingested,
+      waiting: ingest.waiting,
+      failed: ingest.failed,
+      tracked: built.boothTracked,
+      alreadyHave: ingest.alreadyHave,
+    },
+  };
+}
+
+function catalogHasEntries(db: Database, catalog: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM catalog_entry WHERE catalog = ? LIMIT 1`).get(catalog);
+}
+
+/** Music.app's library as a catalog, plus what was read to build it. */
+async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input: SyncInput }> {
   const lib = parseITunesLibrary(xmlPath);
   // Multi-artist compilations with no album artist group as one record
   // (see compilation.ts), not one per track artist.
@@ -169,48 +230,7 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
     }),
   };
 
-  // The drop folder moves settled files into Booth's folder first, so this
-  // sync already sees them.
-  const inboxRoot = resolvedInboxRoot();
-  const libraryRoot = resolvedLibraryRoot();
-  const db = getDb();
-  // Drops are checked against the library by audio and tagged on arrival.
-  const knownAudio = db.prepare(`SELECT 1 FROM audio_file WHERE fingerprint = ? AND present = 1 AND excluded = 0`);
-  const ingest = await runInboxIngest(inboxRoot, libraryRoot, {
-    fingerprint: audioFingerprint,
-    writeTags: (path, facts) => writeTags(path, facts),
-    known: (fp) => !!knownAudio.get(fp),
-  });
-
-  // Folder sources: a folder that can't be read (an unplugged drive) is
-  // offline, and keeps its tracks as they were.
-  const folders = listFolderSources(db).map((f) => {
-    const online = folderIsReadable(f.path);
-    return { root: f.path, online, files: online ? listAudioFiles(f.path) : [] };
-  });
-
-  const built = await buildLocalResult(
-    db,
-    { catalogs: [catalog], boothFiles: listAudioFiles(libraryRoot), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
-    { fingerprint: audioFingerprint, readTags },
-  );
-
-  return {
-    tracks: built.tracks,
-    releases: built.releases,
-    input,
-    files: built.files,
-    fileIds: built.fileIds,
-    offlineFileIds: built.offlineFileIds,
-    ...(built.folders.length ? { folders: built.folders } : {}),
-    ingest: {
-      ingested: ingest.ingested,
-      waiting: ingest.waiting,
-      failed: ingest.failed,
-      tracked: built.boothTracked,
-      alreadyHave: ingest.alreadyHave,
-    },
-  };
+  return { catalog, input };
 }
 
 function pickDefined<T extends Record<string, unknown>>(o: T): Partial<T> {
