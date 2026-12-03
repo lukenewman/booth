@@ -162,10 +162,17 @@ saveGridEdit(db, { id: 'f-one', fingerprint: null }, { tempoCenti: 12400, firstB
 const edited = deckTrack(db, id.one)!;
 assert(edited.grid?.source === 'edit' && JSON.stringify(edited.candidates) === JSON.stringify(withBoth), 'a saved edit leaves the candidates as they were');
 clearGridEdit(db, { id: 'f-one', fingerprint: null });
-// Every section counts: a second tempo makes it variable, and the comparison sees the later beats.
-db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify([{ start: 0.2, bpm: 120, beat: 1 }, { start: 100.2, bpm: 90, beat: 1 }]));
+// Every section counts: first section on Booth's own beats agrees; a second tempo after 100 s drops it to 'drift'.
+const boothG = deckTrack(db, id.one)!.candidates!.booth!;
+const shiftNow = (db.prepare(`SELECT grid_shift_ms AS s FROM file_analysis WHERE file_id = 'f-one'`).get() as { s: number }).s;
+const sec1 = { start: (boothG.firstBeatMs + shiftNow) / 1000, bpm: boothG.bpm, beat: boothG.firstBeatInBar };
+const setSections = (secs: object[]) => db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify(secs));
+setSections([sec1]);
+const single = deckTrack(db, id.one)!.candidates!;
+assert(!single.variableTempo && single.comparison?.diff === 'agree' && single.comparison.aligned === 1, 'one section on the same beats: agree, all aligned');
+setSections([sec1, { start: 100.2, bpm: 90, beat: 1 }]);
 const variable = deckTrack(db, id.one)!.candidates!;
-assert(variable.variableTempo && variable.comparison !== null && variable.comparison.diff !== 'agree', 'variable tempo: flagged, and later sections count in the comparison');
+assert(variable.variableTempo && variable.comparison?.diff === 'drift' && variable.comparison.aligned < 0.95, `a second section changes the outcome: agree becomes drift (${variable.comparison?.diff}, ${variable.comparison?.aligned})`);
 // rekordbox's grid, no analysis row.
 db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.three, JSON.stringify([{ start: 0, bpm: 120, beat: 1 }]));
 db.prepare(`UPDATE audio_file SET present = 1 WHERE id = 'f-three'`).run();
