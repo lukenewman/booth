@@ -33,19 +33,26 @@ p = planClick(s, grid, 580, true); // back 520 ms; beat at 600 is ahead again
 assert(p.beats.length === 1 && p.beats[0].ms === 600, 'backward seek re-locks on the next beat');
 p = planClick(s, grid, 5030, true);
 assert(p.beats.length === 1 && p.beats[0].ms === 5100, 'forward seek re-locks on the next beat');
-// A jump of exactly 150 ms is not a seek.
-s = planClick(freshClick(), grid, 590, true).state; // schedules 600
-p = planClick(s, grid, 740, true);
-assert(p.beats.length === 0, '150 ms step is playback, not a seek');
-p = planClick(s, grid, 741, true);
-assert(p.beats.length === 0, 'beats past the window stay quiet');
-// A jump over 150 ms re-gives a beat that was already scheduled (590 gave 600; seek to 560 and back to 600's window).
+// The 150 ms boundary, on a grid with a beat every 100 ms so the window after a step holds a beat.
+// Seeding at 590 hands out 600. Stepping back to 440 looks at beat 500, which a continuing run
+// suppresses (500 is before 600) and a reset hands out again.
+const fast = { ...grid, periodMs: 100, firstBeatMs: 0 };
+s = planClick(freshClick(), fast, 590, true).state;
+assert(s.lastBeatMs === 600, 'seed gave beat 600');
+p = planClick(s, fast, 590 - 150, true);
+assert(p.beats.length === 0 && !p.cut, 'a 150 ms step is playback: nothing re-given, no cut');
+p = planClick(s, fast, 590 - 151, true);
+assert(p.beats.length === 1 && p.beats[0].ms === 500 && p.cut, 'a 151 ms step is a seek: resets, re-gives 500, cuts');
+p = planClick(s, fast, 590 + 151, true);
+assert(p.cut, 'a 151 ms step forward cuts too');
+p = planClick(s, fast, 520, true);
+assert(p.beats.length === 0 && !p.cut, 'a small step back keeps what was given');
+
+// Cuts: pause, no grid and grid change silence what was already scheduled; steady playback never does.
 s = planClick(freshClick(), grid, 590, true).state;
-p = planClick(s, grid, 590 - 151, true);
-assert(p.beats.length === 0 && p.state.timeMs === 439, 'jump back 151 ms resets (nothing ahead there)');
-s = planClick(freshClick(), grid, 590, true).state;
-p = planClick(s, grid, 520, true); // 70 ms back: playback, 600 already given
-assert(p.beats.length === 0, 'small step back keeps what was given');
+assert(planClick(s, grid, 600, false).cut, 'pause cuts');
+assert(planClick(s, grid, 600, true).cut === false, 'steady playback does not cut');
+assert(planClick(s, { ...grid }, 600, true).cut, 'a new grid object cuts');
 
 // New grid object: resets, even with the same numbers.
 s = planClick(freshClick(), grid, 590, true).state;
