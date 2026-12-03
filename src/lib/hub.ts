@@ -46,8 +46,18 @@ export interface FilesStep { key: StepKey; mark: 'done' | 'current' | 'later'; l
 /** How many managed releases open hand-over; at least one, so an empty library never shows it open. */
 export const handoverOpensAt = (f: FilesState): number => Math.max(1, Math.ceil(f.releases * HANDOVER_SHARE));
 
-/** The Your files steps in order; the first unlocked step not done is current. The backup step is there only while no backup exists. */
-export function filesSteps(f: FilesState, hasBackup: boolean): FilesStep[] {
+/** The players connected to Booth, named for a sentence ("Apple Music and rekordbox"), or null when neither is (BOO-189). */
+export function playersName(s: { appleMusic: boolean; rekordbox: boolean }): string | null {
+  const names = [s.appleMusic && 'Apple Music', s.rekordbox && 'rekordbox'].filter((x): x is string => !!x);
+  return names.length ? names.join(' and ') : null;
+}
+
+/**
+ * The Your files steps in order; the first unlocked step not done is current.
+ * The backup step is there only while no backup exists, and hand-over only
+ * while a player is connected to hand over to.
+ */
+export function filesSteps(f: FilesState, hasBackup: boolean, hasPlayer: boolean): FilesStep[] {
   const opensAt = handoverOpensAt(f);
   const allManaged = f.releases > 0 && f.managed >= f.releases;
   const draft: (Omit<FilesStep, 'mark'> & { done: boolean })[] = [];
@@ -59,7 +69,7 @@ export function filesSteps(f: FilesState, hasBackup: boolean): FilesStep[] {
     note: f.managed === 0 ? 'Not started. Your files stay where they are until you choose.' : `${f.managed} ${f.managed === 1 ? 'release' : 'releases'} so far`,
   });
   const handoverLocked = f.managed < opensAt;
-  draft.push({
+  if (hasPlayer) draft.push({
     key: 'handover',
     locked: handoverLocked,
     done: f.releases > 0 && f.handedOver >= f.releases,
@@ -77,8 +87,9 @@ export function filesSteps(f: FilesState, hasBackup: boolean): FilesStep[] {
   });
 }
 
-/** Hidden once every release is managed and handed over and no originals wait to be cleared. */
-export const filesHidden = (f: FilesState): boolean => f.releases > 0 && f.managed === f.releases && f.handedOver === f.managed && f.keptOriginals === 0;
+/** Hidden once every release is managed and handed over (when there's a player to hand over to) and no originals wait to be cleared. */
+export const filesHidden = (f: FilesState, hasPlayer: boolean): boolean =>
+  f.releases > 0 && f.managed === f.releases && (!hasPlayer || f.handedOver === f.managed) && f.keptOriginals === 0;
 
 /** The amber ! on Backups: nowhere to back up to, or Booth manages files and the last backup is overdue or never happened. */
 export function backupNeedsYou(b: { destinations: number; daysSince: number | null; lastBackupAt: string | null } | null, managed: number): boolean {

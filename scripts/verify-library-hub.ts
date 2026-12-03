@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { libraryHub } from '../src/lib/server/library/hub';
-import { syncedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt } from '../src/lib/hub';
+import { syncedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt, playersName } from '../src/lib/hub';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -18,28 +18,37 @@ assert(attentionSentence({ kind: 'duplicate', count: 1 }) === '1 song is in more
 assert(attentionTotal([{ kind: 'duplicate', count: 2 }, { kind: 'missing', count: 9 }]) === 11, 'badge sums rows');
 
 const none = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
-assert(filesSteps(none, false)[0].key === 'backup' && filesSteps(none, false)[0].mark === 'current', 'back up first while no backup');
-assert(filesSteps(none, true).every((s) => s.key !== 'backup'), 'backup step gone once one exists');
-assert(filesSteps(none, true)[0].key === 'manage' && filesSteps(none, true)[0].mark === 'current', 'manage is current with nothing managed');
-assert(filesSteps(none, true)[0].note === 'Not started. Your files stay where they are until you choose.', 'not started note');
-assert(!filesSteps(none, true).some((s) => /NaN|undefined/.test(s.note)), 'no NaN with 0 releases');
+assert(filesSteps(none, false, true)[0].key === 'backup' && filesSteps(none, false, true)[0].mark === 'current', 'back up first while no backup');
+assert(filesSteps(none, true, true).every((s) => s.key !== 'backup'), 'backup step gone once one exists');
+assert(filesSteps(none, true, true)[0].key === 'manage' && filesSteps(none, true, true)[0].mark === 'current', 'manage is current with nothing managed');
+assert(filesSteps(none, true, true)[0].note === 'Not started. Your files stay where they are until you choose.', 'not started note');
+assert(!filesSteps(none, true, true).some((s) => /NaN|undefined/.test(s.note)), 'no NaN with 0 releases');
 const some = { releases: 1515, managed: 17, handedOver: 0, keptOriginals: 0 };
-assert(filesSteps(some, true)[0].note === '17 releases so far', 'manage note counts');
+assert(filesSteps(some, true, true)[0].note === '17 releases so far', 'manage note counts');
 assert(handoverOpensAt(some) === 758, 'half, rounded up');
-const ho = filesSteps(some, true).find((s) => s.key === 'handover')!;
+const ho = filesSteps(some, true, true).find((s) => s.key === 'handover')!;
 assert(ho.locked && ho.note === 'Opens once Booth manages half your library (17 of 758 so far)', 'hand-over greyed with count');
 assert(ho.mark === 'later', 'locked hand-over is later');
-const open = filesSteps({ ...some, managed: 758 }, true).find((s) => s.key === 'handover')!;
+const open = filesSteps({ ...some, managed: 758 }, true, true).find((s) => s.key === 'handover')!;
 assert(!open.locked && open.note === 'One release at a time from its details', 'opens at half');
-assert(filesSteps({ ...some, managed: 758 }, true).find((s) => s.key === 'manage')!.mark === 'current', 'manage stays current while not all managed');
-assert(filesSteps(some, true).find((s) => s.key === 'clear')!.locked, 'clear-out always locked (BOO-165)');
-assert(filesSteps(some, true).find((s) => s.key === 'clear')!.note === 'Comes later', 'clear note');
-assert(filesSteps(some, false).filter((s) => s.mark === 'current').length === 1, 'exactly one current step');
-assert(filesSteps(some, false).find((s) => s.key === 'manage')!.mark === 'later', 'manage waits behind backup');
+assert(filesSteps({ ...some, managed: 758 }, true, true).find((s) => s.key === 'manage')!.mark === 'current', 'manage stays current while not all managed');
+assert(filesSteps(some, true, true).find((s) => s.key === 'clear')!.locked, 'clear-out always locked (BOO-165)');
+assert(filesSteps(some, true, true).find((s) => s.key === 'clear')!.note === 'Comes later', 'clear note');
+assert(filesSteps(some, false, true).filter((s) => s.mark === 'current').length === 1, 'exactly one current step');
+assert(filesSteps(some, false, true).find((s) => s.key === 'manage')!.mark === 'later', 'manage waits behind backup');
 assert(handoverOpensAt({ ...none, releases: 1 }) === 1, 'one release opens at one');
-assert(!filesHidden(some) && !filesHidden(none), 'shown while not finished or not started');
-assert(filesHidden({ releases: 3, managed: 3, handedOver: 3, keptOriginals: 0 }), 'hidden when all managed, handed over, nothing waiting');
-assert(!filesHidden({ releases: 3, managed: 3, handedOver: 3, keptOriginals: 5 }), 'kept originals keep it shown');
+assert(!filesHidden(some, true) && !filesHidden(none, true), 'shown while not finished or not started');
+assert(filesHidden({ releases: 3, managed: 3, handedOver: 3, keptOriginals: 0 }, true), 'hidden when all managed, handed over, nothing waiting');
+assert(!filesHidden({ releases: 3, managed: 3, handedOver: 3, keptOriginals: 5 }, true), 'kept originals keep it shown');
+
+// No player connected (BOO-189): no hand-over step, and hand-over doesn't keep the card shown.
+assert(filesSteps(some, true, false).every((s) => s.key !== 'handover'), 'no hand-over step without a player');
+assert(filesSteps(some, true, false).map((s) => s.key).join() === 'manage,clear', 'manage then clear without a player');
+assert(filesHidden({ releases: 3, managed: 3, handedOver: 0, keptOriginals: 0 }, false), 'hidden when all managed and no player');
+assert(!filesHidden({ releases: 3, managed: 3, handedOver: 0, keptOriginals: 0 }, true), 'shown while a player waits for hand-over');
+assert(playersName({ appleMusic: true, rekordbox: true }) === 'Apple Music and rekordbox', 'both players named');
+assert(playersName({ appleMusic: false, rekordbox: true }) === 'rekordbox', 'one player named');
+assert(playersName({ appleMusic: false, rekordbox: false }) === null, 'no players');
 
 assert(backupNeedsYou({ destinations: 0, daysSince: null, lastBackupAt: null }, 0), 'no destination flags');
 assert(backupNeedsYou(null, 0), 'no backup status flags');

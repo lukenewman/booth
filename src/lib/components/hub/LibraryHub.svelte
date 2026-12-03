@@ -11,9 +11,9 @@
   import FilesCard from './FilesCard.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
-  import { filesHidden } from '$lib/hub';
+  import { filesHidden, playersName } from '$lib/hub';
 
-  const showFiles = $derived(!!hub.summary && !filesHidden(hub.summary.files));
+  const showFiles = $derived(!!hub.summary && !filesHidden(hub.summary.files, !!playersName(hub.summary.sources)));
 
   onMount(() => {
     void hub.load();

@@ -3,23 +3,30 @@
   import HubRow from './HubRow.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
-  import { filesSteps, type StepKey } from '$lib/hub';
+  import { filesSteps, playersName, type StepKey } from '$lib/hub';
 
   const files = $derived(hub.summary?.files ?? null);
-  const steps = $derived(files ? filesSteps(files, (backup.status?.destinations.length ?? 0) > 0) : []);
-  const TITLES: Record<StepKey, string> = {
+  // Only the players actually connected are named; with neither, there's nothing to hand over to.
+  const players = $derived(hub.summary ? playersName(hub.summary.sources) : null);
+  const steps = $derived(files ? filesSteps(files, (backup.status?.destinations.length ?? 0) > 0, !!players) : []);
+  const titles = $derived<Record<StepKey, string>>({
     backup: 'Back up first',
     manage: 'Let Booth manage your files',
-    handover: 'Point Apple Music and rekordbox at Booth’s copies',
+    handover: `Point ${players} at Booth’s copies`,
     clear: 'Clear out the old copies',
-  };
+  });
+  const why = $derived(
+    'Booth keeps its own tidy, tagged copies of your files, so your names, stars and dates travel with the music. '
+      + (players ? `${players} can then play those copies. ` : '')
+      + 'One release at a time, with undo.',
+  );
   const n = (x: number) => x.toLocaleString();
 </script>
 
 <HubCard
   tone="files"
   title="Your files"
-  why="Booth keeps its own tidy, tagged copies of your files, so your names, stars and dates travel with the music. Apple Music and rekordbox can then play those copies. One release at a time, with undo."
+  {why}
 >
   {#if files}
     {#if files.releases > 0}
@@ -32,7 +39,7 @@
       {#each steps as s (s.key)}
         <HubRow
           mark={s.mark === 'done' ? 'done' : s.mark === 'current' ? 'current' : 'later'}
-          text={TITLES[s.key]}
+          text={titles[s.key]}
           small={s.note}
           dim={s.locked}
           highlight={s.mark === 'current'}
