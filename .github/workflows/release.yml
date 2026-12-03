@@ -1,6 +1,12 @@
-# Push a version tag (git tag v0.1.0 && git push --tags) to build booth and
-# publish it as a GitHub Release. Installed copies update themselves from the
-# newest release, so its asset names must stay as Electrobun writes them.
+# Push a version tag to build booth and publish it as a GitHub Release.
+# Installed copies update themselves from the newest release, so its asset
+# names must stay as Electrobun writes them.
+#
+# Release notes come from the tag's message: tag with
+#   git tag -a v0.8.0 -F notes.md && git push origin v0.8.0
+# and the message (markdown) heads the release, above the install steps. A tag
+# with no message (git tag v0.8.0) gets GitHub's generated notes instead.
+# Fix notes afterwards with gh release edit <tag> --notes-file <file>.
 name: release
 
 on:
@@ -67,6 +73,21 @@ jobs:
     needs: [app, intel]
     runs-on: ubuntu-latest
     steps:
+      # Only for the tag's message: no source files are needed here.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      # The checkout leaves the tag as a bare pointer to the commit; fetch the
+      # tag itself so its message can be read.
+      - name: Release notes from the tag message
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          : > notes.md
+          # A lightweight tag has no message (its contents would be the commit's).
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag ]; then
+            git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+          fi
+          if [ -s notes.md ]; then printf '\n---\n\n' >> notes.md; else echo "GENERATE_NOTES=--generate-notes" >> "$GITHUB_ENV"; fi
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -76,7 +97,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          cat > notes.md <<'EOF'
+          cat >> notes.md <<'EOF'
           **Apple Silicon Mac (M1 or newer):** download the `.dmg`, open it, and drag booth into Applications.
           **Intel Mac:** download the `intel.zip`, unzip it, and read the README inside.
 
@@ -87,4 +108,4 @@ jobs:
           # update files must keep Electrobun's names.
           cp assets/booth-*-apple-silicon.dmg assets/booth-apple-silicon.dmg
           cp assets/booth-*-intel.zip assets/booth-intel.zip
-          gh release create "$GITHUB_REF_NAME" assets/* --title "booth $GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" assets/* --title "booth $GITHUB_REF_NAME" --notes-file notes.md $GENERATE_NOTES
