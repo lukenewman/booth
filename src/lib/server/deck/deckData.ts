@@ -10,7 +10,7 @@
 import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
-import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs } from '../analysis/grid';
+import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs, type StoredGrid } from '../analysis/grid';
 import { bpmSource } from '../library/bpm';
 import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
 import { boothCueSetFor } from '../grid/cues';
@@ -20,6 +20,7 @@ import { HOT_CUES, MAX_CUE_NAME } from '$lib/deck/cueEdit';
 import { toDeckGrid } from '$lib/deck/gridEdit';
 import type { DeckCue, DeckGrid, DeckTrack } from '$lib/deck/types';
 import type { Cue } from '../cdj/cues';
+import { beatsOfGrid, beatsOfSections, compareGrids, isVariableTempo, type Beat } from '$lib/deck/compareGrids';
 import type { GridSection } from '../cdj/rekordbox-xml';
 
 function facet<T>(db: Database, trackId: string, key: string): T | null {
@@ -52,13 +53,45 @@ function gridFrom(beatMs: number, beatInBar: number, periodMs: number, tempoCent
 	return { periodMs, firstBeatMs, firstBeatInBar, bpm: tempoCenti / 100, tempoCenti, source };
 }
 
+type Candidates = NonNullable<DeckTrack['candidates']>;
+
+/** Booth's grid from the stored analysis, on the decoded-audio clock (clock 1). Null until analysed or without a steady beat. */
+export function boothCandidate(stored: StoredGrid | null | undefined, durationMs: number | null): DeckGrid | null {
+	if (!stored || !durationMs) return null;
+	const beats = beatsFromStored(stored, durationMs);
+	if (!beats.length) return null;
+	return gridFrom(beats[0].timeMs - stored.shiftMs, beats[0].beatInBar, 6_000_000 / beats[0].tempoCenti, beats[0].tempoCenti, 'booth');
+}
+
+/** rekordbox's first section as a grid on clock 1 (its shift taken off). */
+export function rekordboxCandidate(sections: GridSection[], shiftMs: number): DeckGrid {
+	const s = sections[0];
+	return gridFrom(s.start * 1000 - shiftMs, s.beat, 60000 / s.bpm, Math.round(s.bpm * 100), 'rekordbox');
+}
+
+/**
+ * Booth's and rekordbox's grids for one track as clock-1 candidates, and how they differ. Booth's beats come
+ * from the stored analysis, rekordbox's from ALL its sections minus the file's shift. Pure given its inputs.
+ */
+export function gridCandidates(stored: StoredGrid | null | undefined, sections: GridSection[], shiftMs: number, durationMs: number | null): Candidates {
+	const booth = boothCandidate(stored, durationMs);
+	const rekordbox = rekordboxCandidate(sections, shiftMs);
+	const secs = sections.map((s) => ({ startMs: s.start * 1000 - shiftMs, bpm: s.bpm, beatInBar: s.beat }));
+	let comparison: Candidates['comparison'] = null;
+	if (booth && durationMs) {
+		const rbBeats: Beat[] = beatsOfSections(secs, durationMs).filter((b) => b.ms >= 0);
+		comparison = compareGrids(beatsOfGrid(booth, durationMs), booth.bpm, rbBeats, sections[0].bpm);
+	}
+	return { booth, rekordbox, variableTempo: isVariableTempo(secs), comparison };
+}
+
 export function deckTrack(db: Database, trackId: string, fileId?: string): DeckTrack | null {
 	const track = db.prepare(`SELECT id, duration_ms FROM track WHERE id = ?`).get(trackId) as { id: string; duration_ms: number | null } | null;
 	if (!track) return null;
 	const file = playingFile(db, trackId, fileId);
 	const empty: DeckTrack = {
 		trackId, fileId: file?.id ?? null, durationMs: track.duration_ms, status: 'no_file', grid: null, cues: [], cueSource: null, waveformUrl: null,
-		base: null, edit: null, confidence: null, gridUnsure: false, editable: false, prep: null,
+		base: null, edit: null, confidence: null, gridUnsure: false, editable: false, prep: null, candidates: null,
 	};
 	if (!file) return empty;
 
@@ -75,13 +108,9 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	if (analysedAt?.has_waveform) out.waveformUrl = `/api/deck/waveform/${encodeURIComponent(file.id)}?v=${encodeURIComponent(analysedAt.analysed_at)}`;
 
 	const rbGrid = facet<GridSection[]>(db, trackId, 'grid');
-	if (bpmSource() === 'rekordbox' && rbGrid?.length) {
-		const s = rbGrid[0];
-		out.base = gridFrom(s.start * 1000 - shift(), s.beat, 60000 / s.bpm, Math.round(s.bpm * 100), 'rekordbox');
-	} else if (a?.grid && out.durationMs) {
-		const beats = beatsFromStored(a.grid, out.durationMs);
-		if (beats.length) out.base = gridFrom(beats[0].timeMs - a.grid.shiftMs, beats[0].beatInBar, 6_000_000 / beats[0].tempoCenti, beats[0].tempoCenti, 'booth');
-	}
+	if (rbGrid?.length) out.candidates = gridCandidates(a?.grid, rbGrid, shift(), out.durationMs);
+	if (bpmSource() === 'rekordbox' && out.candidates) out.base = out.candidates.rekordbox;
+	else out.base = out.candidates ? out.candidates.booth : boothCandidate(a?.grid, out.durationMs);
 	const edit = gridEditFor(db, file);
 	out.edit = edit?.kind ?? null;
 	out.grid = edit ? toDeckGrid(edit, 'edit') : out.base;

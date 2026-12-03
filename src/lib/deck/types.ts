@@ -1,4 +1,5 @@
 /** Every time here is in ms on the decoded-audio clock, which is what the audio element plays (see docs/CONTEXT.md, 'Track deck': the clocks). */
+import type { GridComparison } from './compareGrids';
 import type { Prep } from './prep';
 
 export interface DeckGrid {
@@ -50,4 +51,6 @@ export interface DeckTrack {
 	editable: boolean;
 	/** Gig-readiness by the shared rule; null when there's no audio file. */
 	prep: Prep | null;
+	/** Present whenever the track has a rekordbox grid. Both are clock-1 fixed grids; booth is null until analysed. */
+	candidates: { booth: DeckGrid | null; rekordbox: DeckGrid; variableTempo: boolean; comparison: GridComparison | null } | null;
 }

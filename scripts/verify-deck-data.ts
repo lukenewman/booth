@@ -147,4 +147,30 @@ assert(!deckTrack(db, id.one)!.gridUnsure, 'confirmed: not unsure');
 clearGridEdit(db, { id: 'f-one', fingerprint: null });
 db.prepare(`UPDATE file_analysis SET grid_confidence = NULL WHERE file_id = 'f-one'`).run();
 assert(!deckTrack(db, id.one)!.gridUnsure, 'unknown confidence (analysed before version 2): not flagged');
+
+// Both candidate grids, whatever the setting; the comparison uses every rekordbox section on clock 1.
+db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify([{ start: 0.2, bpm: 120, beat: 1 }]));
+for (const src of ['booth', 'rekordbox'] as const) {
+	setBpmSource(src);
+	const c = deckTrack(db, id.one)!.candidates;
+	assert(c !== null && c.booth?.source === 'booth' && c.rekordbox.source === 'rekordbox' && c.comparison !== null && typeof c.comparison.diff === 'string', `setting ${src}: both candidates and a comparison`);
+	assert(c !== null && !c.variableTempo && c.rekordbox.bpm === 120, `setting ${src}: one section is not variable tempo`);
+}
+setBpmSource('booth');
+const withBoth = deckTrack(db, id.one)!.candidates;
+saveGridEdit(db, { id: 'f-one', fingerprint: null }, { tempoCenti: 12400, firstBeatMs: 77.5, firstBeatInBar: 3 }, 'edited', 'booth');
+const edited = deckTrack(db, id.one)!;
+assert(edited.grid?.source === 'edit' && JSON.stringify(edited.candidates) === JSON.stringify(withBoth), 'a saved edit leaves the candidates as they were');
+clearGridEdit(db, { id: 'f-one', fingerprint: null });
+// Every section counts: a second tempo makes it variable, and the comparison sees the later beats.
+db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify([{ start: 0.2, bpm: 120, beat: 1 }, { start: 100.2, bpm: 90, beat: 1 }]));
+const variable = deckTrack(db, id.one)!.candidates!;
+assert(variable.variableTempo && variable.comparison !== null && variable.comparison.diff !== 'agree', 'variable tempo: flagged, and later sections count in the comparison');
+// rekordbox's grid, no analysis row.
+db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.three, JSON.stringify([{ start: 0, bpm: 120, beat: 1 }]));
+db.prepare(`UPDATE audio_file SET present = 1 WHERE id = 'f-three'`).run();
+const noAnalysis = deckTrack(db, id.three)!.candidates;
+assert(noAnalysis !== null && noAnalysis.booth === null && noAnalysis.comparison === null && noAnalysis.rekordbox.bpm === 120, 'no analysis: rekordbox candidate only');
+// No rekordbox grid.
+assert(deckTrack(db, id.two)!.candidates === null, 'no rekordbox grid: no candidates');
 if (failures) process.exit(1);

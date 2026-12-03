@@ -26,16 +26,16 @@ const MIN_BEATS = 8;
 
 /** Beats of a fixed grid from its first beat to the end of the track. */
 export function beatsOfGrid(g: { firstBeatMs: number; firstBeatInBar: number; periodMs: number }, durationMs: number): Beat[] {
-	return sectionBeats(g.firstBeatMs, g.firstBeatInBar, g.periodMs, durationMs, 0);
+	return sectionBeats(g.firstBeatMs, g.firstBeatInBar, g.periodMs, durationMs);
 }
 
-function sectionBeats(startMs: number, beatInBar: number, periodMs: number, endMs: number, from: number): Beat[] {
+function sectionBeats(startMs: number, beatInBar: number, periodMs: number, endMs: number): Beat[] {
 	const out: Beat[] = [];
 	if (!(periodMs > 0)) return out;
 	for (let i = 0; ; i++) {
 		const ms = startMs + i * periodMs;
 		if (ms >= endMs) break;
-		if (ms >= from) out.push({ ms, inBar: ((beatInBar - 1 + i) % 4) + 1 });
+		out.push({ ms, inBar: ((beatInBar - 1 + i) % 4) + 1 });
 	}
 	return out;
 }
@@ -43,9 +43,10 @@ function sectionBeats(startMs: number, beatInBar: number, periodMs: number, endM
 /** Beats of rekordbox's tempo sections: each runs until the next starts, the last to the end of the track. */
 export function beatsOfSections(sections: Section[], durationMs: number): Beat[] {
 	const out: Beat[] = [];
-	sections.forEach((s, i) => {
-		const end = i + 1 < sections.length ? sections[i + 1].startMs : durationMs;
-		out.push(...sectionBeats(s.startMs, s.beatInBar, 60000 / s.bpm, Math.min(end, durationMs), 0));
+	const sorted = [...sections].sort((a, b) => a.startMs - b.startMs);
+	sorted.forEach((s, i) => {
+		const end = i + 1 < sorted.length ? sorted[i + 1].startMs : durationMs;
+		out.push(...sectionBeats(s.startMs, s.beatInBar, 60000 / s.bpm, Math.min(end, durationMs)));
 	});
 	return out;
 }
