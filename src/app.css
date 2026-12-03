@@ -62,6 +62,9 @@
   --wave-playhead: #fff;
   /* A saved loop's span: rekordbox and the players draw loops orange. */
   --wave-loop: rgba(255, 150, 30, .28);
+  /* Compare mode's second grid: Booth's and rekordbox's, each its own colour (the strip's swatches match). */
+  --wave-compare-booth: rgba(70, 220, 190, .8);
+  --wave-compare-rekordbox: rgba(255, 210, 40, .8);
 }
 
 html[data-desktop] { --titlebar-h: 38px; }

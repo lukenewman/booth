@@ -36,6 +36,8 @@ export interface KeyboardActions {
   addToCrate: () => void;
   removeFromPlaylist: () => void;
   toggleDeck: () => void;
+  /** ⇧G: compare mode in the open deck. False when the deck isn't open, so ⇧G edits genres as g does. */
+  toggleCompare: () => boolean;
   zoomIn: () => void;
   zoomOut: () => void;
   /** Nudge the open deck's grid by this many ms. */
@@ -136,6 +138,8 @@ export function installKeyboard(actions: KeyboardActions, guards: KeyboardGuards
       return;
     }
     if (e.key === 'v' || e.key === 'V')                     { e.preventDefault(); actions.markVetted();     return; }
+    // ⇧G is the deck's compare mode while the deck is open; g stays genres & styles.
+    if (e.key === 'G' && e.shiftKey && actions.toggleCompare()) { e.preventDefault(); return; }
     if (e.key === 'g' || e.key === 'G')                     { e.preventDefault(); actions.editTags();       return; }
     if (e.key === 'ArrowDown')                              { e.preventDefault(); actions.moveDown();       return; }
     if (e.key === 'ArrowUp')                                { e.preventDefault(); actions.moveUp();         return; }

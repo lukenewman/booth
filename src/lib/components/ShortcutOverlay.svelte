@@ -26,6 +26,7 @@
     { key: ',  .', label: 'Nudge the grid 1 ms (⇧ for 10 ms)' },
     { key: '1–8', label: 'Hot cue A–H: jump, or set at the playhead (⇧ for exactly here)' },
     { key: 'M', label: 'Memory cue at the playhead (⇧ for exactly here)' },
+    { key: '⇧G', label: "Compare Booth's and rekordbox's grids (deck open)" },
     { key: '⌘Z', label: 'Undo the last grid change (deck open)' },
     { key: '?', label: 'Toggle this overlay' },
   ];

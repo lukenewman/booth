@@ -44,6 +44,8 @@ export interface DeckTrack {
 	/** The grid without your edit: what "↺" goes back to (Booth's or rekordbox's, per the setting). */
 	base: DeckGrid | null;
 	edit: GridEditKind | null;
+	/** Whose grid your edit started from (or, for a pick in compare mode, which grid you picked); null without an edit. */
+	editBase: 'booth' | 'rekordbox' | null;
 	/** How well Booth's beats fit its grid, 0–1; null until the file is analysed at version 2. */
 	confidence: number | null;
 	gridUnsure: boolean;

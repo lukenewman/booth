@@ -10,7 +10,9 @@ import { addMemory, cueAt, deleteCue as dropCue, hotCue as findHot, moveCue, pla
 import { refreshPrep } from '$lib/deck/prep';
 
 const OPEN_KEY = 'booth.deck.open';
-const readOpen = () => { try { return localStorage.getItem(OPEN_KEY) === '1'; } catch { return false; } };
+const COMPARE_KEY = 'booth.deck.compare';
+const readFlag = (key: string) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
+const saveFlag = (key: string, on: boolean) => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* private window */ } };
 const waveCache = new Map<string, DeckWave>(); // by waveformUrl; small, a session's worth
 
 /** Booth's cue set as a save carries it; `source` other than 'booth' means "no Booth set" (rekordbox's show). */
@@ -19,7 +21,11 @@ type Step = { grid: EditState } | { cues: CueState };
 
 class DeckStore {
 	available = $state(true);
-	open = $state(readOpen());
+	open = $state(readFlag(OPEN_KEY));
+	/** Compare mode: Booth's and rekordbox's grids drawn together, with a strip to pick one. */
+	compare = $state(readFlag(COMPARE_KEY));
+	/** Which grid the click follows (Task 4): the one showing, or one of the two candidates. */
+	hear = $state<'shown' | 'booth' | 'rekordbox'>('shown');
 	track = $state<DeckTrack | null>(null);
 	wave = $state<DeckWave | null>(null);
 	spanIndex = $state(DEFAULT_SPAN_INDEX);
@@ -51,7 +57,7 @@ class DeckStore {
 
 	private current(): EditState {
 		const t = this.track!;
-		return { spec: t.edit && t.grid ? specOf(t.grid) : null, kind: t.edit };
+		return { spec: t.edit && t.grid ? specOf(t.grid) : null, kind: t.edit, base: t.edit ? t.editBase ?? undefined : undefined };
 	}
 
 	private step(s: Step, burst: boolean) {
@@ -73,7 +79,9 @@ class DeckStore {
 
 	private showGrid(s: EditState) {
 		const t = this.track!;
-		const next = { ...t, edit: s.kind, grid: s.spec ? toDeckGrid(s.spec, 'edit') : t.base, gridUnsure: s.spec ? false : t.gridUnsure };
+		// Whose grid an edit is on, as the grid route saves it: the pick's, else whatever was showing.
+		const editBase = s.spec ? s.base ?? (t.base?.source === 'rekordbox' ? 'rekordbox' : t.base ? 'booth' : null) : null;
+		const next = { ...t, edit: s.kind, editBase, grid: s.spec ? toDeckGrid(s.spec, 'edit') : t.base, gridUnsure: s.spec ? false : t.gridUnsure };
 		this.track = { ...next, prep: refreshPrep(next) };
 	}
 
@@ -109,7 +117,7 @@ class DeckStore {
 		const url = `/api/deck/track/${encodeURIComponent(trackId)}/grid`;
 		try {
 			const r = s.spec
-				? await fetch(url, { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fileId, spec: s.spec, kind: s.kind }) })
+				? await fetch(url, { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fileId, spec: s.spec, kind: s.kind, ...(s.base ? { base: s.base } : {}) }) })
 				: await fetch(`${url}?file=${encodeURIComponent(fileId)}`, { method: 'DELETE', keepalive: true });
 			await this.accept(r, trackId, fileId, this.gridSaves.isLatest(fileId, seq));
 		} catch {
@@ -146,6 +154,11 @@ class DeckStore {
 	barOneHere() { const s = this.spec(); if (s) this.apply({ spec: barOneAt(s, this.here()), kind: 'edited' }); }
 	confirm() { const s = this.spec(); if (s && !this.track?.edit) this.apply({ spec: s, kind: 'confirmed' }); }
 	revert() { if (this.track?.edit) this.apply({ spec: null, kind: null }); }
+	/** Compare mode's "Use Booth's / rekordbox's": that grid, confirmed, as one undo step. */
+	useGrid(which: 'booth' | 'rekordbox') {
+		const c = this.track?.candidates?.[which];
+		if (c) this.apply({ spec: specOf(c), kind: 'confirmed', base: which });
+	}
 	undo() {
 		const prev = this.undoSteps.pop();
 		this.canUndo = this.undoSteps.size > 0;
@@ -251,7 +264,11 @@ class DeckStore {
 
 	toggle() {
 		this.open = !this.open;
-		try { localStorage.setItem(OPEN_KEY, this.open ? '1' : '0'); } catch { /* private window */ }
+		saveFlag(OPEN_KEY, this.open);
+	}
+	toggleCompare() {
+		this.compare = !this.compare;
+		saveFlag(COMPARE_KEY, this.compare);
 	}
 	zoomIn() { this.spanIndex = Math.min(ZOOM_SPANS_MS.length - 1, this.spanIndex + 1); }
 	zoomOut() { this.spanIndex = Math.max(0, this.spanIndex - 1); }
@@ -287,7 +304,7 @@ class DeckStore {
 			// A reload of the same track mustn't undo an edit that hasn't saved yet.
 			const local = this.track;
 			const waiting = !!t.fileId && local?.fileId === t.fileId && this.pending(t.fileId);
-			this.track = waiting && local ? { ...t, grid: local.grid, edit: local.edit, gridUnsure: local.gridUnsure, cues: local.cues, cueSource: local.cueSource, prep: local.prep } : t;
+			this.track = waiting && local ? { ...t, grid: local.grid, edit: local.edit, editBase: local.editBase, gridUnsure: local.gridUnsure, cues: local.cues, cueSource: local.cueSource, prep: local.prep } : t;
 			if (!t.waveformUrl) this.wave = null;
 			else {
 				let w = waveCache.get(t.waveformUrl);

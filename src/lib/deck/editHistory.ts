@@ -2,7 +2,7 @@
 import type { GridEditKind, GridSpec } from './types';
 
 /** `trackId` rides along with a save so a flush after switching track still names the right track. */
-export interface EditState { spec: GridSpec | null; kind: GridEditKind | null; trackId?: string }
+export interface EditState { spec: GridSpec | null; kind: GridEditKind | null; trackId?: string; /** A pick in compare mode names whose grid it is. */ base?: 'booth' | 'rekordbox' }
 
 export function history<T>(limit = 20) {
 	let steps: T[] = [];

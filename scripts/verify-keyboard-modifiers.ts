@@ -16,7 +16,7 @@ const actions = new Proxy({}, { get: (_t, name) => () => calls.push(String(name)
 const guards = new Proxy({}, { get: () => () => false }) as any;
 installKeyboard(actions, guards);
 
-function press(key: string, mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean } = {}) {
+function press(key: string, mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) {
   calls.length = 0;
   let prevented = false;
   handler!({
@@ -38,4 +38,7 @@ eq(press('c').calls, ['addToCrate'], 'c still adds to crate');
 eq(press('s').calls.length, 1, 's still acts');
 eq(press('z', { metaKey: true }).calls, ['undoLast'], '⌘Z still undoes');
 eq(press('u').calls, [], 'bare u does nothing (it used to remove from Discogs)');
+// ⇧G is the open deck's compare mode; plain g is still genres & styles.
+eq(press('G', { shiftKey: true }).calls, ['toggleCompare'], '⇧G toggles compare while the deck takes it');
+eq(press('g').calls, ['editTags'], 'g still edits genres');
 console.log('ok verify-keyboard-modifiers');

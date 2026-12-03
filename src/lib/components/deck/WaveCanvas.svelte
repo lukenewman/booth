@@ -7,7 +7,7 @@
   import { onMount } from 'svelte';
   import { player } from '$lib/stores/player.svelte';
   import { columnHeight, columnWhiteness, type DeckWave } from '$lib/deck/waveform';
-  import type { DeckTrack } from '$lib/deck/types';
+  import type { DeckGrid, DeckTrack } from '$lib/deck/types';
   import { beatsIn, columnRange, cuesIn, msToX, needsDecoded, scrollViewport, xToMs, type Viewport } from '$lib/deck/geometry';
   import { envelope } from '$lib/deck/decoded';
   import { Scrubber } from '$lib/deck/scrub';
@@ -47,7 +47,7 @@
   const gridDraggable = $derived(mode === 'scroll' && deck.canEdit && !!track?.grid);
 
   // Read once from the CSS custom properties in app.css.
-  let colours = { blue: '#2f7cf6', white: '#cfe3ff', shade: 'rgba(0,0,0,.45)', beat: 'rgba(255,255,255,.18)', bar: 'rgba(255,80,80,.8)', playhead: '#fff', loop: 'rgba(255,150,30,.28)' };
+  let colours = { blue: '#2f7cf6', white: '#cfe3ff', shade: 'rgba(0,0,0,.45)', beat: 'rgba(255,255,255,.18)', bar: 'rgba(255,80,80,.8)', playhead: '#fff', loop: 'rgba(255,150,30,.28)', booth: 'rgba(70,220,190,.8)', rekordbox: 'rgba(255,210,40,.8)' };
   /** Blue mixed toward white by whiteness 0–7. */
   let columnColours: string[] = [];
 
@@ -67,6 +67,8 @@
       bar: v('--wave-bar', colours.bar),
       playhead: v('--wave-playhead', colours.playhead),
       loop: v('--wave-loop', colours.loop),
+      booth: v('--wave-compare-booth', colours.booth),
+      rekordbox: v('--wave-compare-rekordbox', colours.rekordbox),
     };
     const [b, w] = [hex(colours.blue), hex(colours.white)];
     columnColours = Array.from({ length: 8 }, (_, i) => {
@@ -142,6 +144,14 @@
   /** Cue flags drawn last frame, for click hit tests. */
   let flags: { x: number; ms: number }[] = [];
 
+  /** Compare mode: the candidates not showing, drawn thin under the main grid. With your edit showing, both. */
+  function compareGrids(): DeckGrid[] {
+    const c = track?.candidates;
+    if (!deck.compare || !c) return [];
+    const shown = track?.grid?.source;
+    return [c.booth, c.rekordbox].filter((g): g is DeckGrid => !!g && g.source !== shown);
+  }
+
   function drawScroll(ctx: CanvasRenderingContext2D, w: number, h: number) {
     const v = scrollViewport(dragMs ?? player.preciseTime() * 1000, spanMs, w, PLAYHEAD_FRAC);
     const top = FLAG_H;
@@ -169,6 +179,15 @@
         if (bh <= 0) continue;
         ctx.fillStyle = columnColours[columnWhiteness(best)];
         ctx.fillRect(x, top + (wh - bh) / 2, 1, bh);
+      }
+    }
+    for (const g of compareGrids()) {
+      ctx.fillStyle = colours[g.source as 'booth' | 'rekordbox'];
+      for (const b of beatsIn(g, v.startMs, v.endMs)) {
+        const x = Math.round(msToX(v, b.ms));
+        ctx.fillRect(x, top, 1, wh);
+        // A tick on its bar lines, so a bar 1 that differs shows against the main grid's red bars.
+        if (b.bar) ctx.fillRect(x - 2, top, 5, 5);
       }
     }
     if (track?.grid) {
@@ -221,7 +240,7 @@
 
   // Animate only while something moves; otherwise redraw once per change.
   $effect(() => {
-    void [wave, track, width, heightPx, spanMs, mode, player.currentTime, dragMs];
+    void [wave, track, width, heightPx, spanMs, mode, player.currentTime, dragMs, deck.compare];
     if (!player.isPlaying && !dragging) {
       draw();
       return;

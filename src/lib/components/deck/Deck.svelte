@@ -13,12 +13,15 @@
   import CuePads from './CuePads.svelte';
   import MemoryCues from './MemoryCues.svelte';
   import CueMenu from './CueMenu.svelte';
+  import CompareGrids from './CompareGrids.svelte';
   import { prepSummary } from '$lib/deck/prep';
   import type { CueRef } from '$lib/deck/cueEdit';
 
-  const DECK_H = '272px';
-
   const shown = $derived(deck.available && deck.open && !!player.nowPlaying);
+  /** Compare mode's strip shows only for a track with a rekordbox grid. */
+  const comparing = $derived(deck.compare && !!deck.track?.candidates);
+  // The compare strip is one more line.
+  const DECK_H = $derived(comparing ? '296px' : '272px');
 
   // The recording pill floats over the bottom of the window; it lifts by this.
   $effect(() => {
@@ -33,7 +36,7 @@
     const parts: { text: string; unsure?: boolean }[] = [];
     if (t.grid && (t.status === 'ok' || t.status === 'no_pulse' || t.status === 'no_grid')) {
       const whose = t.grid.source === 'edit'
-        ? t.edit === 'confirmed' ? `confirmed ${t.base?.source === 'rekordbox' ? "rekordbox's" : "Booth's"} grid` : 'your grid'
+        ? t.edit === 'confirmed' ? `confirmed ${t.editBase === 'rekordbox' ? "rekordbox's" : "Booth's"} grid` : 'your grid'
         : t.grid.source === 'booth' ? "Booth's grid" : "rekordbox's grid";
       parts.push({ text: `${t.grid.bpm.toFixed(2)} BPM · ${whose}` });
     } else {
@@ -130,10 +133,14 @@
           {t.prep.marked ? '✓ Marked ready' : t.prep.ready ? '✓ Ready' : 'Mark ready'}
         </button>
       {/if}
+      <button type="button" class="compare-toggle" class:on={comparing} disabled={!t?.candidates}
+        onclick={() => deck.toggleCompare()} aria-pressed={comparing}
+        title={t?.candidates ? "Compare Booth's and rekordbox's grids (⇧G)" : 'No rekordbox grid for this track'}>Compare</button>
       <button class="close" type="button" onclick={() => deck.toggle()} aria-label="Close deck" title="Close deck (D)">⌄</button>
     </header>
     <WaveCanvas mode="scroll" wave={deck.wave} track={t} heightPx={120} spanMs={deck.spanMs} onSeek={seek} />
     <WaveCanvas mode="overview" wave={deck.wave} track={t} heightPx={26} onSeek={seek} />
+    {#if comparing}<CompareGrids />{/if}
     <div class="cues">
       <CuePads onMenu={openMenu} />
       <MemoryCues onMenu={openMenu} />
@@ -231,4 +238,16 @@
   .ready:hover:not(:disabled) { color: var(--text); }
   .ready:disabled { opacity: 0.4; cursor: default; }
   .ready.on { color: var(--ok); border-color: currentColor; }
+  .compare-toggle {
+    background: transparent;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    height: 18px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .compare-toggle:hover:not(:disabled) { color: var(--text); }
+  .compare-toggle:disabled { opacity: 0.4; cursor: default; }
+  .compare-toggle.on { color: var(--text); border-color: var(--text-muted); background: var(--bg); }
 </style>

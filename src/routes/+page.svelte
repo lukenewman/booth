@@ -271,6 +271,11 @@
           pickerTarget = { kind: 'release', id: releaseId };
         },
         toggleDeck: () => deck.toggle(),
+        toggleCompare: () => {
+          if (!deck.open) return false;
+          if (deck.track?.candidates) deck.toggleCompare();
+          return true;
+        },
         // Zoom only means something while the deck is showing.
         zoomIn: () => { if (deck.open) deck.zoomIn(); },
         zoomOut: () => { if (deck.open) deck.zoomOut(); },

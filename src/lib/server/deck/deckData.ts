@@ -91,7 +91,7 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	const file = playingFile(db, trackId, fileId);
 	const empty: DeckTrack = {
 		trackId, fileId: file?.id ?? null, durationMs: track.duration_ms, status: 'no_file', grid: null, cues: [], cueSource: null, waveformUrl: null,
-		base: null, edit: null, confidence: null, gridUnsure: false, editable: false, prep: null, candidates: null,
+		base: null, edit: null, editBase: null, confidence: null, gridUnsure: false, editable: false, prep: null, candidates: null,
 	};
 	if (!file) return empty;
 
@@ -113,6 +113,7 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	else out.base = out.candidates ? out.candidates.booth : boothCandidate(a?.grid, out.durationMs);
 	const edit = gridEditFor(db, file);
 	out.edit = edit?.kind ?? null;
+	out.editBase = edit && edit.base !== 'none' ? edit.base : null;
 	out.grid = edit ? toDeckGrid(edit, 'edit') : out.base;
 	out.confidence = a?.confidence ?? null;
 	out.gridUnsure = out.grid?.source === 'booth' && out.confidence !== null && out.confidence < GRID_UNSURE_BELOW;

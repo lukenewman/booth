@@ -69,6 +69,18 @@ threw = 0;
 try { await put(cuesRoute, { fileId: 'f-one', cues: [{ num: 9, ms: 0, name: '', rgb: null }] }); } catch (e) { threw = (e as { status: number }).status; }
 assert(threw === 400, 'bad cues refused');
 
+// Picking a grid in compare mode: a confirmed edit says whose grid it is, whatever was showing.
+const gridRoute = await import('../src/routes/api/deck/track/[trackId]/grid/+server');
+const spec = { tempoCenti: 12000, firstBeatMs: 120, firstBeatInBar: 1 };
+const g1 = await (await put(gridRoute, { fileId: 'f-one', spec, kind: 'confirmed', base: 'rekordbox' })).json();
+assert(g1.edit === 'confirmed' && g1.editBase === 'rekordbox', "a pick of rekordbox's grid is saved as rekordbox's, though Booth's was showing");
+const g2 = await (await put(gridRoute, { fileId: 'f-one', spec, kind: 'confirmed' })).json();
+assert(g2.editBase === 'booth', 'without a base the edit is on whatever was showing');
+threw = 0;
+try { await put(gridRoute, { fileId: 'f-one', spec, kind: 'confirmed', base: 'mine' }); } catch (e) { threw = (e as { status: number }).status; }
+assert(threw === 400, 'an unknown base refused');
+await gridRoute.DELETE({ params: { trackId }, url: new URL(`http://x?file=f-one`) } as never);
+
 // "Mark ready anyway" is for exactly the tracks Booth can't help with: no waveform (analysis failed) still lets you mark it.
 db.prepare(`UPDATE file_analysis SET status = 'failed', has_waveform = 0 WHERE file_id = 'f-one'`).run();
 const r4 = await put(readyRoute, { fileId: 'f-one' });

@@ -1,0 +1,109 @@
+<script lang="ts">
+  /**
+   * Compare mode's strip: Booth's and rekordbox's tempos, how their grids differ,
+   * which one the click follows, and a button to use either as your confirmed grid.
+   * Only drawn when the track has a rekordbox grid (the deck hides it otherwise).
+   */
+  import { deck } from '$lib/stores/deck.svelte';
+  import type { DeckGrid } from '$lib/deck/types';
+  import type { GridComparison } from '$lib/deck/compareGrids';
+
+  const t = $derived(deck.track);
+  const c = $derived(t?.candidates ?? null);
+
+  function differs(cmp: GridComparison): string {
+    switch (cmp.diff) {
+      case 'agree': return 'Beats line up';
+      case 'bar1': return 'Beats line up · bar 1 differs';
+      case 'tempo': return 'Tempo differs';
+      case 'drift': return 'Beats drift apart';
+      case 'half_beat': return 'Half a beat out';
+      case 'offset': return `Beats offset by ${Math.round(Math.abs(cmp.medianGapMs))} ms`;
+    }
+  }
+
+  const notes = $derived.by(() => {
+    if (!c) return [];
+    const out: string[] = [];
+    if (c.comparison) out.push(differs(c.comparison), `${Math.round(c.comparison.aligned * 100)}% of beats line up`);
+    if (!c.booth) out.push("Booth hasn't analysed this yet");
+    if (c.variableTempo) out.push("rekordbox's tempo changes partway");
+    return out;
+  });
+
+  /** The confirmed edit is this candidate: picked (or confirmed) from it and still on it. */
+  function chosen(g: DeckGrid | null, which: 'booth' | 'rekordbox'): boolean {
+    const shown = t?.grid;
+    if (!g || !shown || t?.edit !== 'confirmed' || t.editBase !== which) return false;
+    return shown.tempoCenti === g.tempoCenti && shown.firstBeatInBar === g.firstBeatInBar && Math.abs(shown.firstBeatMs - g.firstBeatMs) < 0.5;
+  }
+
+  const HEAR: { value: typeof deck.hear; label: string }[] = [
+    { value: 'shown', label: 'Shown' },
+    { value: 'booth', label: "Booth's" },
+    { value: 'rekordbox', label: "rekordbox's" },
+  ];
+</script>
+
+{#if c}
+  <div class="compare" role="group" aria-label="Compare grids">
+    <span class="tempos">
+      {#if c.booth}<span class="who booth">Booth's {c.booth.bpm.toFixed(2)}</span> · {/if}<span class="who rekordbox">rekordbox's {c.rekordbox.bpm.toFixed(2)}</span>
+    </span>
+    <span class="notes" data-compare-notes>{notes.join(' · ')}</span>
+    <span class="hear" role="radiogroup" aria-label="Hear">
+      <span class="label">Hear:</span>
+      {#each HEAR as h}
+        <button type="button" role="radio" aria-checked={deck.hear === h.value} class:on={deck.hear === h.value}
+          disabled={h.value === 'booth' && !c.booth} onclick={() => (deck.hear = h.value)}>{h.label}</button>
+      {/each}
+      <!-- Task 4: the Click toggle goes here. -->
+    </span>
+    <span class="use">
+      <button type="button" class:on={chosen(c.booth, 'booth')} aria-pressed={chosen(c.booth, 'booth')}
+        disabled={!deck.canEdit || !c.booth} onclick={() => deck.useGrid('booth')}
+        title={c.booth ? "Use Booth's grid and mark it confirmed" : "Booth hasn't analysed this yet"}>Use Booth's</button>
+      <button type="button" class:on={chosen(c.rekordbox, 'rekordbox')} aria-pressed={chosen(c.rekordbox, 'rekordbox')}
+        disabled={!deck.canEdit} onclick={() => deck.useGrid('rekordbox')}
+        title="Use rekordbox's grid and mark it confirmed">Use rekordbox's</button>
+    </span>
+  </div>
+{/if}
+
+<style>
+  .compare {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .tempos { font-family: var(--font-mono); }
+  .who::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 2px;
+    margin-right: 4px;
+    vertical-align: middle;
+  }
+  .who.booth::before { background: var(--wave-compare-booth); }
+  .who.rekordbox::before { background: var(--wave-compare-rekordbox); }
+  .notes { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hear, .use { display: flex; align-items: center; gap: 4px; }
+  .label { color: var(--text-subtle); }
+  button {
+    background: transparent;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    height: 18px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  button:hover:not(:disabled) { color: var(--text); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.on { color: var(--text); border-color: var(--text-muted); background: var(--bg); }
+</style>
