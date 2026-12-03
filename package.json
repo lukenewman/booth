@@ -14,7 +14,7 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"tsc": "svelte-kit sync && tsc --noEmit",
 		"check:cloud": "svelte-kit sync && tsc --noEmit -p tsconfig.cloud.json",
-		"verify": "bun"
+		"verify": "bun --preload ./scripts/sveltekit-env-shim.ts"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-node": "^5.5.7",

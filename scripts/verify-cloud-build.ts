@@ -67,16 +67,17 @@ const js: string[] = [];
 (function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && js.push(join(d, e.name)); })(appDir);
 assert(!js.some((f) => readFileSync(f, 'utf8').includes('VITE_BOOTH_CLOUD')), 'the CLOUD flag was left as a run-time lookup in the cloud build');
 
-// The cloud-only branch is live: the page's Discogs setup probe (a bare GET of /api/setup/discogs)
-// is dead code once CLOUD is true and is dropped from the build. The setup form's POST stays.
-const probe = /fetch\(`\/api\/setup\/discogs`\)|fetch\("\/api\/setup\/discogs"\)|fetch\('\/api\/setup\/discogs'\)/;
-assert(!js.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the Discogs setup probe is still in the cloud build: CLOUD is not live');
-// Positive control: the desktop build, just made, does carry the probe.
+// The cloud-only branch is live: the playlist view, shared by phone and Mac, asks which sticks
+// hold a playlist only when CLOUD is false, so that fetch is dead code in the cloud build and is
+// dropped. (Markup is no use as a marker: Svelte keeps a dead branch's template string.)
+const probe = /\/api\/sticks\/for-playlist\//;
+assert(!js.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the playlist view still asks for sticks in the cloud build: CLOUD is not live');
+// Positive control: the desktop build, just made, does carry it.
 const desktopApp = join(root, 'build/client/_app');
 assert(existsSync(desktopApp), 'the desktop build wrote no build/client/_app');
 const djs: string[] = [];
 (function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.js') && djs.push(join(d, e.name)); })(desktopApp);
-assert(djs.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the desktop build lost its Discogs setup probe');
+assert(djs.some((f) => probe.test(readFileSync(f, 'utf8'))), 'the desktop build lost the playlist view\'s sticks lookup');
 
 // Each build carries only its own side's code. The passkey wrappers (their endpoints, and the
 // WebAuthn library's messages) belong to the phone app; the QR-code library (its "No input text"
