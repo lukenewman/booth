@@ -71,16 +71,18 @@ export function rekordboxCandidate(sections: GridSection[], shiftMs: number): De
 
 /**
  * Booth's and rekordbox's grids for one track as clock-1 candidates, and how they differ. Booth's beats come
- * from the stored analysis, rekordbox's from ALL its sections minus the file's shift. Pure given its inputs.
+ * from the stored analysis, rekordbox's from ALL its sections minus the file's shift. Sections are sorted first; none gives null. Pure given its inputs.
  */
-export function gridCandidates(stored: StoredGrid | null | undefined, sections: GridSection[], shiftMs: number, durationMs: number | null): Candidates {
+export function gridCandidates(stored: StoredGrid | null | undefined, sections: GridSection[], shiftMs: number, durationMs: number | null): Candidates | null {
 	const booth = boothCandidate(stored, durationMs);
-	const rekordbox = rekordboxCandidate(sections, shiftMs);
-	const secs = sections.map((s) => ({ startMs: s.start * 1000 - shiftMs, bpm: s.bpm, beatInBar: s.beat }));
+	if (!sections.length) return null;
+	const sorted = [...sections].sort((x, y) => x.start - y.start);
+	const rekordbox = rekordboxCandidate(sorted, shiftMs);
+	const secs = sorted.map((s) => ({ startMs: s.start * 1000 - shiftMs, bpm: s.bpm, beatInBar: s.beat }));
 	let comparison: Candidates['comparison'] = null;
 	if (booth && durationMs) {
 		const rbBeats: Beat[] = beatsOfSections(secs, durationMs).filter((b) => b.ms >= 0);
-		comparison = compareGrids(beatsOfGrid(booth, durationMs), booth.bpm, rbBeats, sections[0].bpm);
+		comparison = compareGrids(beatsOfGrid(booth, durationMs), booth.bpm, rbBeats, sorted[0].bpm);
 	}
 	return { booth, rekordbox, variableTempo: isVariableTempo(secs), comparison };
 }

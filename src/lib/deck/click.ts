@@ -31,7 +31,8 @@ export function planClick(
 	timeMs: number,
 	playing: boolean,
 ): { state: ClickState; beats: ClickBeat[]; cut: boolean } {
-	if (!playing || !grid) return { state: { grid, timeMs: null, lastBeatMs: -Infinity }, beats: [], cut: true };
+	// Cut only when going quiet: while already quiet (no time reading since the last cut) there is nothing scheduled to silence.
+	if (!playing || !grid) return { state: { grid, timeMs: null, lastBeatMs: -Infinity }, beats: [], cut: state.timeMs !== null };
 	const reset = state.grid !== grid || state.timeMs === null || Math.abs(timeMs - state.timeMs) > JUMP_MS;
 	const lastBeatMs = reset ? -Infinity : state.lastBeatMs;
 	const beats = beatsIn(grid, timeMs, timeMs + LOOKAHEAD_MS)
@@ -57,7 +58,7 @@ function tick(ctx: AudioContext, out: AudioNode, at: number, hz: number) {
 export function startClick(getGrid: () => DeckGrid | null, getTimeMs: () => number, isPlaying: () => boolean): () => void {
 	ctx ??= new AudioContext();
 	const c = ctx;
-	void c.resume();
+	c.resume().catch((e) => console.error('click: AudioContext resume failed', e));
 	let state = freshClick();
 	// Each run of clicks goes through its own gain, so a cut can silence what's already scheduled.
 	let out = c.createGain();

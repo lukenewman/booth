@@ -7,7 +7,7 @@ import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { setBpmSource } from '../src/lib/server/library/bpm';
 import { beatsFromStored } from '../src/lib/server/analysis/grid';
-import { deckTrack } from '../src/lib/server/deck/deckData';
+import { deckTrack, gridCandidates } from '../src/lib/server/deck/deckData';
 import { clearGridEdit, saveGridEdit } from '../src/lib/server/grid/edits';
 
 let failures = 0;
@@ -173,6 +173,10 @@ assert(!single.variableTempo && single.comparison?.diff === 'agree' && single.co
 setSections([sec1, { start: 100.2, bpm: 90, beat: 1 }]);
 const variable = deckTrack(db, id.one)!.candidates!;
 assert(variable.variableTempo && variable.comparison?.diff === 'drift' && variable.comparison.aligned < 0.95, `a second section changes the outcome: agree becomes drift (${variable.comparison?.diff}, ${variable.comparison?.aligned})`);
+// Section order doesn't matter: unsorted gives the same candidates as sorted.
+setSections([{ start: 100.2, bpm: 90, beat: 1 }, sec1]);
+assert(JSON.stringify(deckTrack(db, id.one)!.candidates) === JSON.stringify(variable), 'unsorted sections give the same candidates as sorted');
+assert(gridCandidates(null, [], 0, 1000) === null, 'no sections: null candidates, no throw');
 // rekordbox's grid, no analysis row.
 db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.three, JSON.stringify([{ start: 0, bpm: 120, beat: 1 }]));
 db.prepare(`UPDATE audio_file SET present = 1 WHERE id = 'f-three'`).run();

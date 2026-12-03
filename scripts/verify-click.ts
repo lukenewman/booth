@@ -51,6 +51,8 @@ assert(p.beats.length === 0 && !p.cut, 'a small step back keeps what was given')
 // Cuts: pause, no grid and grid change silence what was already scheduled; steady playback never does.
 s = planClick(freshClick(), grid, 590, true).state;
 assert(planClick(s, grid, 600, false).cut, 'pause cuts');
+assert(planClick(planClick(s, grid, 600, false).state, grid, 625, false).cut === false, 'a second paused tick does not cut');
+assert(planClick(planClick(s, grid, 600, true).state, null, 625, true).cut && !planClick(planClick(planClick(s, grid, 600, true).state, null, 625, true).state, null, 650, true).cut, 'gridless cuts once, then stays quiet');
 assert(planClick(s, grid, 600, true).cut === false, 'steady playback does not cut');
 assert(planClick(s, { ...grid }, 600, true).cut, 'a new grid object cuts');
 

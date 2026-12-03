@@ -24,11 +24,14 @@
     }
   }
 
+  /** Why Booth has no candidate: not analysed yet, or analysed with no grid found (no steady beat, a mix, failed, no Apple Silicon). */
+  const noBooth = $derived(t?.status === 'pending' ? "Booth hasn't analysed this yet" : 'Booth found no grid for this track');
+
   const notes = $derived.by(() => {
     if (!c) return [];
     const out: string[] = [];
     if (c.comparison) out.push(differs(c.comparison), `${Math.round(c.comparison.aligned * 100)}% of beats line up`);
-    if (!c.booth) out.push("Booth hasn't analysed this yet");
+    if (!c.booth) out.push(noBooth);
     if (c.variableTempo) out.push("rekordbox's tempo changes partway");
     return out;
   });
@@ -84,7 +87,7 @@
     <span class="use">
       <button type="button" class:on={chosen(c.booth, 'booth')} aria-pressed={chosen(c.booth, 'booth')}
         disabled={!deck.canEdit || !c.booth} onclick={() => deck.useGrid('booth')}
-        title={c.booth ? "Use Booth's grid and mark it confirmed" : "Booth hasn't analysed this yet"}>Use Booth's</button>
+        title={c.booth ? "Use Booth's grid and mark it confirmed" : noBooth}>Use Booth's</button>
       <button type="button" class:on={chosen(c.rekordbox, 'rekordbox')} aria-pressed={chosen(c.rekordbox, 'rekordbox')}
         disabled={!deck.canEdit} onclick={() => deck.useGrid('rekordbox')}
         title="Use rekordbox's grid and mark it confirmed">Use rekordbox's</button>
