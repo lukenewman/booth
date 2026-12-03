@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFile as parseAudioFile } from 'music-metadata';
@@ -11,6 +10,9 @@ import { writeTags } from '../../library/tag_writer';
 import { normalizeFilePath } from '../../library/normalize';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import { withCompilationArtist } from './compilation';
+import { isSingleReleaseKey, releaseIdForTags } from './release_key';
+
+export { releaseIdForTags };
 import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
 import { env } from '$lib/server/env';
 import type { Database } from 'bun:sqlite';
@@ -26,42 +28,6 @@ import {
 import { parseITunesLibrary, type ITunesTrack } from './parse';
 import type { SourceRelease, SyncInput, SyncResult } from '../types';
 import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
-
-function squashAlphanumLower(s: string): string {
-  return s.normalize('NFD').replace(/\p{Diacritic}+/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-}
-
-/**
- * Takes the structural shape rather than an ITunesTrack so files ingested
- * through the drop folder group by exactly the same rule — a dropped track then
- * joins the album it belongs to instead of forming a release of its own.
- */
-interface AlbumGrouped {
-  album?: string | null;
-  artist?: string | null;
-  albumArtist?: string | null;
-  year?: number | null;
-}
-
-function albumGroupKey(t: AlbumGrouped): string | null {
-  const album = t.album?.trim();
-  if (!album) return null;
-  const artist = (t.albumArtist ?? t.artist ?? '').trim();
-  if (!artist) return null;
-  const year = t.year ?? 0;
-  return `${squashAlphanumLower(artist)}|${squashAlphanumLower(album)}|${year}`;
-}
-
-/** The release external_id a set of tags belongs to, or undefined when untitled. */
-export function releaseIdForTags(t: AlbumGrouped): string | undefined {
-  const key = albumGroupKey(t);
-  return key ? syntheticReleaseId(key) : undefined;
-}
-
-function syntheticReleaseId(groupKey: string): string {
-  const h = createHash('sha1').update(groupKey).digest('hex').slice(0, 12);
-  return `itunes-album:${h}`;
-}
 
 /**
  * The local sync: Music.app's library when one is set, Booth's folder, the
@@ -141,15 +107,15 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
     generatedAt: lib.generatedAt,
   };
 
-  // Group tracks by album.
-  const groups = new Map<string, { groupKey: string; tracks: ITunesTrack[] }>();
+  // Group tracks by album; a track with no album is a release of its own.
+  const releaseIdOf = (t: ITunesTrack) => releaseIdForTags({ ...t, title: t.name });
+  const groups = new Map<string, { tracks: ITunesTrack[] }>();
   for (const t of libTracks) {
-    const groupKey = albumGroupKey(t);
-    if (!groupKey) continue;
-    const id = syntheticReleaseId(groupKey);
+    const id = releaseIdOf(t);
+    if (!id) continue;
     let g = groups.get(id);
     if (!g) {
-      g = { groupKey, tracks: [] };
+      g = { tracks: [] };
       groups.set(id, g);
     }
     g.tracks.push(t);
@@ -165,13 +131,14 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
         const rep = g.tracks[0];
         const release: SourceRelease = {
           externalId: id,
-          title: rep.album!,
+          title: isSingleReleaseKey(id) ? rep.name : rep.album!,
           artist: (rep.albumArtist ?? rep.artist).trim(),
           year: rep.year,
           facets: { trackCount: g.tracks.length },
         };
-        // Extract the sha1 hash portion from "itunes-album:{hash}" for the cache filename.
-        const hash = id.replace('itunes-album:', '');
+        // The hash portion of the key for the cache filename; a single's
+        // keeps its prefix so it can never share an album's file.
+        const hash = id.replace('itunes-album:', '').replace(':', '-');
         const artworkUrls = await extractArtwork(rep.location, hash);
         if (artworkUrls) {
           release.thumbUrl = artworkUrls.thumbUrl;
@@ -197,7 +164,7 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
     id: 'music',
     releases,
     tracks: libTracks.map((t) => {
-      const groupKey = albumGroupKey(t);
+      const releaseExternalId = releaseIdOf(t);
       const asOriginal = toOriginal(normalizeFilePath(t.location));
       const recovered = overlay.get(mediaPathKey(asOriginal === normalizeFilePath(t.location) ? t.location : encodeURI(asOriginal)));
       return {
@@ -211,7 +178,7 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
           album: t.album,
           durationMs: t.totalTimeMs,
           position: t.trackNumber != null ? String(t.trackNumber) : undefined,
-          releaseExternalId: groupKey ? syntheticReleaseId(groupKey) : undefined,
+          releaseExternalId,
           facets: pickDefined({
             bpm: t.bpm,
             rating: t.rating,

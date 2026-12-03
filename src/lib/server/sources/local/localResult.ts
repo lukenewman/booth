@@ -5,6 +5,7 @@ import type { FileTags } from '../../library/tags';
 import type { SourceRelease, SourceTrack } from '../types';
 import { DATE_ADDED_KEY } from './date_overlay';
 import { ingestedFromFiles } from './ingest';
+import { isSingleReleaseKey } from './release_key';
 import { restoreOrphanedCopies } from '../../library/findings';
 import { handedOverPaths } from '../../handover/engine';
 
@@ -61,7 +62,7 @@ export interface LocalResult {
 
 export async function buildLocalResult(
   db: Database,
-  input: { catalogs: Catalog[]; boothFiles: string[]; boothRoot?: string; folders?: FolderInput[]; groupIdFor: (t: FileTags) => string | undefined },
+  input: { catalogs: Catalog[]; boothFiles: string[]; boothRoot?: string; folders?: FolderInput[]; groupIdFor: (t: FileTags, path?: string) => string | undefined },
   deps: FileListDeps,
 ): Promise<LocalResult> {
   // One file, one row, however each place spells its name: Music.app writes
@@ -219,12 +220,14 @@ export async function buildLocalResult(
 }
 
 /** A managed copy's own names, when it carries Booth's tags; otherwise null and the catalog's names stand. */
-function ownedNames(file: FileRow, groupIdFor: (t: FileTags) => string | undefined): { track: Partial<SourceTrack>; release: SourceRelease | null } | null {
+function ownedNames(file: FileRow, groupIdFor: (t: FileTags, path?: string) => string | undefined): { track: Partial<SourceTrack>; release: SourceRelease | null } | null {
   const t = file.tags;
   if (file.ownership !== 'booth' || !t || !t.title || !Object.keys(t.booth).length) return null;
   const releaseExternalId = t.booth.RELEASE_KEY || groupIdFor(t);
   return {
     track: { title: t.title, artist: (t.artist ?? '').trim(), album: t.album, position: t.trackNumber != null ? String(t.trackNumber) : undefined, releaseExternalId },
-    release: releaseExternalId && t.album ? { externalId: releaseExternalId, title: t.album, artist: (t.albumArtist ?? t.artist ?? '').trim(), year: t.year } : null,
+    release: !releaseExternalId ? null
+      : isSingleReleaseKey(releaseExternalId) ? { externalId: releaseExternalId, title: t.title, artist: (t.albumArtist ?? t.artist ?? '').trim(), year: t.year }
+      : t.album ? { externalId: releaseExternalId, title: t.album, artist: (t.albumArtist ?? t.artist ?? '').trim(), year: t.year } : null,
   };
 }

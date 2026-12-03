@@ -4,7 +4,9 @@
  *  - the unit `track:<id>` copies that one track to `<artist>/<title>.<ext>`
  *    in Booth's folder, the track points at it, keeps its star, and the
  *    original is untouched;
- *  - a sync keeps it release-less with the same id;
+ *  - a sync keeps the same track on its copy, which now joins a release of
+ *    its own named after it (BOO-188: loose tracks are their own releases;
+ *    a `track:` unit is what a track had before that);
  *  - its state reads as managed, and going back puts it on the original.
  * Real audio files (ffmpeg tones) in temp dirs; an in-memory database.
  *
@@ -84,14 +86,16 @@ const unit = `track:${id}`;
 {
   const c = await sync();
   const t = trackRow();
-  assert(c.tracksDeleted === 0 && t.id === id && t.release_id === null && t.ownership === 'booth', `same track, still release-less, on its copy; got ${JSON.stringify(t)}`);
+  assert(c.tracksDeleted === 0 && t.id === id && t.ownership === 'booth' && t.starred_at === '2026-03-03', `same track, star and all, on its copy; got ${JSON.stringify(t)}`);
+  const rel = t.release_id ? (db.prepare(`SELECT title FROM release WHERE id = ?`).get(t.release_id) as { title: string } | null) : null;
+  assert(rel?.title === 'Lonely', `the copy joins a release of its own, got ${JSON.stringify(rel)}`);
   console.log('ok survives a sync');
 }
 
 // --- 3. going back --------------------------------------------------------------------------
 {
   const copy = trackRow().path;
-  await undoRelease(db, { fingerprint: audioFingerprint }, unit, { root: booth });
+  await undoRelease(db, { fingerprint: audioFingerprint }, trackRow().release_id!, { root: booth });
   const t = trackRow();
   assert(t.path === original && t.ownership === 'in_place' && !existsSync(copy), `back on the original, copy gone; got ${JSON.stringify(t)}`);
   const c = await sync();

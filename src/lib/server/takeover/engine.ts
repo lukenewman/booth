@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { isSingleReleaseKey } from '../sources/local/release_key';
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
 import { dirname, extname, join, relative } from 'node:path';
@@ -132,7 +133,8 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     names: {
       title: t.title,
       artist: t.artist,
-      album: t.album ?? t.releaseTitle ?? undefined,
+      // A loose track's own release is named after it: no album to write.
+      album: t.album ?? (isSingleReleaseKey(releaseKey) ? undefined : t.releaseTitle ?? undefined),
       albumArtist: t.albumArtist ?? undefined,
       year: t.year ?? undefined,
       trackNumber: Number.isFinite(no) && no > 0 ? no : undefined,

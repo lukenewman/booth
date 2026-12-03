@@ -6,6 +6,7 @@ import { WRITABLE } from '../../library/migration';
 import type { BoothTrackFacts } from '../../library/tag_schema';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import type { SourceRelease, SourceTrack } from '../types';
+import { isSingleReleaseKey } from './release_key';
 import { dedupePath, ingestTargetPath, isAudioFile, pickStable } from './ingest_paths';
 import {
   DATE_ADDED_KEY,
@@ -205,7 +206,7 @@ function pruneEmptyDirs(root: string): void {
  */
 export function ingestedFromFiles(
   files: FileRow[],
-  groupIdFor: (tags: FileTags) => string | undefined,
+  groupIdFor: (tags: FileTags, path?: string) => string | undefined,
   /** Where the files came from: the drop folder ('download') or a folder source ('folder'). */
   origin: 'download' | 'folder' = 'download',
 ): { releases: SourceRelease[]; tracks: SourceTrack[] } {
@@ -215,13 +216,16 @@ export function ingestedFromFiles(
   for (const file of files) {
     const tags = file.tags;
     if (!file.present || !tags) continue;
-    const releaseExternalId = groupIdFor(tags);
+    // A file with no title tag is named by its file name, extension and all dropped.
+    const title = tags.title?.trim() || basename(file.path, extname(file.path));
+    const releaseExternalId = groupIdFor(tags, file.path);
     const artist = (tags.albumArtist ?? tags.artist ?? '').trim();
 
     if (releaseExternalId && !releaseOf.has(releaseExternalId)) {
       releaseOf.set(releaseExternalId, {
         externalId: releaseExternalId,
-        title: tags.album!,
+        // A loose track's release is named after the track.
+        title: isSingleReleaseKey(releaseExternalId) ? title : tags.album!,
         artist,
         year: tags.year,
         facets: { origin },
@@ -231,7 +235,7 @@ export function ingestedFromFiles(
     tracks.push({
       externalId: file.id,
       durableId: true,
-      title: tags.title ?? file.path.split('/').pop()!,
+      title,
       artist: (tags.artist ?? artist).trim(),
       album: tags.album,
       durationMs: tags.durationMs,
