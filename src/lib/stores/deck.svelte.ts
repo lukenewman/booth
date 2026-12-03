@@ -26,6 +26,8 @@ class DeckStore {
 	compare = $state(readFlag(COMPARE_KEY));
 	/** Which grid the click follows (Task 4): the one showing, or one of the two candidates. */
 	hear = $state<'shown' | 'booth' | 'rekordbox'>('shown');
+	/** Clicking along with the heard grid. Off again when the track changes or compare closes. */
+	click = $state(false);
 	track = $state<DeckTrack | null>(null);
 	wave = $state<DeckWave | null>(null);
 	spanIndex = $state(DEFAULT_SPAN_INDEX);

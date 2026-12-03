@@ -7,6 +7,8 @@
   import { deck } from '$lib/stores/deck.svelte';
   import type { DeckGrid } from '$lib/deck/types';
   import type { GridComparison } from '$lib/deck/compareGrids';
+  import { player } from '$lib/stores/player.svelte';
+  import { startClick } from '$lib/deck/click';
 
   const t = $derived(deck.track);
   const c = $derived(t?.candidates ?? null);
@@ -35,8 +37,27 @@
   function chosen(g: DeckGrid | null, which: 'booth' | 'rekordbox'): boolean {
     const shown = t?.grid;
     if (!g || !shown || t?.edit !== 'confirmed' || t.editBase !== which) return false;
-    return shown.tempoCenti === g.tempoCenti && shown.firstBeatInBar === g.firstBeatInBar && Math.abs(shown.firstBeatMs - g.firstBeatMs) < 0.5;
+    if (shown.tempoCenti !== g.tempoCenti || shown.firstBeatInBar !== g.firstBeatInBar) return false;
+    // Same first beat, give or take a whole number of beats (an edit may normalise it forward).
+    const gap = Math.abs(shown.firstBeatMs - g.firstBeatMs) % g.periodMs;
+    return Math.min(gap, g.periodMs - gap) < 0.5;
   }
+
+  /** What the click follows: the picked candidate if the track has it, else the shown grid. */
+  const heard = $derived<'shown' | 'booth' | 'rekordbox'>(deck.hear === 'booth' && !c?.booth ? 'shown' : deck.hear);
+  const heardGrid = $derived(heard === 'booth' ? c?.booth ?? null : heard === 'rekordbox' ? c?.rekordbox ?? null : t?.grid ?? null);
+
+  // The click lives as long as this strip, the track and the toggle: closing the deck or compare, or changing track, stops it.
+  let clickTrack: string | undefined;
+  $effect(() => {
+    const id = t?.trackId;
+    if (id !== clickTrack) { clickTrack = id; deck.click = false; }
+  });
+  $effect(() => {
+    if (!deck.click) return;
+    return startClick(() => heardGrid, () => player.preciseTime() * 1000, () => player.isPlaying);
+  });
+  $effect(() => () => { deck.click = false; });
 
   const HEAR: { value: typeof deck.hear; label: string }[] = [
     { value: 'shown', label: 'Shown' },
@@ -54,10 +75,11 @@
     <span class="hear" role="radiogroup" aria-label="Hear">
       <span class="label">Hear:</span>
       {#each HEAR as h}
-        <button type="button" role="radio" aria-checked={deck.hear === h.value} class:on={deck.hear === h.value}
+        <button type="button" role="radio" aria-checked={heard === h.value} class:on={heard === h.value}
           disabled={h.value === 'booth' && !c.booth} onclick={() => (deck.hear = h.value)}>{h.label}</button>
       {/each}
-      <!-- Task 4: the Click toggle goes here. -->
+      <button type="button" class="click" class:on={deck.click} aria-pressed={deck.click}
+        onclick={() => (deck.click = !deck.click)} title="Play a click on each beat of the grid you're hearing">Click</button>
     </span>
     <span class="use">
       <button type="button" class:on={chosen(c.booth, 'booth')} aria-pressed={chosen(c.booth, 'booth')}
