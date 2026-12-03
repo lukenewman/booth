@@ -2,13 +2,13 @@
 
 > **Status:** agreed in conversation 2026-12-01.
 > Linear: project *Migration + library sourcing*. Reshapes BOO-166 (the migration wizard).
-> Mockup: `docs/ideas/library-hub/mockup.html` (open in a browser; toggle "Cristof, day one" and Bento/Tabs).
+> Mockup: `docs/ideas/library-hub/mockup.html` (open in a browser; toggle "New DJ, day one" and Bento/Tabs).
 
 ## Why
 
 Where someone stands with Booth is scattered: seven panels stacked under Sources → Local (Bandcamp, rekordbox, analysis, folders, two playlist imports, backup, Booth Cloud), the Needs attention view, the managed/hand-over controls in release details, a backup nudge, an Apple Music banner, and a Discogs-first setup screen that blocks the app for anyone without a Discogs account.
 
-Luke wants one page that answers "what's connected, what needs me, am I backed up, how far along is moving my files", for himself and for new users. The first new user is Cristof, this week: iTunes playlists, loose USB-dump folders, an XDJ, no rekordbox, probably no Discogs. He should land on something calm and obvious, not "this is so confusing".
+Luke wants one page that answers "what's connected, what needs me, am I backed up, how far along is moving my files", for himself and for new users. The first new user is a DJ friend, this week: iTunes playlists, loose USB-dump folders, an XDJ, no rekordbox, probably no Discogs. He should land on something calm and obvious, not "this is so confusing".
 
 "Wizard" in BOO-166 meant this hub, not a step-by-step flow.
 
@@ -106,7 +106,7 @@ None in the bento layout; the card titles carry them. **Needs attention** shows 
 
 ## Approaches
 
-1. **A new page built from the existing panels** (chosen). The hub is new; each existing panel moves into a card or a modal mostly unchanged. Fast enough to land before Cristof's session, and the panels already work.
+1. **A new page built from the existing panels** (chosen). The hub is new; each existing panel moves into a card or a modal mostly unchanged. Fast enough to land before the first DJ's session, and the panels already work.
 2. **Rebuild each panel for the hub.** Cleaner long term, but days of work redoing things that already work.
 3. **Tabs instead of bento** (mocked, v4–v5). Hides what needs the user behind clicks and leans on badges; each section is small enough to sit side by side.
 

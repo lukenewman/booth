@@ -2,6 +2,15 @@
 
 Domain, architecture and house style: `docs/CONTEXT.md`.
 
+## The repo is public
+
+Everything committed here ends up on a public GitHub repo, including `docs/`, plans, specs and the cloud server in `cloud/`. Write every commit as if a stranger will read it.
+
+- Never commit secrets: tokens, setup secrets, signing keys, `.env` files, Fly credentials. Tests use obviously fake values. Real secrets live in `~/.booth`, `~/.booth-signing`, Fly secrets or GitHub repo secrets.
+- Never commit Luke's data: databases, library exports, track or playlist lists from his library, recovery codes, real addresses of his cloud. Describe results in counts ("5 playlists, 152 tracks"), not contents.
+- Other people: no names at all, not even first names, and no contact details or private circumstances. Say "a DJ friend" or "the first test DJ".
+- Before pushing, scan what's going up (`git log -p origin/main..main`) for the above, and look at any image or binary file being added.
+
 ## Linear is the source of truth for work
 
 Planned work, what's in flight and what's next all live in Linear: workspace **booth**, team **BOO**. Anyone should be able to open a project and know where things stand without reading the git log. Keep it current as you work, in the same turn as the change it reflects, not as a cleanup at the end.

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-library-hub-design.md`. Mockup: `docs/ideas/library-hub/mockup.html` (the "Bento" layout; take card colours, icons and row styling from it). Read the spec first; docs/CONTEXT.md's "Takeover"/"Hand-over" paragraph and "Backups" section explain the numbers the Your files and Backups cards show.
 
-**Sizing:** five tasks, about two days of work, aimed at landing before BOO-171 (Cristof's session this week). Everything the spec lists that Cristof would never meet and that costs real time is deferred to follow-up tickets (end of plan), not dropped.
+**Sizing:** five tasks, about two days of work, aimed at landing before BOO-171 (the first DJ's session this week). Everything the spec lists that a first-time DJ would never meet and that costs real time is deferred to follow-up tickets (end of plan), not dropped.
 
 ## Decisions this plan makes (not in the spec)
 
@@ -233,7 +233,7 @@ Card rules (layout, colours and icons from the mockup's Bento view; rows are mar
 
 ---
 
-### Task 5: Cristof's day one, docs and Linear
+### Task 5: A new DJ's day one, docs and Linear
 
 **Files:**
 - Modify: `docs/CONTEXT.md` (a short "Library hub" section: the page and its nav, what `/api/library/hub` counts and why, the landing rule, Sources leaving the desktop sidebar, Discogs optional with the Add-view gate, where each old panel now opens; update any "Sources → Local" mentions that describe where a panel lives)
@@ -248,5 +248,5 @@ Card rules (layout, colours and icons from the mockup's Bento view; rows are mar
 
 - One modal per folder instead of one Folders modal for all of them.
 - Your files' hand-over step linking to a "managed releases" list, if the library has no such filter yet.
-- Decide whether the hub should open on every launch, not only the first (Luke's call after Cristof's session).
+- Decide whether the hub should open on every launch, not only the first (Luke's call after the first DJ's session).
 - Remove the now-unreachable desktop Sources code paths in the explorer controller once the phone shell's Sources sheet is reworked.

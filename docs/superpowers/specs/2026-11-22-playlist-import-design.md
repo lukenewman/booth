@@ -4,7 +4,7 @@
 
 A DJ's existing playlists show up in Booth on day one, from iTunes/Music.app and from rekordbox, with their tracks matched to Booth's tracks. Without this, someone whose whole workflow is playlists opens Booth and finds none of theirs.
 
-Who it's for: Luke, and DJs like Cristof. He makes playlists in iTunes, copies them to a USB stick as plain folders, and browses folders on an XDJ, with no rekordbox. With Booth he'd move to playlists in Booth and on the XDJ, through sync-to-stick (its own project, "Sync to stick"). Playlist import is the onboarding half of that.
+Who it's for: Luke, and DJs like our first test DJ, who makes playlists in iTunes, copies them to a USB stick as plain folders, and browses folders on an XDJ, with no rekordbox. With Booth he'd move to playlists in Booth and on the XDJ, through sync-to-stick (its own project, "Sync to stick"). Playlist import is the onboarding half of that.
 
 What success looks like:
 - Every iTunes and rekordbox playlist he wants is in Booth, in its folder, with its tracks in order.

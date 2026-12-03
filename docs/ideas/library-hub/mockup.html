@@ -49,14 +49,14 @@ a{color:var(--accent);text-decoration:none;font-size:13px;white-space:nowrap}
 .lead{color:var(--text-muted);margin:4px 0 8px}
 .bar{height:4px;background:var(--bg-input);border-radius:2px;overflow:hidden;margin:2px 0 8px}.bar i{display:block;height:100%;background:var(--accent)}
 [data-v]{display:none}
-body.luke [data-v=luke],body.cristof [data-v=cristof]{display:revert}
-body.luke .grid[data-v=luke],body.cristof .grid[data-v=cristof]{display:block}
-body.bento-l.luke .grid[data-v=luke],body.bento-l.cristof .grid[data-v=cristof]{display:grid}
+body.luke [data-v=luke],body.newdj [data-v=newdj]{display:revert}
+body.luke .grid[data-v=luke],body.newdj .grid[data-v=newdj]{display:block}
+body.bento-l.luke .grid[data-v=luke],body.bento-l.newdj .grid[data-v=newdj]{display:grid}
 .when{color:var(--text-subtle);font-size:12px;margin-left:6px}.ic{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;color:var(--text-muted);font-size:15px;cursor:pointer}.ic:hover{background:var(--bg-raised);color:var(--text)}.acts{display:flex;gap:2px}.hi{width:26px;height:26px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}.hi svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.sec[data-p=src] .hi{color:#6f9fd8;background:#6f9fd822}.sec[data-p=src] .sh h2{color:#6f9fd8}body.bento-l .sec[data-p=src]{border-top:2px solid #6f9fd888}.sec[data-p=att] .hi{color:#d69a2c;background:#d69a2c22}.sec[data-p=att] .sh h2{color:#d69a2c}body.bento-l .sec[data-p=att]{border-top:2px solid #d69a2c88}.sec[data-p=bak] .hi{color:#6fbf73;background:#6fbf7322}.sec[data-p=bak] .sh h2{color:#6fbf73}body.bento-l .sec[data-p=bak]{border-top:2px solid #6fbf7388}.sec[data-p=mig] .hi{color:#a58cf0;background:#a58cf022}.sec[data-p=mig] .sh h2{color:#a58cf0}body.bento-l .sec[data-p=mig]{border-top:2px solid #a58cf088}.sync{border:1px solid var(--border);border-radius:4px;padding:3px 9px;font-size:12px;color:var(--text);background:var(--bg-raised);cursor:pointer;white-space:nowrap}.lock{font-size:12px;color:var(--text-subtle)}.sec[data-p=ana] .hi{color:#4fb3a9;background:#4fb3a922}.sec[data-p=ana] .sh h2{color:#4fb3a9}body.bento-l .sec[data-p=ana]{border-top:2px solid #4fb3a988}body.bento-l .sec[data-p=ana]{grid-column:2;grid-row:2}</style></head>
 <body class="luke bento-l">
 <div class="top"><b>Mockup v12</b>
 <button class="pill on" data-k="who" data-c="luke">Your library today</button>
-<button class="pill" data-k="who" data-c="cristof">Cristof, day one</button>
+<button class="pill" data-k="who" data-c="newdj">New DJ, day one</button>
 <span class="sep"></span>
 <button class="pill on" data-k="lay" data-c="bento-l">Bento</button>
 <button class="pill" data-k="lay" data-c="tabs-l">Tabs</button></div>
@@ -123,8 +123,8 @@ body.bento-l.luke .grid[data-v=luke],body.bento-l.cristof .grid[data-v=cristof]{
 </div>
 </div>
 
-<!-- ============ CRISTOF ============ -->
-<div data-v="cristof">
+<!-- ============ NEW DJ ============ -->
+<div data-v="newdj">
 <div class="tabs">
  <button class="tab on" data-p="src">Sources</button>
  <button class="tab" data-p="att">Needs attention <span class="badge">212</span></button>
@@ -132,7 +132,7 @@ body.bento-l.luke .grid[data-v=luke],body.bento-l.cristof .grid[data-v=cristof]{
  <button class="tab" data-p="ana">Analysis</button>
  <button class="tab" data-p="mig">Your files</button>
 </div>
-<div class="grid" data-v="cristof">
+<div class="grid" data-v="newdj">
  <section class="sec on" data-p="src">
   <div class="sh"><span class="hi"><svg viewBox="0 0 24 24"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><h2>Sources</h2></div>
   <div class="why"><b>Why</b>Booth reads your music where it already lives. Nothing is moved or changed.</div>

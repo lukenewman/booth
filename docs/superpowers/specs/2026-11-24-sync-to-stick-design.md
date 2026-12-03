@@ -6,7 +6,7 @@ Linear project: Sync to stick (P-BOO-5). Related: BOO-116 (does Booth's analysis
 
 From the Booth app, keep a USB stick that Pioneer players read in step with the playlists you choose, copying only what changed, with Booth's own analysis (tempo, beat grid, waveforms) so a DJ with no rekordbox gets a real stick.
 
-Who it's for: DJs like Cristof. He makes playlists in iTunes, copies them to a stick as plain folders, and browses folders on an XDJ with no waveforms, grids or BPM. When he buys music he overwrites the whole stick folder so he doesn't miss anything. Booth can now import his iTunes playlists (and rekordbox's, with folders); this is the other half.
+Who it's for: DJs like our first test DJ, who makes playlists in iTunes, copies them to a stick as plain folders, and browses folders on an XDJ with no waveforms, grids or BPM. When he buys music he overwrites the whole stick folder so he doesn't miss anything. Booth can now import his iTunes playlists (and rekordbox's, with folders); this is the other half.
 
 What success looks like:
 - He plugs a stick into his XDJ and browses his Booth playlists, in their folders, with waveforms, beat grids and BPM.
@@ -20,7 +20,7 @@ What success looks like:
 - **Analysis this round is tempo, beat grid and waveforms.** Grids are computed and written to the stick with no way to view or fix them in Booth yet; they were right on every track of the XDJ-700 test, including where rekordbox was off. Key detection, cues, and grid or cue editing are later work.
 - **No cues this round,** not even rekordbox's. The spike can carry them; turning that on later is small.
 - **A stick holds one export: Booth's.** Picking a stick with a rekordbox export shows a takeover warning once; Booth's database then replaces rekordbox's. Every other file stays, including rekordbox's copied audio. The warning says not to open the stick in rekordbox again, because rekordbox rewrites a stick's database whenever it has it open.
-- **No plain folders.** Every Pioneer player that reads USB reads this database. Folder browsing on a Booth stick still works (audio by artist and album). Existing folders on a stick, such as Cristof's, are left alone.
+- **No plain folders.** Every Pioneer player that reads USB reads this database. Folder browsing on a Booth stick still works (audio by artist and album). Existing folders on a stick, such as the test DJ's, are left alone.
 - **Booth prompts, never syncs by itself.** A plugged-in, out-of-date stick shows what a sync would do and a Sync button. Automatic syncing risks a stick pulled mid-copy by someone grabbing it for a gig.
 - **Files a player may not play are converted for the stick.** Lossless formats (FLAC, Apple Lossless) become AIFF; anything else outside MP3, AAC, WAV and AIFF becomes high-bitrate MP3. The library file is never touched. A stick copy is reused until its source changes.
 - **Ticking a folder means everything in it, now and later.** A playlist added to a ticked folder makes the stick out of date. Single playlists can be ticked anywhere. Smart playlists sync as what they hold at sync time.
