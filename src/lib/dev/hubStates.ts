@@ -42,6 +42,7 @@ function sources(s: Partial<Omit<Sources, 'anyConnected'>> = {}): Sources {
     bandcamp: false,
     folders: [],
     localLastSyncedAt: null,
+    rekordboxImportedAt: null,
     ...s,
   };
   return { ...full, anyConnected: full.appleMusic || full.rekordbox || full.bandcamp || full.discogs.connected || full.folders.length > 0 };
@@ -106,7 +107,7 @@ export const HUB_STATES: HubState[] = [
     title: 'rekordbox only',
     shows: 'A DJ who only uses rekordbox. Hand-over names rekordbox alone.',
     summary: {
-      sources: sources({ rekordbox: true, localLastSyncedAt: daysAgo(3) }),
+      sources: sources({ rekordbox: true, localLastSyncedAt: daysAgo(3), rekordboxImportedAt: daysAgo(3) }),
       attention: [],
       files: { releases: 820, managed: 0, handedOver: 0, keptOriginals: 0 },
     },

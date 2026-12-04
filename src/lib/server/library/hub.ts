@@ -40,6 +40,7 @@ export function libraryHub(
       bandcamp,
       folders,
       localLastSyncedAt: synced('local'),
+      rekordboxImportedAt: synced('rekordbox'),
       anyConnected: appleMusic || rekordbox || bandcamp || settings.discogsToken || folders.length > 0,
     },
     attention,

@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { libraryHub } from '../src/lib/server/library/hub';
-import { syncedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt, playersName } from '../src/lib/hub';
+import { syncedLabel, importedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt, playersName } from '../src/lib/hub';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -66,6 +66,7 @@ assert(analysisEtaMinutes({ at: 0, done: 5 }, { at: 120_000, done: 5, total: 100
 const now = new Date(2026, 11, 1, 18, 30);
 assert(syncedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'synced 16:05', 'today shows the time');
 assert(syncedLabel(new Date(2026, 10, 28, 9, 0).toISOString(), now) === 'synced 28 Nov', 'earlier shows the day');
+assert(importedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'imported 16:05' && importedLabel(null, now) === 'not imported yet', 'rekordbox says when it was imported');
 assert(syncedLabel(null, now) === 'not synced yet', 'never synced');
 assert(backedUpLabel(0) === 'backed up today' && backedUpLabel(1) === 'backed up yesterday' && backedUpLabel(2) === 'backed up 2 days ago', 'backup age');
 assert(backedUpLabel(null) === 'never backed up', 'never backed up');
@@ -116,6 +117,9 @@ db.prepare(`INSERT INTO sync_run (id, source, summary) VALUES ('r1', 'local', ?)
 const s = libraryHub(db, { itunesXml: '/x/Library.xml', rekordboxXml: null, discogsToken: false, bandcampUser: null });
 assert(s.sources.appleMusic && !s.sources.rekordbox && !s.sources.discogs.connected && !s.sources.bandcamp, 'connection flags from settings');
 assert(s.sources.anyConnected, 'apple music counts as connected');
+assert(s.sources.rekordboxImportedAt === null, 'no rekordbox import yet');
+db.prepare(`INSERT OR REPLACE INTO source_state (source, last_synced_at) VALUES ('rekordbox', '2026-12-01T10:00:00.000Z')`).run();
+assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }).sources.rekordboxImportedAt === '2026-12-01T10:00:00.000Z', 'the last rekordbox import time');
 const emptyDb = new Database(':memory:');
 runMigrations(emptyDb);
 const empty = libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: null });

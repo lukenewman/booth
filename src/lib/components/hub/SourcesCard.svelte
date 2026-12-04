@@ -2,7 +2,7 @@
   import HubCard from './HubCard.svelte';
   import HubRow from './HubRow.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
-  import { syncedLabel } from '$lib/hub';
+  import { importedLabel, syncedLabel } from '$lib/hub';
 
   const s = $derived(hub.summary?.sources ?? null);
   const localBusy = $derived(hub.syncing !== null);
@@ -36,8 +36,12 @@
       {/if}
 
       {#if s.rekordbox}
-        <HubRow mark="done" text="rekordbox" when={hub.syncing === 'local' ? 'syncing…' : syncedLabel(s.localLastSyncedAt)}>
-          {#snippet action()}{@render connectedActions('rekordbox', 'local', 'rekordbox')}{/snippet}
+        <!-- Read only when you import, never by a sync (BOO-146). -->
+        <HubRow mark="done" text="rekordbox" when={importedLabel(s.rekordboxImportedAt)}>
+          {#snippet action()}
+            <button class="hub-btn" onclick={() => hub.open('rekordbox')}>Import</button>
+            <button class="hub-gear" aria-label="rekordbox settings" onclick={() => hub.open('rekordbox')}>⚙</button>
+          {/snippet}
         </HubRow>
       {:else}
         <HubRow mark="add" dim text="rekordbox" small="cues, grids and playlists">
