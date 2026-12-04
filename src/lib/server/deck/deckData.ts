@@ -1,6 +1,6 @@
 /**
  * What the deck draws for a track: which audio file plays, its grid (Booth's or
- * rekordbox's, by the analysis setting, as the shown BPM is chosen) and its cues,
+ * rekordbox's, by the last rekordbox import's choices, as the shown BPM is chosen) and its cues,
  * all moved onto the audio element's time base. Booth's grid and rekordbox's grid
  * and cues are kept on rekordbox's time base, which runs `shiftMs` later than a
  * browser's (rekordbox keeps the encoder delay browsers drop). Then your edit
@@ -11,10 +11,10 @@ import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs, type StoredGrid } from '../analysis/grid';
-import { bpmSource } from '../library/bpm';
 import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
 import { boothCueSetFor } from '../grid/cues';
 import { readyMarksFor } from '../grid/ready';
+import { readImportChoices, usesRekordboxGrid } from '../grid/rekordboxChoice';
 import { prepOf } from '$lib/deck/prep';
 import { HOT_CUES, MAX_CUE_NAME } from '$lib/deck/cueEdit';
 import { toDeckGrid } from '$lib/deck/gridEdit';
@@ -111,7 +111,8 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 
 	const rbGrid = facet<GridSection[]>(db, trackId, 'grid');
 	if (rbGrid?.length) out.candidates = gridCandidates(a?.grid, rbGrid, shift(), out.durationMs);
-	if (bpmSource() === 'rekordbox' && out.candidates) out.base = out.candidates.rekordbox;
+	const hasRbCues = !!db.prepare(`SELECT 1 FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = 'cues'`).get(trackId);
+	if (out.candidates && usesRekordboxGrid(readImportChoices(db), !!rbGrid?.length, hasRbCues)) out.base = out.candidates.rekordbox;
 	else out.base = out.candidates ? out.candidates.booth : boothCandidate(a?.grid, out.durationMs);
 	const edit = gridEditFor(db, file);
 	out.edit = edit?.kind ?? null;

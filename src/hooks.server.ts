@@ -16,7 +16,6 @@ import { startCloudSyncOnce } from '$lib/server/cloud/live';
 import { setAnalysisScope, setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
 import { deckPriorityFiles } from '$lib/server/deck/priority';
 import { stickPriorityFiles } from '$lib/server/stick/sticks';
-import { analysisSourceFrom, setBpmSource } from '$lib/server/library/bpm';
 
 // SvelteKit imports this module (and renders pages through `handle`) while
 // building. Everything below that reads settings, opens the library or starts
@@ -170,7 +169,6 @@ export const handle: Handle = async ({ event, resolve }) => {
     setAnalysisScope(env.BOOTH_ANALYSIS_SCOPE === 'library' ? 'library' : 'requested');
     startAnalysisQueue(getDb());
   }
-  setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: env.BOOTH_ANALYSIS_SOURCE, REKORDBOX_XML_PATH: env.REKORDBOX_XML_PATH }));
   // With a Booth Cloud configured, keep it in step. Nothing at all runs without one.
   if (cloudConfig()) startCloudSyncOnce();
   // Inside the desktop app, mark the page before any script runs so its own

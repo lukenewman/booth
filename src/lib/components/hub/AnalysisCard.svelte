@@ -16,8 +16,6 @@
     modelError?: string | null;
     analysed: number;
     library: number;
-    source: 'booth' | 'rekordbox';
-    rekordboxConnected: boolean;
   }
 
   let status = $state<Status | null>(null);
@@ -82,11 +80,7 @@
       {:else if going}
         <HubRow mark="current" text="Analysing {n(status.done)} of {n(status.total)} files{eta !== null ? ` · about ${eta} ${eta === 1 ? 'minute' : 'minutes'} left` : ''}" />
       {:else if notYet === 0}
-        <HubRow
-          mark="done"
-          text="All {n(status.library)} files analysed"
-          small={status.rekordboxConnected ? (status.source === 'rekordbox' ? 'rekordbox’s analysis leads' : 'Booth’s analysis leads') : null}
-        />
+        <HubRow mark="done" text="All {n(status.library)} files analysed" />
       {:else if status.scope === 'library'}
         <HubRow mark="later" text="Analysed {n(status.analysed)} of {n(status.library)} files" small="Carries on after the next sync" />
       {:else}

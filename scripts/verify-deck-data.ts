@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
-import { setBpmSource } from '../src/lib/server/library/bpm';
+import { saveImportChoices, type ImportChoices } from '../src/lib/server/grid/rekordboxChoice';
 import { beatsFromStored } from '../src/lib/server/analysis/grid';
 import { deckTrack, gridCandidates } from '../src/lib/server/deck/deckData';
 import { clearGridEdit, saveGridEdit } from '../src/lib/server/grid/edits';
@@ -13,6 +13,9 @@ import { clearGridEdit, saveGridEdit } from '../src/lib/server/grid/edits';
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
 const near = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
+// Whose grid leads comes from the last import's choices: none saved means Booth's; grids on means rekordbox's wherever it has one.
+const GRIDS: ImportChoices = { grids: true, cues: true, cuesGrid: true };
+const useChoices = (c: ImportChoices | null) => (c ? saveImportChoices(db, c) : db.exec('DELETE FROM rekordbox_choice'));
 
 const dir = mkdtempSync(join(tmpdir(), 'booth-deck-'));
 const db = new Database(':memory:');
@@ -36,7 +39,7 @@ db.prepare(
 db.prepare(`INSERT INTO file_analysis (file_id, version, status, duration_ms, has_waveform) VALUES ('f-two', 1, 'no_pulse', 90000, 1)`).run();
 
 // Booth's grid, on the browser's time base: the stick's first beat minus the shift.
-setBpmSource('booth');
+useChoices(null);
 const one = deckTrack(db, id.one)!;
 const stick = beatsFromStored(grid, 200000);
 assert(one.status === 'ok' && one.fileId === 'f-one', 'analysed file: ok');
@@ -81,13 +84,18 @@ db.prepare(`UPDATE file_analysis SET grid_shift_ms = 44.657 WHERE file_id = 'f-o
 const oddShift = deckTrack(db, id.one)!;
 db.prepare(`UPDATE file_analysis SET grid_shift_ms = ? WHERE file_id = 'f-one'`).run(grid.shiftMs);
 assert(oddShift.cues.every((c) => tenth(c.ms)) && cued.cues.every((c) => tenth(c.ms)), `rekordbox's times shown on the 0.1 ms Booth stores, so a saved set matches the screen (${oddShift.cues.map((c) => c.ms)})`);
-assert(cued.grid?.source === 'booth', "setting on Booth: Booth's grid even with rekordbox's present");
+assert(cued.grid?.source === 'booth', "no choices saved: Booth's grid even with rekordbox's present");
+useChoices({ grids: false, cues: true, cuesGrid: true });
+assert(deckTrack(db, id.one)!.base?.source === 'rekordbox', "cues + sub-option on a track rekordbox gave cues: rekordbox's grid");
+useChoices({ grids: false, cues: true, cuesGrid: false });
+assert(deckTrack(db, id.one)!.base?.source === 'booth', "cues without the sub-option: Booth's grid");
+useChoices(null);
 
-setBpmSource('rekordbox');
+useChoices(GRIDS);
 const rb = deckTrack(db, id.one)!;
 assert(rb.grid?.source === 'rekordbox' && near(rb.grid.periodMs, 60000 / 124, 0.001) && rb.grid.bpm === 124, "setting on rekordbox: rekordbox's grid");
 assert(near(rb.grid!.firstBeatMs, 20 - grid.shiftMs + 60000 / 124) && rb.grid!.firstBeatInBar === 4, 'rekordbox first beat moved past zero, bar place advanced');
-setBpmSource('booth');
+useChoices(null);
 
 // A chosen file: the deck follows it, not the track's default.
 db.prepare(`INSERT INTO audio_file (id, path) VALUES ('f-alt', ?)`).run(join(dir, 'alt.mp3'));
@@ -108,7 +116,7 @@ assert(deckTrack(db, id.two)!.fileId === 'f-alt', 'default file is the one playb
 db.prepare(`UPDATE match_key SET key_value = ? WHERE entity_kind = 'track' AND entity_id = ? AND key_type = 'file_path'`).run(join(dir, 'two.mp3'), id.two);
 assert(deckTrack(db, id.two)!.fileId === 'f-two', 'and follows it back');
 // Your edit wins over Booth's grid, and "↺" goes back to Booth's.
-setBpmSource('booth');
+useChoices(null);
 const spec = { tempoCenti: 12400, firstBeatMs: 77.5, firstBeatInBar: 3 };
 saveGridEdit(db, { id: 'f-one', fingerprint: null }, spec, 'edited', 'booth');
 let e1 = deckTrack(db, id.one)!;
@@ -124,12 +132,15 @@ assert(e1.base!.firstBeatMs !== one.grid!.firstBeatMs, 'and moves the base');
 
 // With the setting on rekordbox the edit still wins; base is rekordbox's grid.
 db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify([{ start: 0.2, bpm: 120, beat: 1 }]));
-setBpmSource('rekordbox');
+useChoices(GRIDS);
 e1 = deckTrack(db, id.one)!;
-assert(e1.grid?.source === 'edit' && e1.base?.source === 'rekordbox', 'rekordbox setting: edit wins, base is rekordbox');
+assert(e1.grid?.source === 'edit' && e1.base?.source === 'rekordbox', 'grids on: edit wins, base is rekordbox');
+saveGridEdit(db, { id: 'f-one', fingerprint: null }, spec, 'confirmed', 'rekordbox');
+e1 = deckTrack(db, id.one)!;
+assert(e1.grid?.source === 'edit' && e1.edit === 'confirmed' && e1.base?.source === 'rekordbox', "grids on, confirmed edit: the edit shows, base is rekordbox's for ↺");
 clearGridEdit(db, { id: 'f-one', fingerprint: null });
 assert(deckTrack(db, id.one)!.grid?.source === 'rekordbox' && deckTrack(db, id.one)!.edit === null, 'cleared: back to the base');
-setBpmSource('booth');
+useChoices(null);
 
 // No steady beat: no base, but a typed grid is an edit like any other.
 saveGridEdit(db, { id: 'f-two', fingerprint: null }, { tempoCenti: 9000, firstBeatMs: 10, firstBeatInBar: 1 }, 'edited', 'none');
@@ -140,7 +151,7 @@ assert(t2.base === null && t2.grid?.source === 'edit' && t2.editable, 'no_pulse:
 assert(!deckTrack(db, id.three)!.editable, 'pending: not editable');
 // Grid unsure: Booth's grid with low confidence; not when it's your edit or rekordbox's.
 db.prepare(`UPDATE file_analysis SET grid_confidence = 0.2 WHERE file_id = 'f-one'`).run();
-setBpmSource('booth');
+useChoices(null);
 assert(deckTrack(db, id.one)!.gridUnsure && deckTrack(db, id.one)!.confidence === 0.2, "low confidence: Booth's grid is unsure");
 saveGridEdit(db, { id: 'f-one', fingerprint: null }, { tempoCenti: 12000, firstBeatMs: 10, firstBeatInBar: 1 }, 'confirmed', 'booth');
 assert(!deckTrack(db, id.one)!.gridUnsure, 'confirmed: not unsure');
@@ -151,12 +162,12 @@ assert(!deckTrack(db, id.one)!.gridUnsure, 'unknown confidence (analysed before 
 // Both candidate grids, whatever the setting; the comparison uses every rekordbox section on clock 1.
 db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.one, JSON.stringify([{ start: 0.2, bpm: 120, beat: 1 }]));
 for (const src of ['booth', 'rekordbox'] as const) {
-	setBpmSource(src);
+	useChoices(src === 'rekordbox' ? GRIDS : null);
 	const c = deckTrack(db, id.one)!.candidates;
 	assert(c !== null && c.booth?.source === 'booth' && c.rekordbox.source === 'rekordbox' && c.comparison !== null && typeof c.comparison.diff === 'string', `setting ${src}: both candidates and a comparison`);
 	assert(c !== null && !c.variableTempo && c.rekordbox.bpm === 120, `setting ${src}: one section is not variable tempo`);
 }
-setBpmSource('booth');
+useChoices(null);
 const withBoth = deckTrack(db, id.one)!.candidates;
 saveGridEdit(db, { id: 'f-one', fingerprint: null }, { tempoCenti: 12400, firstBeatMs: 77.5, firstBeatInBar: 3 }, 'edited', 'booth');
 const edited = deckTrack(db, id.one)!;

@@ -1,30 +1,26 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { env, setEnv } from '$lib/server/env';
+import { setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
 import { analysisStatus, kickAnalysisQueue, setAnalysisScope, setQueueMode } from '$lib/server/analysis/queue';
 import { requestAnalysis, type AnalysisTarget } from '$lib/server/analysis/requests';
 import { getDb } from '$lib/server/db';
-import { analysisSourceFrom, setBpmSource, type AnalysisSource } from '$lib/server/library/bpm';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
 
-/** The setting as saved, the one in force (rekordbox only while connected), and whether rekordbox is connected. */
-function sourceState() {
-  const chosen: AnalysisSource = env.BOOTH_ANALYSIS_SOURCE === 'rekordbox' ? 'rekordbox' : 'booth';
-  return { source: chosen, rekordboxConnected: rekordboxXmlPath() !== null };
-}
+/** Whether rekordbox is connected. */
+const rekordboxState = () => ({ rekordboxConnected: rekordboxXmlPath() !== null });
 
-/** GET → the queue's progress plus the Booth/rekordbox setting. */
-export const GET: RequestHandler = () => json({ ...analysisStatus(), ...sourceState() });
+/** GET → the queue's progress, and whether rekordbox is connected. */
+export const GET: RequestHandler = () => json({ ...analysisStatus(), ...rekordboxState() });
 
 /**
- * POST { mode?, batteryOverride?, source?, scope?, analyse? } → saves and applies them.
- * mode: 'normal' | 'fast'; source: 'booth' | 'rekordbox'; scope: 'requested' | 'library';
+ * POST { mode?, batteryOverride?, scope?, analyse? } → saves and applies them.
+ * mode: 'normal' | 'fast'; scope: 'requested' | 'library';
  * analyse: { kind: 'track' | 'release' | 'playlist', id } queues that target's files
  * and answers with `requested: { files, analysed }` as well.
  */
 export const POST: RequestHandler = async ({ request }) => {
-  const body = (await request.json().catch(() => ({}))) as { mode?: unknown; batteryOverride?: unknown; source?: unknown; scope?: unknown; analyse?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { mode?: unknown; batteryOverride?: unknown; scope?: unknown; analyse?: unknown };
   let requested: { files: number; analysed: number } | undefined;
   const a = body.analyse as Partial<AnalysisTarget> | undefined;
   if (a && (a.kind === 'track' || a.kind === 'release' || a.kind === 'playlist') && typeof a.id === 'string') {
@@ -46,10 +42,5 @@ export const POST: RequestHandler = async ({ request }) => {
     }
     setQueueMode(mode, override);
   }
-  if (body.source === 'booth' || body.source === 'rekordbox') {
-    writeSetting('BOOTH_ANALYSIS_SOURCE', body.source);
-    setEnv('BOOTH_ANALYSIS_SOURCE', body.source);
-    setBpmSource(analysisSourceFrom({ BOOTH_ANALYSIS_SOURCE: body.source, REKORDBOX_XML_PATH: rekordboxXmlPath() ?? '' }));
-  }
-  return json({ ...analysisStatus(), ...sourceState(), ...(requested ? { requested } : {}) });
+  return json({ ...analysisStatus(), ...rekordboxState(), ...(requested ? { requested } : {}) });
 };

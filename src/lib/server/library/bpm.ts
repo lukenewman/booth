@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import type { BpmProvider, ResolvedBpm } from '$lib/bpm';
 import { gridEditsFor, playingFiles } from '../grid/edits';
+import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 
 export type { BpmProvider, ResolvedBpm };
 
@@ -34,23 +35,21 @@ const BOOTH_SOURCE = 'booth';
 /** Pseudo-source for Booth's own analysis (file_analysis), presented to the resolver as a facet row. */
 const BOOTH_ANALYSIS_SOURCE = 'booth-analysis';
 
-/** Pseudo-source for your fix to the track's grid, per audio file: above everything, under either setting. */
+/** Pseudo-source for your fix to the track's grid, per audio file: above everything. */
 const GRID_EDIT_SOURCE = 'booth-grid';
-
-/** Whose analysis leads: the library-wide setting (BOO-116). */
-export type AnalysisSource = 'booth' | 'rekordbox';
 
 /**
  * Which opinion wins, best first.
  *
  * Your grid edit first: it's what the deck draws and the stick carries.
  *
- * Booth's beat tracker leads by default (BOO-116): it was within 0.1 BPM of
- * rekordbox on 77% of tracks, won a blind listening test 9–1 where they
- * disagreed, and was right on the XDJ where rekordbox wasn't. rekordbox's
- * numbers have been through a DJ's hands, though, so the setting can put them
- * first for someone who corrected theirs; a track rekordbox never saw still gets
- * Booth's.
+ * Booth's beat tracker leads by default (BOO-116, BOO-146): it was within 0.1
+ * BPM of rekordbox on 77% of tracks, won a blind listening test 9–1 where they
+ * disagreed, and was right on the XDJ where rekordbox wasn't. rekordbox leads
+ * only on a track the last rekordbox import's choices put its grid on (every
+ * analysed track with "Import beat grids", or a track it gave cues with the
+ * cues sub-option), because the tempo shown should be the grid's that plays. A
+ * track rekordbox never saw still gets Booth's.
  *
  * Then the old in-app estimate (a fallback until Booth's analysis reaches a
  * track), then the Music.app tag, then a tap. Tapping is last, deliberately. It
@@ -59,36 +58,16 @@ export type AnalysisSource = 'booth' | 'rekordbox';
  * least consistent; tags are a mix of careful hand-entry and whatever a store
  * stamped on a purchase.
  */
-function precedence(source: AnalysisSource): { provider: BpmProvider; source: string; key: string }[] {
+function precedence(rekordboxLeads: boolean): { provider: BpmProvider; source: string; key: string }[] {
   const booth = { provider: 'booth' as const, source: BOOTH_ANALYSIS_SOURCE, key: BPM_KEY_TAG };
   const rekordbox = { provider: 'rekordbox' as const, source: 'rekordbox', key: BPM_KEY_TAG };
   return [
     { provider: 'edit', source: GRID_EDIT_SOURCE, key: BPM_KEY_TAG },
-    ...(source === 'rekordbox' ? [rekordbox, booth] : [booth, rekordbox]),
+    ...(rekordboxLeads ? [rekordbox, booth] : [booth, rekordbox]),
     { provider: 'analysis', source: 'local', key: BPM_KEY_ANALYZED },
     { provider: 'tag', source: 'local', key: BPM_KEY_TAG },
     { provider: 'tapped', source: BOOTH_SOURCE, key: BPM_KEY_TAG },
   ];
-}
-
-/**
- * The setting as it applies: 'rekordbox' only while rekordbox is connected, so
- * disconnecting it can't leave tracks without a BPM. Pure, so Booth Cloud can
- * import this module; the desktop server passes its settings in.
- */
-export function analysisSourceFrom(settings: { BOOTH_ANALYSIS_SOURCE?: string; REKORDBOX_XML_PATH?: string }): AnalysisSource {
-  return settings.BOOTH_ANALYSIS_SOURCE === 'rekordbox' && settings.REKORDBOX_XML_PATH?.trim() ? 'rekordbox' : 'booth';
-}
-
-let currentSource: AnalysisSource = 'booth';
-
-/** Set by the desktop server at boot and when the setting changes. Booth Cloud leaves the default. */
-export function setBpmSource(source: AnalysisSource): void {
-  currentSource = source;
-}
-
-export function bpmSource(): AnalysisSource {
-  return currentSource;
 }
 
 /**
@@ -116,8 +95,8 @@ function parseBpm(raw: string): number | null {
 }
 
 /** Pick the winning BPM from one track's facet rows. */
-export function resolveBpm(facets: FacetLike[], analysisSource: AnalysisSource = currentSource): ResolvedBpm | null {
-  for (const { provider, source, key } of precedence(analysisSource)) {
+export function resolveBpm(facets: FacetLike[], rekordboxLeads = false): ResolvedBpm | null {
+  for (const { provider, source, key } of precedence(rekordboxLeads)) {
     const hit = facets.find((f) => f.source === source && f.key === key);
     if (!hit) continue;
     const value = parseBpm(hit.value);
@@ -138,7 +117,7 @@ export function resolveBpmForTracks(
   const out = new Map<string, ResolvedBpm>();
   if (trackIds.length === 0) return out;
 
-  const keys = [...new Set(precedence(currentSource).map((p) => p.key))];
+  const keys = [...new Set(precedence(false).map((p) => p.key))];
   const rows = db
     .prepare(
       `SELECT entity_id, source, key, value
@@ -194,8 +173,9 @@ export function resolveBpmForTracks(
   }
   for (const [fileId, e] of gridEditsFor(db, [...files.values()])) for (const t of byFile.get(fileId) ?? []) push(t, GRID_EDIT_SOURCE, e.tempoCenti / 100);
 
+  const leads = rekordboxGridTracks(db, trackIds);
   for (const [trackId, facets] of byTrack) {
-    const resolved = resolveBpm(facets);
+    const resolved = resolveBpm(facets, leads.has(trackId));
     if (resolved) out.set(trackId, resolved);
   }
   return out;

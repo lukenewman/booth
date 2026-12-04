@@ -24,7 +24,7 @@ import { withBeatGrid, withPath, type LocalAnalysis } from '../cdj/anlz';
 import { vbrIndex } from '../cdj/vbr';
 import { withCues, type Cue } from '../cdj/cues';
 import { mp3Frames, seekHint } from '../cdj/mp3';
-import { bpmSource } from '../library/bpm';
+import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import type { PlannedTrack } from './plan';
 
 /** rekordbox's analysis for a file: same name, and a grid ending inside the track (as the spike matched). */
@@ -77,7 +77,7 @@ export function stickCues(db: Database, fileId: string, trackId: string, path: s
  * rewrites the files.
  */
 export function analysisKeyFor(db: Database, fileId: string, trackId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
-	let base = baseAnalysisKey(db, fileId, path, durationMs, rbIndex);
+	let base = baseAnalysisKey(db, fileId, trackId, path, durationMs, rbIndex);
 	if (base !== 'none') {
 		const e = editOf(db, fileId);
 		if (e) base += `:grid:${gridKey(e, shiftOf(db, fileId, path))}`;
@@ -87,8 +87,9 @@ export function analysisKeyFor(db: Database, fileId: string, trackId: string, pa
 	return c.key ? `${base}:${c.key}` : base;
 }
 
-function baseAnalysisKey(db: Database, fileId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
-	if (bpmSource() === 'rekordbox') {
+function baseAnalysisKey(db: Database, fileId: string, trackId: string, path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): string {
+	// rekordbox's own analysis files where its grid is in use for the track (variable tempo included); an empty index means none is.
+	if (rbIndex.size && rekordboxGridTracks(db, [trackId]).has(trackId)) {
 		const rb = rekordboxFor(path, durationMs, rbIndex);
 		if (rb) return `rekordbox:${rb.dir}:${Math.round(statSync(join(rb.dir, 'ANLZ0000.DAT')).mtimeMs)}`;
 	}

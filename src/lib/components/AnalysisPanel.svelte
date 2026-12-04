@@ -1,8 +1,7 @@
 <script lang="ts">
   /**
    * Booth's own analysis of the library (tempo, beat grids, waveforms): how far
-   * it has got, fast mode, and — when rekordbox is connected — whose analysis
-   * leads. Opens from the Analysis card in Your library.
+   * it has got, and fast mode. Opens from the Analysis card in Your library.
    */
   import { onMount } from 'svelte';
   import { analysisDurationLabel } from '$lib/hub';
@@ -21,8 +20,6 @@
     modelError?: string;
     analysed: number;
     library: number;
-    source: 'booth' | 'rekordbox';
-    rekordboxConnected: boolean;
   }
 
   let status = $state<Status | null>(null);
@@ -32,7 +29,7 @@
     status = await fetch('/api/analysis').then((r) => r.json()).catch(() => status);
   }
 
-  async function save(change: Partial<Pick<Status, 'mode' | 'batteryOverride' | 'source' | 'scope'>>) {
+  async function save(change: Partial<Pick<Status, 'mode' | 'batteryOverride' | 'scope'>>) {
     busy = true;
     try {
       status = await fetch('/api/analysis', {
@@ -104,23 +101,6 @@
         Allow on battery{#if status.onBattery && !status.batteryOverride}<span class="muted"> (on battery now: one core)</span>{/if}
       </label>
     {/if}
-
-    {#if status.rekordboxConnected}
-      <fieldset>
-        <legend class="visually-hidden">Whose analysis Booth uses</legend>
-        <label class="check">
-          <input type="radio" name="analysis-source" value="booth" checked={status.source === 'booth'} disabled={busy}
-            onchange={() => save({ source: 'booth' })} />
-          Use Booth’s analysis (recommended)
-        </label>
-        <label class="check">
-          <input type="radio" name="analysis-source" value="rekordbox" checked={status.source === 'rekordbox'} disabled={busy}
-            onchange={() => save({ source: 'rekordbox' })} />
-          Use rekordbox’s where it has analysed a track
-        </label>
-        <p class="note">Decides the BPM Booth shows and what goes on your sticks. Booth keeps analysing either way.</p>
-      </fieldset>
-    {/if}
   {/if}
 </section>
 
@@ -134,10 +114,5 @@
   .problem { color: var(--danger); margin-top: 4px; }
   .check { display: flex; align-items: center; gap: 6px; line-height: 1.8; color: var(--text); cursor: pointer; }
   .check.sub { padding-left: 20px; }
-  fieldset { border: 0; padding: 0; margin: 8px 0 0; }
   input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .visually-hidden {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-  }
 </style>

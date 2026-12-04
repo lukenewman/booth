@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
-import { setBpmSource } from '../src/lib/server/library/bpm';
+import { rekordboxGridTracks, saveImportChoices } from '../src/lib/server/grid/rekordboxChoice';
 import { prepOf, needsPrep, prepSummary } from '../src/lib/deck/prep';
 import { prepForTracks } from '../src/lib/server/deck/prep';
 import { validCues } from '../src/lib/deck/cueEdit';
@@ -59,7 +59,6 @@ db.prepare(`INSERT INTO file_analysis (file_id, version, status, duration_ms, ha
 db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'cues', ?)`)
 	.run(id.rbcues, JSON.stringify([{ start: 1.5, num: 0, name: 'A' }]));
 
-setBpmSource('booth');
 const p = prepForTracks(db, Object.values(id));
 assert(p.get(id.sure)!.noCues && !p.get(id.sure)!.gridUnsure, 'sure grid, no cues');
 assert(p.get(id.unsure)!.gridUnsure, 'unsure grid flagged');
@@ -104,6 +103,23 @@ db.prepare(`UPDATE source_facets SET value = ? WHERE entity_id = ? AND key = 'cu
 	.run(JSON.stringify([{ start: 4, num: 0, name: 'x'.repeat(80) }, { start: 6, num: 9, name: 'far pad' }]), id.nopulse);
 const odd = deckTrack(db, id.nopulse)!;
 assert(odd.cues.length === 1 && odd.cues[0].name.length === 64 && validCues(odd.cues), "rekordbox's long names are cut and pads past H dropped, so the set stays editable");
+
+// gridSource is rekordbox's exactly where the choices cover the track and there's no edit.
+db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.sure, JSON.stringify([{ start: 0.1, bpm: 120, beat: 1 }]));
+db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'grid', ?)`).run(id.unsure, JSON.stringify([{ start: 0.1, bpm: 120, beat: 1 }]));
+const srcOf = (t: string) => deckTrack(db, t)!.grid?.source;
+assert(srcOf(id.sure) === 'booth', 'no choices: Booth grid in the deck');
+assert(!prepForTracks(db, [id.sure]).get(id.sure)!.gridUnsure, 'no choices: prep reads Booth');
+saveImportChoices(db, { grids: true, cues: true, cuesGrid: true });
+const covered = rekordboxGridTracks(db, Object.values(id));
+assert(covered.has(id.sure) && covered.has(id.unsure) && !covered.has(id.pending), 'grids on: tracks with a rekordbox grid are covered');
+db.prepare(`UPDATE file_analysis SET grid_confidence = 0.2 WHERE file_id = 'f-sure'`).run();
+assert(!prepForTracks(db, [id.sure]).get(id.sure)!.gridUnsure && srcOf(id.sure) === 'rekordbox', "covered, no edit: rekordbox's grid, so never unsure");
+assert(!prepForTracks(db, [id.unsure]).get(id.unsure)!.gridUnsure, 'covered with a confirmed edit: still not unsure (edit)');
+saveImportChoices(db, { grids: false, cues: true, cuesGrid: true });
+assert(prepForTracks(db, [id.sure]).get(id.sure)!.gridUnsure, "cues + sub-option, track without rekordbox cues: Booth's unsure grid");
+db.prepare(`UPDATE file_analysis SET grid_confidence = 0.9 WHERE file_id = 'f-sure'`).run();
+db.exec('DELETE FROM rekordbox_choice');
 
 // Rows and the deck agree.
 const rows = getTracksByIds(db, Object.values(id));

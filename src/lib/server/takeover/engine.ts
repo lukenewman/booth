@@ -124,8 +124,9 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     : file.copy_of ? parsed(file.originalTags)?.comment || undefined
     : file.ownership === 'booth' ? parsed(file.tags)?.booth?.ORIGINAL_COMMENT || undefined
     : parsed(file.tags)?.comment || undefined;
-  // The tempo Booth shows (your grid, then the analysis setting's order, then
-  // the tag, then a tap): the file says what Booth says.
+  // The tempo Booth shows (your grid, then Booth's analysis or rekordbox's as the
+  // last import's choices put them for this track,
+  // then the tag, then a tap): the file says what Booth says.
   const shown = resolveBpmForTracks(db, [trackId]).get(trackId) ?? null;
   // Your grid edit and Booth's cues for the audio the track plays.
   const playing = playingFile(db, trackId);

@@ -1,12 +1,12 @@
 /**
  * Readiness for tracks, through the file each plays: its grid edit, Booth's
- * analysis (status, grid, confidence), rekordbox's grid (by the analysis setting)
+ * analysis (status, grid, confidence), rekordbox's grid (where the import choices cover the track)
  * and cues, Booth's cue set and the ready mark. Pure SQL so track rows on Booth
  * Cloud can carry it; every table read is guarded for older snapshots.
  */
 import type { Database } from 'bun:sqlite';
 import { prepOf, type Prep } from '$lib/deck/prep';
-import { bpmSource } from '../library/bpm';
+import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { gridEditsFor, playingFiles } from '../grid/edits';
 import { boothCuesFor, rekordboxCuesFor } from '../grid/cues';
 import { readyMarksFor } from '../grid/ready';
@@ -32,13 +32,7 @@ export function prepForTracks(db: Database, trackIds: string[]): Map<string, Pre
 	} catch {
 		/* no analysis table: everything reads as analysing */
 	}
-	const rbGrid = new Set<string>();
-	if (bpmSource() === 'rekordbox') {
-		const tids = [...files.keys()];
-		for (const r of db.prepare(`SELECT entity_id, value FROM source_facets WHERE entity_kind = 'track' AND source = 'rekordbox' AND key = 'grid' AND entity_id IN (${marks(tids.length)})`).all(...tids) as { entity_id: string; value: string }[]) {
-			try { if ((JSON.parse(r.value) as unknown[]).length) rbGrid.add(r.entity_id); } catch { /* none */ }
-		}
-	}
+	const rbGrid = rekordboxGridTracks(db, [...files.keys()]);
 
 	for (const [trackId, f] of files) {
 		const a = analysis.get(f.id);

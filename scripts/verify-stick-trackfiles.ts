@@ -107,7 +107,7 @@ assert(analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb) === 'booth:1:
 	const { createHash } = await import('node:crypto');
 	const { saveBoothCues, clearBoothCues } = await import('../src/lib/server/grid/cues');
 	const { stickCues } = await import('../src/lib/server/stick/trackFiles');
-	const { setBpmSource } = await import('../src/lib/server/library/bpm');
+	const { saveImportChoices } = await import('../src/lib/server/grid/rekordboxChoice');
 	const rbCues = cues.slice(0, 1);
 	const rbKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rb);
 	const oldHash = createHash('sha1').update(JSON.stringify(rbCues)).digest('hex').slice(0, 12);
@@ -147,12 +147,17 @@ assert(analysisKeyFor(db, 'f9', 't9', '/nowhere/x.mp3', 20000, rb) === 'booth:1:
 	writeFileSync(join(rbDir, 'ANLZ0000.DAT'), files.dat);
 	writeFileSync(join(rbDir, 'ANLZ0000.EXT'), files.ext);
 	const rbIndex = new Map([['tone.mp3', [{ dir: rbDir, path: '?/tone.mp3', grid: readBeatGrid(files.dat) }]]]);
-	setBpmSource('rekordbox');
+	// Not covered (no choices saved): Booth's analysis even with rekordbox's files indexed.
+	db.prepare(`INSERT OR REPLACE INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', 't1', 'rekordbox', 'grid', ?)`).run(JSON.stringify([{ start: 0.2, bpm: 124, beat: 1 }]));
+	assert(analysisKeyFor(db, 'f1', 't1', mp3, 20000, rbIndex).startsWith('booth'), "no choices saved: Booth's analysis");
+	saveImportChoices(db, { grids: false, cues: true, cuesGrid: false });
+	assert(analysisKeyFor(db, 'f1', 't1', mp3, 20000, rbIndex).startsWith('booth'), "cues without the sub-option: Booth's analysis");
+	saveImportChoices(db, { grids: true, cues: true, cuesGrid: true });
 	const rbEditKey = analysisKeyFor(db, 'f1', 't1', mp3, 20000, rbIndex);
 	assert(rbEditKey.startsWith('rekordbox:') && rbEditKey.includes(':grid:'), `rekordbox analysis with an edit: key carries both (${rbEditKey})`);
 	const rbFiles = analysisFiles(db, { ...(planned as object), analysisKey: rbEditKey } as never, copied, rbIndex)!;
 	const rbBeats = readBeatGrid(rbFiles.dat)!.beats;
 	assert(rbBeats[0].tempoCenti === 12400 && Math.abs(rbBeats[0].timeMs - (200 + 30 + 19.6)) <= 1, `rekordbox's copied files carry the edit plus the shift (${rbBeats[0].timeMs})`);
-	setBpmSource('booth');
+	db.exec('DELETE FROM rekordbox_choice');
 }
 if (failures) process.exit(1);

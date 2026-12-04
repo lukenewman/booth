@@ -23,7 +23,7 @@ import {
 	playlistEntryRow, playlistTreeRow, rawRow, trackRow, type RowBuilder, type TrackRow,
 } from '../cdj/pdb';
 import { contentFingerprint, historyEntryRow, readHistory } from '../cdj/pdbRead';
-import { bpmSource } from '../library/bpm';
+import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
 import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack } from './record';
@@ -161,7 +161,8 @@ interface Prepared {
 /** What should be on the stick and how to get there, without writing anything. */
 function prepare(db: Database, root: string, sel: StickSelection, record: StickRecord | null, freeBytes: (root: string) => number): Prepared {
 	const desired = desiredState(db, sel);
-	const rbIndex: Map<string, LocalAnalysis[]> = bpmSource() === 'rekordbox' ? indexLocalAnalysis() : new Map();
+	// rekordbox's local analysis is only read when its grid is in use for at least one track going out.
+	const rbIndex: Map<string, LocalAnalysis[]> = rekordboxGridTracks(db, [...new Set([...desired.tracks.values()].map((d) => d.trackId))]).size ? indexLocalAnalysis() : new Map();
 	const plan = planSync(record, desired, {
 		analysisKeyFor: (fileId) => {
 			const d = desired.tracks.get(fileId)!;
