@@ -3,7 +3,9 @@
    * Compare mode's strip: Booth's and rekordbox's tempos, how their grids differ,
    * which one the click follows, and a button to use either as your confirmed grid.
    * Only drawn when the track has a rekordbox grid (the deck hides it otherwise).
+   * Dev builds add a row for judging whose grid is right (BOO-211); `dev` is compile-time, so builds drop it.
    */
+  import { dev } from '$app/environment';
   import { deck } from '$lib/stores/deck.svelte';
   import type { DeckGrid } from '$lib/deck/types';
   import type { GridComparison } from '$lib/deck/compareGrids';
@@ -62,6 +64,36 @@
   });
   $effect(() => () => { deck.click = false; });
 
+  // Dev only: the saved verdict for this track, and the buttons that set it.
+  type Verdict = 'booth' | 'rekordbox' | 'both_wrong' | 'cant_tell';
+  const VERDICTS: { value: Verdict; label: string }[] = [
+    { value: 'booth', label: 'Booth right' },
+    { value: 'rekordbox', label: 'rekordbox right' },
+    { value: 'both_wrong', label: 'Both wrong' },
+    { value: 'cant_tell', label: "Can't tell" },
+  ];
+  let verdict = $state<Verdict | null>(null);
+  let verdictNote = $state('');
+  $effect(() => {
+    const id = t?.trackId;
+    verdict = null;
+    verdictNote = '';
+    if (!dev || !id || !c) return;
+    void fetch(`/api/dev/grid-verdicts?track=${encodeURIComponent(id)}`).then((r) => r.json()).then((b) => { if (t?.trackId === id) verdict = b.verdict; });
+  });
+  async function judge(v: Verdict) {
+    const id = t?.trackId;
+    if (!id) return;
+    const res = await fetch('/api/dev/grid-verdicts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trackId: id, verdict: v }) });
+    if (res.ok) verdict = v;
+    else verdictNote = 'Not saved: no comparison for this track';
+  }
+  async function nextTrack() {
+    const { trackId } = await fetch('/api/dev/grid-verdicts?next=1').then((r) => r.json());
+    if (trackId) void player.loadById(trackId);
+    else verdictNote = 'No disagreeing track left to judge';
+  }
+
   const HEAR: { value: typeof deck.hear; label: string }[] = [
     { value: 'shown', label: 'Shown' },
     { value: 'booth', label: "Booth's" },
@@ -93,6 +125,16 @@
         title="Use rekordbox's grid and mark it confirmed">Use rekordbox's</button>
     </span>
   </div>
+  {#if dev}
+    <div class="compare verdicts" role="group" aria-label="Whose grid is right (dev)">
+      <span class="label">Whose grid is right?</span>
+      {#each VERDICTS as v (v.value)}
+        <button type="button" class:on={verdict === v.value} aria-pressed={verdict === v.value} onclick={() => judge(v.value)}>{v.label}</button>
+      {/each}
+      <button type="button" onclick={nextTrack}>Next disagreeing track</button>
+      {#if verdictNote}<span class="label">{verdictNote}</span>{/if}
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -105,6 +147,7 @@
     color: var(--text-muted);
     white-space: nowrap;
   }
+  .verdicts { gap: 4px; margin-top: 4px; }
   .tempos { font-family: var(--font-mono); }
   .who::before {
     content: '';

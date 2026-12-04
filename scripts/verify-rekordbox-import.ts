@@ -18,6 +18,7 @@ import { boothCandidate } from '../src/lib/server/deck/deckData';
 import { clearRekordboxFacts, lastRekordboxImport } from '../src/lib/server/library/rekordbox';
 import { previewRekordboxImport, runRekordboxImport } from '../src/lib/server/library/rekordboxImport';
 import { playingFile } from '../src/lib/server/grid/edits';
+import { nextDisagreeing, saveVerdict, tally, verdictFor } from '../src/lib/server/grid/verdicts';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -358,6 +359,51 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	p = previewRekordboxImport(idb, xmlPath);
 	assert(p.saved && JSON.stringify(p.choices) === JSON.stringify(DEFAULT_CHOICES), 'reconnect: last choices prefill');
 	assert(p.cueSets.added === 2 && n(`SELECT COUNT(*) n FROM grid_compare`) === 0 && sets() === 0, `reconnect: every cued track counts again, no stale rows (${JSON.stringify(p.cueSets)})`);
+}
+
+// ---- Task 7: dev-only grid accuracy check ----
+{
+	const vdb = new Database(':memory:');
+	runMigrations(vdb);
+	const kinds: [string, string][] = [['t1', 'tempo'], ['t2', 'tempo'], ['o1', 'offset'], ['b1', 'bar1'], ['a1', 'agree']];
+	collate(vdb, 'local', {
+		releases: [{ externalId: 'alb', title: 'Album', artist: 'Artist', year: 2020 }],
+		tracks: kinds.map(([k], i) => ({ externalId: `f-${k}`, title: k, artist: 'Artist', album: 'Album', position: String(i + 1), filePath: `/nowhere/${k}.mp3`, releaseExternalId: 'alb' })),
+	});
+	for (const [k] of kinds) vdb.prepare(`INSERT INTO audio_file (id, path) VALUES (?, ?)`).run(`f-${k}`, `/nowhere/${k}.mp3`);
+	const tid = Object.fromEntries((vdb.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+	for (const [k, diff] of kinds) {
+		vdb.prepare(`INSERT INTO grid_compare (track_id, file_id, analysed_at, rekordbox_key, diff, aligned, booth_bpm, rekordbox_bpm, has_cues) VALUES (?, ?, 'x', 'k', ?, 0.5, 120, 121, 0)`).run(tid[k], `f-${k}`, diff);
+	}
+	assert(verdictFor(vdb, tid.t1) === null, 'no verdict yet');
+	saveVerdict(vdb, tid.t1, 'booth');
+	const row = vdb.prepare(`SELECT file_id, diff, verdict FROM grid_verdict WHERE track_id = ?`).get(tid.t1) as { file_id: string; diff: string; verdict: string };
+	assert(verdictFor(vdb, tid.t1) === 'booth' && row.file_id === 'f-t1' && row.diff === 'tempo', `verdict saved with file and diff (${JSON.stringify(row)})`);
+	saveVerdict(vdb, tid.t1, 'rekordbox');
+	assert(verdictFor(vdb, tid.t1) === 'rekordbox', 'saving again replaces');
+	let bad = false;
+	try { saveVerdict(vdb, tid.t1, 'maybe' as never); } catch { bad = true; }
+	assert(bad, 'an unknown verdict is refused');
+
+	// Only tempo has verdicts: the next pick is another kind, never agree, never judged.
+	for (let i = 0; i < 20; i++) {
+		const next = nextDisagreeing(vdb, () => i / 20);
+		assert(next !== null && next !== tid.a1 && next !== tid.t1 && next !== tid.t2, `pick ${i}: another kind (${next})`);
+	}
+	assert(nextDisagreeing(vdb, () => 0) === tid.b1, 'ties between kinds go by name (bar1 before offset)');
+	saveVerdict(vdb, tid.b1, 'both_wrong');
+	saveVerdict(vdb, tid.o1, 'cant_tell');
+	assert(nextDisagreeing(vdb) === tid.t2, 'the only unjudged disagreeing track');
+	saveVerdict(vdb, tid.t2, 'booth');
+	assert(nextDisagreeing(vdb) === null, 'nothing left');
+
+	const tl = tally(vdb);
+	const tempo = tl.find((r) => r.diff === 'tempo')!;
+	assert(tempo.booth === 1 && tempo.rekordbox === 1 && tempo.remaining === 0, `tally per kind (${JSON.stringify(tempo)})`);
+	assert(tl.find((r) => r.diff === 'bar1')!.both_wrong === 1 && tl.find((r) => r.diff === 'offset')!.cant_tell === 1, 'tally counts each verdict');
+	assert(!tl.some((r) => r.diff === 'agree'), 'agree is not tallied');
+	vdb.prepare(`INSERT INTO grid_compare (track_id, file_id, analysed_at, rekordbox_key, diff, aligned, booth_bpm, rekordbox_bpm, has_cues) VALUES ('tx', 'f-x', 'x', 'k', 'drift', 0.5, 120, 121, 0)`).run();
+	assert(tally(vdb).find((r) => r.diff === 'drift')!.remaining === 1, 'remaining counts unjudged rows');
 }
 
 if (failures) {
