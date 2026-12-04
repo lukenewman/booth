@@ -157,6 +157,19 @@ try {
   const mc2 = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n3, size: total, uploadId, parts } });
   assert(mc2.status === 200 && mc2.data.ok && recordCount() === 2, 'a retried multipart complete is ok, one record');
 
+  // Abort: ends the upload in storage and on record; an unknown one is fine.
+  const nAb = name('a', 'e');
+  const ab = await call('POST', '/backup/upload', { token: mac, json: { name: nAb, size: total } });
+  const abId = ab.data.uploadId as string;
+  assert(typeof abId === 'string' && fake.uploads.has(abId), 'an upload to abort');
+  const abr = await call('POST', '/backup/upload/abort', { token: mac, json: { name: nAb, uploadId: abId } });
+  assert(abr.status === 200 && abr.data.ok, `abort: ${abr.status}`);
+  assert(!fake.uploads.has(abId), 'the part upload is gone from storage');
+  const abs = await call('POST', '/backup/upload/status', { token: mac, json: { name: nAb, uploadId: abId } });
+  assert(abs.status === 404 && abs.data.error === 'unknown_upload', 'and from the records');
+  const abu = await call('POST', '/backup/upload/abort', { token: mac, json: { name: nAb, uploadId: 'nope' } });
+  assert(abu.status === 200 && abu.data.ok, 'aborting an unknown upload is ok');
+
   // Download links.
   const dl = await call('POST', '/backup/download', { token: mac, json: { names: [n1, name('a', '8')] } });
   assert(dl.status === 200 && Object.keys(dl.data.urls).length === 1 && dl.data.urls[n1], 'download links only for held names');
@@ -277,6 +290,7 @@ try {
     ['PUT', '/snapshot', undefined], ['POST', '/edits', { entries: [] }], ['POST', '/edits/ack', { through: 0 }], ['POST', '/pair', {}],
     ['POST', '/backup/upload', { name: name('a', '4'), size: 10 }], ['POST', '/backup/used/start', {}], ['POST', '/backup/audit', {}],
     ['POST', '/backup/off', {}], ['PUT', '/recovery', { codes: proofs }], ['POST', '/recovery/key', { proof: proofs[1].proof }],
+    ['POST', '/backup/upload/abort', { name: name('a', '4'), uploadId: 'x' }],
   ] as [string, string, unknown][]) {
     const r = await call(method, path, { token: newMac, json });
     assert(r.status === 409 && r.data.error === 'detached', `detached ${method} ${path} → 409: ${r.status}`);

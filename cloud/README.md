@@ -165,6 +165,7 @@ Cloud backup, under `/api/cloud/v1/backup/`, Mac only (`cloud/backupRoutes.ts`).
 | `POST /upload/parts` `{ name, uploadId, parts }` | → `{ urls: { [part]: url }, expiresAt }`, up to 32 parts at a time; ask again for a link that expired |
 | `POST /upload/status` `{ name, uploadId }` | → `{ parts: [{ part, etag, size }] }` (what's already up, to resume); 404 `unknown_upload` |
 | `POST /upload/complete` `{ name, size, uploadId?, parts? }` | → `{ ok }`; the only way an object gets a record. The cloud checks the stored size: 409 `size_mismatch` (and deletes it), 409 `missing`. Completing again is fine, even after B2 completed it and the answer was lost; a different size for a held object is 409 and leaves it alone. After a snapshot, only the newest 10 are kept, with their logs |
+| `POST /upload/abort` `{ name, uploadId }` | → `{ ok }`; aborts the part upload in storage and ends its record (the file changed mid-upload, or a resume must start over). An unknown or already-ended upload is `{ ok }` too. Not open to a detached Mac |
 | `POST /download` `{ names }` | → `{ urls, expiresAt }` for the held ones |
 | `POST /used/start` · `/used/add` `{ listId, names ≤ 5000 }` · `/used/finish` `{ listId }` | the names the library uses, in pages; `finish` → `{ nowUnused, backInUse }`: audio, tag, whole and file objects not listed start a 90-day clock, listed ones lose it. An unfinished list changes nothing |
 | `GET /snapshots` | → `{ snapshots: [{ name, size, uploadedAt, logs }] }`, newest first |

@@ -179,6 +179,15 @@ export function backupRoutes(deps: {
         return json(200, { parts: await s.listParts(up.name, b.uploadId) });
       }
       case '/backup/upload/complete': return complete(b, s);
+      case '/backup/upload/abort': {
+        // The Mac gives up on a part upload (the file changed, or a resume must start over).
+        if (!isName(b.name) || typeof b.uploadId !== 'string') return bad('name and uploadId required');
+        const up = store.upload(b.uploadId);
+        if (!up || up.name !== b.name) return json(200, { ok: true });
+        await s.abortMultipart(up.name, b.uploadId);
+        store.endUpload(b.uploadId);
+        return json(200, { ok: true });
+      }
       case '/backup/download': {
         if (!isNames(b.names, MAX_NAMES)) return bad('names: up to 1,000 object names');
         const urls: Record<string, string> = {};
