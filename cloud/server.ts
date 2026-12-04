@@ -372,7 +372,7 @@ export function createCloud(opts: {
       return r.ok ? json(200, { token: r.token, recoveryCodes: r.recoveryCodes }) : json(r.status, { error: r.error });
     }
     if (path === '/api/cloud/v1/recover') {
-      const r = store.recover(str(b?.code, ''), deviceName(b?.deviceName, 'Mac'), now());
+      const r = store.recover({ code: str(b?.code, '') }, deviceName(b?.deviceName, 'Mac'), now());
       return r ? json(200, r) : json(403, { error: 'that recovery code is not valid' });
     }
     if (path === LOGIN_OPTIONS || path === LOGIN_VERIFY) return passkeyLogin(req, url, b);

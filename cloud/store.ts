@@ -64,24 +64,47 @@ CREATE TABLE IF NOT EXISTS passkey (
   id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES device(id), public_key BLOB NOT NULL,
   counter INTEGER NOT NULL, transports TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS backup_object (name TEXT PRIMARY KEY, size INTEGER NOT NULL, uploaded_at TEXT NOT NULL, unused_since TEXT);
+CREATE TABLE IF NOT EXISTS backup_upload (upload_id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, started_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS backup_used_list (list_id TEXT PRIMARY KEY, started_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS backup_used (list_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (list_id, name));
 `;
+
+/** Columns added after the first release, added to an existing cloud.db on open. */
+const ADDED_COLUMNS: [table: string, column: string, decl: string][] = [
+  ['recovery_code', 'key_copy', 'TEXT'],
+  ['device', 'detached', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+/** Objects the used-list covers; snapshots (`db/`) and logs (`log/`) are kept by retention instead. */
+const LISTED_KINDS = `substr(name, 1, 2) IN ('a/', 't/', 'w/', 'f/')`;
+
+export interface BackupState { on: boolean; keyCheck: string | null; offSince: string | null }
 
 export function openStore(path: string) {
   const db = new Database(path, { create: true });
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+  for (const [table, column, decl] of ADDED_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+  }
 
   const iso = (d: Date) => d.toISOString();
   const deviceRow = (r: { id: string; kind: DeviceKind; name: string; created_at: string; last_seen_at: string | null }): Device =>
     ({ id: r.id, kind: r.kind, name: r.name, createdAt: r.created_at, lastSeenAt: r.last_seen_at });
 
-  function addDevice(kind: DeviceKind, name: string, now: Date): { token: string; device: Device } {
+  function addDevice(kind: DeviceKind, name: string, now: Date, detached = false): { token: string; device: Device } {
     const id = ulid();
     const token = randomToken();
-    db.prepare(`INSERT INTO device (id, kind, name, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)`).run(id, kind, name.slice(0, MAX_DEVICE_NAME), iso(now), iso(now));
+    db.prepare(`INSERT INTO device (id, kind, name, created_at, last_seen_at, detached) VALUES (?, ?, ?, ?, ?, ?)`).run(id, kind, name.slice(0, MAX_DEVICE_NAME), iso(now), iso(now), detached ? 1 : 0);
     db.prepare(`INSERT INTO device_token (token_hash, device_id) VALUES (?, ?)`).run(hash(token), id);
     return { token, device: { id, kind, name: name.slice(0, MAX_DEVICE_NAME), createdAt: iso(now), lastSeenAt: iso(now) } };
+  }
+
+  function writeBackupState(st: BackupState): void {
+    db.prepare(`INSERT INTO state (key, value) VALUES ('backup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(st));
   }
 
   return {
@@ -129,14 +152,186 @@ export function openStore(path: string) {
       })();
     },
 
-    recover(code: string, deviceName: string, now = new Date()): { token: string } | null {
+    /**
+     * Sign a new desktop in with a recovery code: the cloud's own `code`, or the `proof` a
+     * Mac-made code stretches to (hashed as given). The device starts detached: read-only
+     * towards the cloud until it claims the desktop. `keyCopy` is null for the cloud's codes.
+     */
+    recover(input: { code?: string; proof?: string }, deviceName: string, now = new Date()): { token: string; keyCopy: string | null } | null {
+      const h = input.code ? hash(normaliseCode(input.code)) : input.proof ? hash(input.proof) : null;
+      if (!h) return null;
       return db.transaction(() => {
-        const h = hash(normaliseCode(code));
-        const r = db.prepare(`SELECT used_at FROM recovery_code WHERE code_hash = ?`).get(h) as { used_at: string | null } | null;
+        const r = db.prepare(`SELECT used_at, key_copy FROM recovery_code WHERE code_hash = ?`).get(h) as { used_at: string | null; key_copy: string | null } | null;
         if (!r || r.used_at) return null;
         db.prepare(`UPDATE recovery_code SET used_at = ? WHERE code_hash = ?`).run(iso(now), h);
-        return { token: addDevice('desktop', deviceName, now).token };
+        return { token: addDevice('desktop', deviceName, now, true).token, keyCopy: r.key_copy };
       })();
+    },
+
+    /** Replace every recovery code with the Mac's: the hash of each proof and its locked key copy. */
+    replaceRecoveryCodes(codes: { proof: string; keyCopy: string }[]): void {
+      db.transaction(() => {
+        db.prepare(`DELETE FROM recovery_code`).run();
+        const ins = db.prepare(`INSERT INTO recovery_code (code_hash, key_copy) VALUES (?, ?)`);
+        for (const c of codes) ins.run(hash(c.proof), c.keyCopy);
+      })();
+    },
+
+    recoveryLeft(): { left: number; withKey: number } {
+      return db.prepare(`SELECT COUNT(*) AS left, COUNT(key_copy) AS withKey FROM recovery_code WHERE used_at IS NULL`).get() as { left: number; withKey: number };
+    },
+
+    /** An attached Mac that lost its Keychain spends a code for its key copy; null when unknown, used or without one. */
+    spendForKey(proof: string, now = new Date()): string | null {
+      const h = hash(proof);
+      return db.transaction(() => {
+        const r = db.prepare(`SELECT key_copy FROM recovery_code WHERE code_hash = ? AND used_at IS NULL AND key_copy IS NOT NULL`).get(h) as { key_copy: string } | null;
+        if (!r) return null;
+        db.prepare(`UPDATE recovery_code SET used_at = ? WHERE code_hash = ?`).run(iso(now), h);
+        return r.key_copy;
+      })();
+    },
+
+    isDetached(deviceId: string): boolean {
+      return !!(db.prepare(`SELECT detached FROM device WHERE id = ?`).get(deviceId) as { detached: number } | null)?.detached;
+    },
+
+    /** "This is my Mac now": sign every other desktop out, attach this one. Returns the ids signed out. */
+    claimDesktop(deviceId: string, now = new Date()): string[] {
+      return db.transaction(() => {
+        const others = (db.prepare(`SELECT id FROM device WHERE kind = 'desktop' AND revoked_at IS NULL AND id != ?`).all(deviceId) as { id: string }[]).map((r) => r.id);
+        for (const id of others) {
+          db.prepare(`UPDATE device SET revoked_at = ? WHERE id = ?`).run(iso(now), id);
+          db.prepare(`DELETE FROM passkey WHERE device_id = ?`).run(id);
+        }
+        db.prepare(`UPDATE device SET detached = 0 WHERE id = ?`).run(deviceId);
+        return others;
+      })();
+    },
+
+    // ---- Cloud backup: object records, upload sessions, used-lists, state ----
+
+    heldObjects(names: string[]): string[] {
+      if (names.length === 0) return [];
+      return (db.prepare(`SELECT name FROM backup_object WHERE name IN (SELECT value FROM json_each(?))`).all(JSON.stringify(names)) as { name: string }[]).map((r) => r.name);
+    },
+
+    /** Record (or re-record) a completed upload; it's in use again. */
+    recordObject(name: string, size: number, now = new Date()): void {
+      db.prepare(`INSERT INTO backup_object (name, size, uploaded_at, unused_since) VALUES (?, ?, ?, NULL)
+        ON CONFLICT(name) DO UPDATE SET size = excluded.size, uploaded_at = excluded.uploaded_at, unused_since = NULL`).run(name, size, iso(now));
+    },
+
+    dropObject(name: string): void {
+      db.prepare(`DELETE FROM backup_object WHERE name = ?`).run(name);
+    },
+
+    objectsUnusedBefore(cutoff: Date): string[] {
+      return (db.prepare(`SELECT name FROM backup_object WHERE unused_since IS NOT NULL AND unused_since < ? ORDER BY name`).all(iso(cutoff)) as { name: string }[]).map((r) => r.name);
+    },
+
+    allObjects(): { name: string; size: number }[] {
+      return db.prepare(`SELECT name, size FROM backup_object ORDER BY name`).all() as { name: string; size: number }[];
+    },
+
+    objectRecords(prefix: string): { name: string; size: number; uploadedAt: string }[] {
+      return db.prepare(`SELECT name, size, uploaded_at AS uploadedAt FROM backup_object WHERE substr(name, 1, ?) = ? ORDER BY name DESC`).all(prefix.length, prefix) as { name: string; size: number; uploadedAt: string }[];
+    },
+
+    /** Snapshot names past the newest `keep` (ULIDs sort by time), oldest first. */
+    snapshotsBeyond(keep: number): string[] {
+      return (db.prepare(`SELECT name FROM backup_object WHERE substr(name, 1, 3) = 'db/' ORDER BY name DESC LIMIT -1 OFFSET ?`).all(keep) as { name: string }[])
+        .map((r) => r.name).reverse();
+    },
+
+    startUpload(uploadId: string, name: string, size: number, now = new Date()): void {
+      db.prepare(`INSERT OR REPLACE INTO backup_upload (upload_id, name, size, started_at) VALUES (?, ?, ?, ?)`).run(uploadId, name, size, iso(now));
+    },
+
+    upload(uploadId: string): { name: string; size: number } | null {
+      return db.prepare(`SELECT name, size FROM backup_upload WHERE upload_id = ?`).get(uploadId) as { name: string; size: number } | null;
+    },
+
+    endUpload(uploadId: string): void {
+      db.prepare(`DELETE FROM backup_upload WHERE upload_id = ?`).run(uploadId);
+    },
+
+    uploadsStartedBefore(cutoff: Date): string[] {
+      return (db.prepare(`SELECT upload_id FROM backup_upload WHERE started_at < ?`).all(iso(cutoff)) as { upload_id: string }[]).map((r) => r.upload_id);
+    },
+
+    startUsedList(now = new Date()): string {
+      const id = ulid();
+      db.prepare(`INSERT INTO backup_used_list (list_id, started_at) VALUES (?, ?)`).run(id, iso(now));
+      return id;
+    },
+
+    /** False for an unknown (or finished, or dropped) list. */
+    addUsed(listId: string, names: string[]): boolean {
+      return db.transaction(() => {
+        if (!db.prepare(`SELECT 1 FROM backup_used_list WHERE list_id = ?`).get(listId)) return false;
+        const ins = db.prepare(`INSERT OR IGNORE INTO backup_used (list_id, name) VALUES (?, ?)`);
+        for (const n of names) ins.run(listId, n);
+        return true;
+      })();
+    },
+
+    /**
+     * The list is complete: start the clock on every audio, tag, whole and file object it
+     * leaves out, and stop it on those it names. The list is then dropped. Null when unknown.
+     */
+    finishUsedList(listId: string, now = new Date()): { nowUnused: number; backInUse: number } | null {
+      return db.transaction(() => {
+        if (!db.prepare(`SELECT 1 FROM backup_used_list WHERE list_id = ?`).get(listId)) return null;
+        const nowUnused = db.prepare(`UPDATE backup_object SET unused_since = ? WHERE unused_since IS NULL AND ${LISTED_KINDS}
+          AND name NOT IN (SELECT name FROM backup_used WHERE list_id = ?)`).run(iso(now), listId).changes;
+        const backInUse = db.prepare(`UPDATE backup_object SET unused_since = NULL WHERE unused_since IS NOT NULL AND ${LISTED_KINDS}
+          AND name IN (SELECT name FROM backup_used WHERE list_id = ?)`).run(listId).changes;
+        db.prepare(`DELETE FROM backup_used WHERE list_id = ?`).run(listId);
+        db.prepare(`DELETE FROM backup_used_list WHERE list_id = ?`).run(listId);
+        return { nowUnused, backInUse };
+      })();
+    },
+
+    /** Drop lists started before `cutoff` that were never finished. */
+    dropUsedListsBefore(cutoff: Date): number {
+      return db.transaction(() => {
+        const ids = (db.prepare(`SELECT list_id FROM backup_used_list WHERE started_at < ?`).all(iso(cutoff)) as { list_id: string }[]).map((r) => r.list_id);
+        for (const id of ids) {
+          db.prepare(`DELETE FROM backup_used WHERE list_id = ?`).run(id);
+          db.prepare(`DELETE FROM backup_used_list WHERE list_id = ?`).run(id);
+        }
+        return ids.length;
+      })();
+    },
+
+    backupState(): BackupState {
+      const r = db.prepare(`SELECT value FROM state WHERE key = 'backup'`).get() as { value: string } | null;
+      return r ? (JSON.parse(r.value) as BackupState) : { on: false, keyCheck: null, offSince: null };
+    },
+
+    /**
+     * Backup on, under this key. Snapshots and logs lose their clocks (retention keeps them
+     * while backup is on); other objects keep theirs until the next used-list.
+     */
+    setBackupOn(keyCheck: string): void {
+      db.transaction(() => {
+        writeBackupState({ on: true, keyCheck, offSince: null });
+        db.prepare(`UPDATE backup_object SET unused_since = NULL WHERE unused_since IS NOT NULL AND NOT (${LISTED_KINDS})`).run();
+      })();
+    },
+
+    /** Backup off: everything stays, and every object without a clock starts one. */
+    setBackupOff(now = new Date()): void {
+      db.transaction(() => {
+        const st = this.backupState();
+        writeBackupState({ on: false, keyCheck: st.keyCheck, offSince: st.on || !st.offSince ? iso(now) : st.offSince });
+        db.prepare(`UPDATE backup_object SET unused_since = ? WHERE unused_since IS NULL`).run(iso(now));
+      })();
+    },
+
+    clearKeyCheck(): void {
+      writeBackupState({ ...this.backupState(), keyCheck: null });
     },
 
     listDevices(): Device[] {

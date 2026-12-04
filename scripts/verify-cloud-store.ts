@@ -64,9 +64,9 @@ assert(store.authenticate(s.token, new Date('2030-01-01T00:00:00Z')) !== null, '
 assert(store.revokeDevice(desktop!.id), 'revoke');
 assert(store.authenticate(s.token) === null, 'revoked token fails');
 const grouped = s.recoveryCodes[0].toLowerCase().replace(/(.{4})/g, '$1-').slice(0, -1);
-const rec = store.recover(grouped, 'New Mac');
+const rec = store.recover({ code: grouped }, 'New Mac');
 assert(rec && store.authenticate(rec.token)?.kind === 'desktop', 'recovery code makes a new desktop');
-assert(store.recover(s.recoveryCodes[0], 'Again') === null, 'recovery code works once');
+assert(store.recover({ code: s.recoveryCodes[0] }, 'Again') === null, 'recovery code works once');
 
 const a = store.appendEdit({ at: '2026-11-18T10:00:00.000Z', origin: 'phone', body: { type: 'track.star', trackId: 'T', starred: true }, deviceId: claimed.device.id });
 const b = store.appendEdit({ at: '2026-11-18T10:00:01.000Z', origin: 'phone', body: { type: 'track.note', trackId: 'T', note: 'x' }, deviceId: claimed.device.id });
