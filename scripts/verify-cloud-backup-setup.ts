@@ -20,7 +20,7 @@ import { createBackupClient } from '../src/lib/server/cloudBackup/client';
 import { deriveKeys } from '../src/lib/server/cloudBackup/keys';
 import { memoryKeyStore } from '../src/lib/server/cloudBackup/keystore';
 import { deriveFromCode } from '../src/lib/server/cloudBackup/recovery';
-import { disableCloudBackup, enableCloudBackup, loadKeys } from '../src/lib/server/cloudBackup/setup';
+import { disableCloudBackup, enableCloudBackup, forgetCloudBackupRecords, loadKeys } from '../src/lib/server/cloudBackup/setup';
 import { startTestCloud } from './cloud-backup-fixture';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
@@ -92,6 +92,18 @@ try {
   // Off keeps the key.
   await disableCloudBackup(db, { client });
   assert(!(await client.state()).on && !cloudDest() && (await keystore.get(account)), 'off: destination inactive, key kept');
+
+  // Connecting to a new cloud forgets what the old one held.
+  {
+    const fid = 'F-forget';
+    db.exec(`INSERT INTO audio_file (id, path, size, mtime_ms, present, excluded) VALUES ('${fid}', '/x/forget.mp3', 1, 1, 1, 0)`);
+    const dId = (await enableCloudBackup(db, deps), cloudDest()!.id);
+    db.prepare(`INSERT INTO cloud_file (file_id, audio_name, whole, audio_sha256, file_sha256, size, mtime_ms, backed_at) VALUES (?, 'a/x', 0, 'x', 'x', 1, 1, 'now')`).run(fid);
+    db.prepare(`INSERT INTO backup_item (destination_id, file_id, size, mtime_ms, dest_path, backed_at) VALUES (?, ?, 1, 1, 'a/x', 'now')`).run(dId, fid);
+    forgetCloudBackupRecords(db);
+    const left = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+    assert(!db.prepare(`SELECT 1 FROM backup_destination WHERE kind = 'cloud'`).get() && left('cloud_file') === 0 && left('backup_item') === 0, 'a new cloud starts with no records');
+  }
 
   // --- automatic runs ----------------------------------------------------------------
   {

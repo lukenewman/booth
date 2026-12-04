@@ -6,7 +6,7 @@ import { cloudConfig } from '$lib/server/cloud/config';
 import { startFreshCloudSync, stopCloudSync } from '$lib/server/cloud/live';
 import { getDb } from '$lib/server/db';
 import { liveClient, resetCloudBackupState } from '$lib/server/cloudBackup/live';
-import { disableCloudBackup } from '$lib/server/cloudBackup/setup';
+import { disableCloudBackup, forgetCloudBackupRecords } from '$lib/server/cloudBackup/setup';
 
 /** Backing up to the cloud being left stops: it's told so (if it answers) and the destination goes. */
 async function leaveCloudBackup(): Promise<void> {
@@ -68,6 +68,8 @@ export const POST: RequestHandler = async ({ request }) => {
   }
 
   if (cloudConfig()) await leaveCloudBackup();
+  // A fresh cloud holds none of an earlier one's backup, whatever its address.
+  forgetCloudBackupRecords(getDb());
   // The cloud is claimed now and the recovery codes exist only in this answer: whatever happens
   // saving the settings, the person must still get them.
   let warning: string | undefined;

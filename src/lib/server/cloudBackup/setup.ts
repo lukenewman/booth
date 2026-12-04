@@ -85,6 +85,19 @@ export async function disableCloudBackup(db: Database, deps: { client: CloudBack
   db.prepare(`UPDATE backup_destination SET active = 0 WHERE kind = 'cloud'`).run();
 }
 
+/**
+ * Connecting sets up a cloud nobody has claimed, so whatever an earlier cloud
+ * held (even one at the same address) isn't there: forget the cloud
+ * destination, its runs and what it recorded, so status doesn't claim files
+ * are backed up until a run has put them there.
+ */
+export function forgetCloudBackupRecords(db: Database): void {
+  db.transaction(() => {
+    db.prepare(`DELETE FROM backup_destination WHERE kind = 'cloud'`).run();
+    for (const t of ['cloud_file', 'cloud_extra', 'cloud_upload', 'backup_place']) db.prepare(`DELETE FROM ${t}`).run();
+  })();
+}
+
 /** The key for a run: from the Keychain, and only if it's the cloud's. Never makes one. */
 export async function loadKeys(deps: Deps): Promise<LibraryKeys | 'needs_code'> {
   const stored = await deps.keystore.get(deps.account);
