@@ -21,7 +21,15 @@
   }
   interface Status { path: string | null; modifiedAt: string | null; last: Last | null; suggested: string | null }
 
-  let { onConnected }: { onConnected?: () => void } = $props();
+  let {
+    onConnected,
+    onFirstImport,
+  }: {
+    onConnected?: () => void;
+    /** The import right after connecting finished: time to offer the playlists (BOO-221). */
+    onFirstImport?: () => void;
+  } = $props();
+  let justConnected = false;
 
   let status = $state<Status | null>(null);
   let path = $state('');
@@ -54,6 +62,7 @@
       await load();
       onConnected?.();
       // Nothing is read until you choose what comes over.
+      justConnected = true;
       importing = true;
     } finally {
       busy = false;
@@ -119,8 +128,8 @@
 
 {#if importing}
   <RekordboxImport
-    onClose={() => (importing = false)}
-    onImported={() => { void load(); onConnected?.(); }}
+    onClose={() => { importing = false; justConnected = false; }}
+    onImported={() => { void load(); onConnected?.(); if (justConnected) onFirstImport?.(); }}
   />
 {/if}
 

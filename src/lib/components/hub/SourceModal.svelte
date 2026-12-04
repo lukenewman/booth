@@ -41,8 +41,16 @@
   const key = $derived(hub.modal?.key ?? null);
   const discogsNeedsKey = $derived(!hub.summary?.sources.discogs.connected || hub.discogsProblem !== null || replacingKey);
 
+  // Set when a connect finishes, so the playlist picker opens as its last step (BOO-221).
+  let offerPlaylists = $state(false);
+
   $effect(() => {
-    if (!hub.modal) replacingKey = false;
+    if (!hub.modal) { replacingKey = false; offerPlaylists = false; }
+  });
+  // A connect in one source's window offers only there.
+  $effect(() => {
+    void key;
+    offerPlaylists = false;
   });
 </script>
 
@@ -57,11 +65,11 @@
       {#if WITH_HISTORY.includes(key) && hub.modal.tab === 'history'}
         <SyncRunList sourceId={key === 'discogs' ? 'discogs' : 'local'} syncing={hub.syncing === (key === 'discogs' ? 'discogs' : 'local')} {reloadKey} />
       {:else if key === 'apple-music'}
-        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={bump} />{/if}
-        <PlaylistImportPanel />
+        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={({ failed }) => { bump(); if (!failed) offerPlaylists = true; }} />{/if}
+        <PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} offer={offerPlaylists} />
       {:else if key === 'rekordbox'}
-        <RekordboxPanel onConnected={bump} />
-        <PlaylistImportPanel source="rekordbox" app="rekordbox" />
+        <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />
+        <PlaylistImportPanel source="rekordbox" app="rekordbox" offer={offerPlaylists} />
       {:else if key === 'discogs'}
         {#if discogsNeedsKey}
           <DiscogsConnect

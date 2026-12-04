@@ -4,18 +4,38 @@
    * app's playlists and folders with checkboxes (plain ones ticked, smart ones
    * and ones imported before unticked), then a one-time import into Booth.
    * The rekordbox panel shows only when rekordbox is connected.
+   * `offer` opens the picker by itself, as the last step of connecting (BOO-221).
    */
   import { onMount } from 'svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
 
-  let { source = 'music', app = 'iTunes' }: { source?: 'music' | 'rekordbox'; app?: string } = $props();
+  let {
+    source = 'music',
+    app = 'iTunes',
+    available,
+    offer = false,
+  }: {
+    source?: 'music' | 'rekordbox';
+    app?: string;
+    /** Whether the app is connected, when the caller knows; rekordbox asks the server otherwise. */
+    available?: boolean;
+    /** Just connected: open the picker straight away, worded as the last step. */
+    offer?: boolean;
+  } = $props();
   const api = $derived(`/api/playlists/import/${source}`);
-  // Apple Music is always offered; rekordbox only once it's connected.
   let probed = $state<boolean | null>(null);
-  const shown = $derived(source === 'music' || probed === true);
+  // Opens once per connect; "Not now" or an import ends the offer.
+  let offering = $state(false);
+  const shown = $derived(offering || (available ?? (source === 'music' || probed === true)));
   onMount(() => {
-    if (source !== 'music') fetch(`${api}?probe=1`).then((r) => r.json()).then((b) => (probed = !!b.connected)).catch(() => {});
+    if (available === undefined && source !== 'music') fetch(`${api}?probe=1`).then((r) => r.json()).then((b) => (probed = !!b.connected)).catch(() => {});
   });
+
+  let offered = false;
+  $effect(() => {
+    if (offer && !offered) { offered = true; offering = true; void open(); }
+  });
+  function close() { items = null; offering = false; }
 
   interface Item { sourceId: string; name: string; parentId: string | null; kind: 'folder' | 'plain' | 'smart'; count: number; importedAt: string | null; stillInBooth: boolean }
   interface Summary { playlists: number; folders: number; tracks: number; missing: number; duplicates: number }
@@ -55,7 +75,7 @@
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { problem = body.message ?? 'The import didn’t work, and nothing was added.'; return; }
       summary = body as Summary;
-      items = null;
+      close();
       await playlists.loadList();
     } finally { busy = false; }
   }
@@ -80,15 +100,21 @@
 {#if shown}
 <section class="import">
   <div class="line"><span class="label">playlists from {app}</span></div>
-  {#if items}
-    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.</p>
+  {#if items && !items.length}
+    <p class="muted">{app} has no playlists to bring over.</p>
+    <div class="actions"><button class="link" onclick={close}>ok</button></div>
+  {:else if items}
+    {#if offering}<p><strong>Bring your playlists too?</strong></p>{/if}
+    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more here later.{/if}</p>
     <div class="tree">
       {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
     </div>
     <div class="actions">
       <button disabled={busy || !chosen.length} onclick={runImport}>{busy ? 'Importing…' : `Import ${chosen.length} playlist${chosen.length === 1 ? '' : 's'}`}</button>
-      <button class="link" onclick={() => (items = null)}>cancel</button>
+      <button class="link" disabled={busy} onclick={close}>{offering ? 'Not now' : 'cancel'}</button>
     </div>
+  {:else if offering && busy}
+    <p class="muted">Reading your {app} playlists…</p>
   {:else}
     {#if summary}
       <p>Imported {summary.playlists} playlist{summary.playlists === 1 ? '' : 's'} and {summary.tracks} track{summary.tracks === 1 ? '' : 's'}.

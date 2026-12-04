@@ -9,8 +9,8 @@
   let {
     onConnected,
   }: {
-    /** After the first import finishes, so the caller can reload its lists. */
-    onConnected?: () => void;
+    /** After the first import finishes, so the caller can reload its lists; `failed` when the import didn't. */
+    onConnected?: (r: { failed: boolean }) => void;
   } = $props();
 
   type Phase =
@@ -58,7 +58,7 @@
       failed = true;
     }
     phase = { kind: 'done', trackCount: data.trackCount, modifiedAt: data.modifiedAt, failed };
-    onConnected?.();
+    onConnected?.({ failed });
   }
 
   async function choose() {
