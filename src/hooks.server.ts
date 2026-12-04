@@ -7,6 +7,7 @@ import { listSources } from '$lib/server/sources/registry';
 import { listFolderSources } from '$lib/server/library/folders';
 import { createScheduler, parseIntervalMinutes } from '$lib/server/library/scheduler';
 import { maybeSnapshot, seedPlaylistJournal } from '$lib/server/backup';
+import { maybeCloudBackup } from '$lib/server/backup/runner';
 import { loadSettingsFile } from '$lib/server/settings';
 import { resumeOnce } from '$lib/server/takeover/runner';
 import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
@@ -116,6 +117,8 @@ function startScheduledSync() {
       // A sync is when the bulk of the database changes, so it is the moment a
       // whole-DB snapshot is worth taking. Rate-limited inside maybeSnapshot.
       maybeSnapshot(getDb(), `after ${id} sync`);
+      // Booth Cloud backs up after a sync that brought something new, at most hourly.
+      try { maybeCloudBackup(getDb()); } catch (e) { console.warn('[backup] automatic cloud backup failed to start:', e); }
       return run;
     },
     onError: (id, err) => console.warn(`[sync] ${id} scheduled sync failed:`, err),

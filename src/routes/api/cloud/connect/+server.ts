@@ -4,6 +4,19 @@ import { setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startFreshCloudSync, stopCloudSync } from '$lib/server/cloud/live';
+import { getDb } from '$lib/server/db';
+import { liveClient, resetCloudBackupState } from '$lib/server/cloudBackup/live';
+import { disableCloudBackup } from '$lib/server/cloudBackup/setup';
+
+/** Backing up to the cloud being left stops: it's told so (if it answers) and the destination goes. */
+async function leaveCloudBackup(): Promise<void> {
+  try {
+    await disableCloudBackup(getDb(), { client: liveClient()?.client ?? null }, { bestEffort: true });
+  } catch (e) {
+    console.warn('[cloud] could not turn cloud backup off:', e);
+  }
+  resetCloudBackupState();
+}
 
 /**
  * POST { url, setupSecret, deviceName? } → claim a fresh Booth Cloud as this
@@ -17,6 +30,9 @@ import { startFreshCloudSync, stopCloudSync } from '$lib/server/cloud/live';
  *
  * DELETE → forget the cloud and stop syncing. The outbox is kept: its
  * unsent edits go up to whichever cloud is connected next.
+ *
+ * Disconnecting, or replacing the cloud, turns backing up to it off (the
+ * Keychain key stays; a different cloud gets its own key when turned on).
  */
 export const POST: RequestHandler = async ({ request }) => {
   const body = (await request.json().catch(() => ({}))) as { url?: unknown; setupSecret?: unknown; deviceName?: unknown; replace?: unknown };
@@ -51,6 +67,7 @@ export const POST: RequestHandler = async ({ request }) => {
     return json({ error: 'that address did not answer like a Booth Cloud' }, { status: 502 });
   }
 
+  if (cloudConfig()) await leaveCloudBackup();
   // The cloud is claimed now and the recovery codes exist only in this answer: whatever happens
   // saving the settings, the person must still get them.
   let warning: string | undefined;
@@ -69,7 +86,8 @@ export const POST: RequestHandler = async ({ request }) => {
   return json({ recoveryCodes: data.recoveryCodes, ...(warning ? { warning } : {}) });
 };
 
-export const DELETE: RequestHandler = () => {
+export const DELETE: RequestHandler = async () => {
+  await leaveCloudBackup();
   stopCloudSync();
   writeSetting('BOOTH_CLOUD_URL', '');
   writeSetting('BOOTH_CLOUD_TOKEN', '');

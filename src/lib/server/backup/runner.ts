@@ -5,12 +5,16 @@ import { join } from 'node:path';
 import { audioFingerprint } from '../library/fingerprint';
 import { listFolderSources } from '../library/folders';
 import { resolvedInboxRoot, resolvedKeptRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
-import { listDestinations, markInterruptedRuns, MUSIC_APP_PLACE, namePlaces, runLibraryBackup, type BackupDeps, type BackupResult, type Place } from './library';
+import { backupStatus, getDestination, listDestinations, markInterruptedRuns, MUSIC_APP_PLACE, namePlaces, recordFailedRun, runLibraryBackup, type BackupDeps, type BackupResult, type CloudDestinationState, type Place } from './library';
+import { runCloudBackup } from '../cloudBackup/run';
+import { cloudBackupState, liveCloudBackupDeps, PAUSED_MESSAGE, UNREACHABLE_MESSAGE } from '../cloudBackup/live';
 
 /**
  * The server's backups, one destination at a time, in the background, with
  * the real copy, fingerprint and snapshot. "Back up all" queues every
- * connected destination. The API starts, stops and polls it.
+ * connected destination, Booth Cloud included. The API starts, stops and
+ * polls it. A cloud destination that can't run (key missing, cloud out of
+ * reach) records a failed run and the others carry on.
  */
 
 // On globalThis, not module variables: the dev server reloads this module
@@ -67,12 +71,22 @@ export function startBackup(db: Database, opts: { destinationIds?: string[]; ver
   recoverOnce(db);
   if (state.running) return false;
   state.stopRequested = false;
-  const ids = opts.destinationIds ?? listDestinations(db).filter((d) => d.online).map((d) => d.id);
+  const ids = opts.destinationIds ?? listDestinations(db, { libraryRoots: [], cloud: cloudBackupState() }).filter((d) => d.online).map((d) => d.id);
   state.running = (async () => {
     let last: BackupResult = { state: 'done', filesCopied: 0, filesSkipped: 0, filesMoved: 0, filesChecked: 0, bytesCopied: 0, failed: [] };
     for (const destinationId of ids) {
       if (state.stopRequested) break;
-      last = await runLibraryBackup(db, realDeps(db), { destinationId, places: backupPlaces(db), verify: opts.verify, shouldStop: () => state.stopRequested });
+      try {
+        if (getDestination(db, destinationId)?.kind === 'cloud') {
+          last = await cloudRun(db, destinationId);
+          continue;
+        }
+        last = await runLibraryBackup(db, realDeps(db), { destinationId, places: backupPlaces(db), verify: opts.verify, shouldStop: () => state.stopRequested });
+      } catch (e) {
+        // One destination's trouble never keeps the next from backing up.
+        console.warn(`[backup] ${destinationId} failed:`, e);
+        continue;
+      }
       console.log(`[backup] ${destinationId} ${last.state}: ${last.filesCopied} copied, ${last.filesMoved} moved, ${last.filesChecked} checked, ${last.filesSkipped} already there, ${last.failed.length} failed${last.error ? ` — ${last.error}` : ''}`);
     }
     return last;
@@ -84,6 +98,41 @@ export function startBackup(db: Database, opts: { destinationIds?: string[]; ver
     .finally(() => { state.running = null; });
   state.running.catch(() => {});
   return true;
+}
+
+async function cloudRun(db: Database, destinationId: string): Promise<BackupResult> {
+  const deps = await liveCloudBackupDeps(db);
+  if (deps === 'needs_code' || deps === 'offline') {
+    const error = deps === 'needs_code' ? PAUSED_MESSAGE : (cloudBackupState().problem ?? UNREACHABLE_MESSAGE);
+    recordFailedRun(db, destinationId, error);
+    console.log(`[backup] Booth Cloud not backed up: ${error}`);
+    return { state: 'failed', filesCopied: 0, filesSkipped: 0, filesMoved: 0, filesChecked: 0, bytesCopied: 0, failed: [], error };
+  }
+  const r = await runCloudBackup(db, deps, { destinationId, shouldStop: () => state.stopRequested });
+  console.log(`[backup] Booth Cloud ${r.state}: ${r.audioUploaded} audio, ${r.tagsUploaded} tags, ${r.extrasUploaded} Booth files uploaded (${(r.bytesUploaded / 1e6).toFixed(1)} MB), ${r.filesSkipped} already there, ${r.changedWhileReading} changed while reading, ${r.failed.length} failed${r.error ? ` — ${r.error}` : ''}`);
+  return r;
+}
+
+const CLOUD_EVERY_MS = 60 * 60_000;
+
+/**
+ * After a sync: back up to Booth Cloud if it's on and reachable, the library
+ * has something it doesn't hold, its last run started an hour or more ago,
+ * and no backup is going. True when it started one.
+ */
+export function maybeCloudBackup(
+  db: Database,
+  now: Date = new Date(),
+  deps: { start?: (db: Database, ids: string[]) => boolean; state?: () => CloudDestinationState } = {},
+): boolean {
+  const cloudState = (deps.state ?? cloudBackupState)();
+  if (!cloudState.online) return false;
+  if (isBackupRunning() || db.prepare(`SELECT 1 FROM backup_run WHERE state = 'running'`).get()) return false;
+  const dest = backupStatus(db, { cloud: cloudState, now }).destinations.find((d) => d.destination.kind === 'cloud');
+  if (!dest || dest.filesToCopy === 0) return false;
+  const last = db.prepare(`SELECT started_at FROM backup_run WHERE destination_id = ? ORDER BY started_at DESC LIMIT 1`).get(dest.destination.id) as { started_at: string } | null;
+  if (last && now.getTime() - Date.parse(last.started_at) < CLOUD_EVERY_MS) return false;
+  return (deps.start ?? ((d, ids) => startBackup(d, { destinationIds: ids })))(db, [dest.destination.id]);
 }
 
 export function stopBackup(): void {

@@ -501,6 +501,11 @@ export function backupStatus(db: Database, opts: { libraryRoots?: string[]; clou
   };
 }
 
+/** A run that couldn't start (the cloud key missing, the cloud out of reach), so status says why. */
+export function recordFailedRun(db: Database, destinationId: string, error: string): void {
+  db.prepare(`INSERT INTO backup_run (id, destination_id, state, finished_at, error) VALUES (?, ?, 'failed', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)`).run(ulid(), destinationId, error);
+}
+
 /** A run interrupted by a restart can't still be running. */
 export function markInterruptedRuns(db: Database): void {
   db.prepare(`UPDATE backup_run SET state = 'stopped', finished_at = COALESCE(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE state = 'running'`).run();

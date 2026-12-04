@@ -4,16 +4,18 @@ import { getDb } from '$lib/server/db';
 import { runMigrations } from '$lib/server/db/migrate';
 import { addDestination, backupStatus, BackupError } from '$lib/server/backup/library';
 import { libraryRoots, recoverOnce } from '$lib/server/backup/runner';
+import { cloudBackupState, refreshCloudBackupState } from '$lib/server/cloudBackup/live';
 import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 
 /** GET → the backup status: each destination's last backup, what's not in it, a run in progress. */
-export const GET: RequestHandler = () => {
+export const GET: RequestHandler = async () => {
   const db = getDb();
   // The dev server reloads code without reopening the database, so a new migration may not be applied yet.
   runMigrations(db);
   recoverOnce(db);
-  const s = backupStatus(db, { libraryRoots: libraryRoots(db) });
-  return json({ ...s, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: tildePath(d.destination.path) } })) });
+  await refreshCloudBackupState(db);
+  const s = backupStatus(db, { libraryRoots: libraryRoots(db), cloud: cloudBackupState() });
+  return json({ ...s, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: d.destination.kind === 'folder' ? tildePath(d.destination.path) : d.destination.path } })) });
 };
 
 /** POST { path } → add that folder as a destination. 400 { error } when it won't do. */
