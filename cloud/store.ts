@@ -222,6 +222,10 @@ export function openStore(path: string) {
         ON CONFLICT(name) DO UPDATE SET size = excluded.size, uploaded_at = excluded.uploaded_at, unused_since = NULL`).run(name, size, iso(now));
     },
 
+    objectSize(name: string): number | null {
+      return (db.prepare(`SELECT size FROM backup_object WHERE name = ?`).get(name) as { size: number } | null)?.size ?? null;
+    },
+
     dropObject(name: string): void {
       db.prepare(`DELETE FROM backup_object WHERE name = ?`).run(name);
     },

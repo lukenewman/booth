@@ -11,9 +11,11 @@ import {
   readReleaseDetail, readReleases, readSources, readSyncRuns, readTrackDetail, readTrackIds, readTracks, type ReadResult,
 } from '../src/lib/server/api/reads';
 import { validateEditBody } from '../src/lib/server/edits/validate';
+import { backupRoutes } from './backupRoutes';
 import { cloudDiscogs, DISCOGS_PATHS } from './discogs';
 import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
+import { createStorage, storageConfigFromEnv, type ObjectStorage } from './storage';
 import { MAX_DEVICE_NAME, openStore, type Device } from './store';
 
 /**
@@ -46,14 +48,26 @@ const MIN_SETUP_SECRET = 32;
 const ATTEMPTS = { window: 60_000, perAddress: 10 };
 const LOGIN_OPTIONS = '/api/cloud/v1/passkey/login/options';
 const LOGIN_VERIFY = '/api/cloud/v1/passkey/login/verify';
+/** Spending a recovery code for its key copy: signed in, but a code guess all the same. */
+const RECOVERY_KEY = '/api/cloud/v1/recovery/key';
 const OVERALL: Record<string, number> = {
-  '/api/cloud/v1/setup': 30, '/api/cloud/v1/recover': 30, '/api/cloud/v1/pair/claim': 120,
+  '/api/cloud/v1/setup': 30, '/api/cloud/v1/recover': 30, '/api/cloud/v1/pair/claim': 120, [RECOVERY_KEY]: 30,
   // Asking for a passkey challenge always counts (it never fails, and each one is held in memory).
   [LOGIN_OPTIONS]: 120, [LOGIN_VERIFY]: 120,
 };
 /** Passkey challenges: answered within five minutes, once; at most this many held at a time. */
 const CHALLENGE_MS = 5 * 60_000;
 const MAX_CHALLENGES = 1000;
+/**
+ * What a detached desktop (signed in by recovery, not yet "this is my Mac now") may call under
+ * /api/cloud/v1: reads only, so a test restore can't push a snapshot, take phone edits, move the
+ * deletion clock or touch the recovery codes. Elsewhere under /api it may only GET.
+ */
+const DETACHED_MAY = new Set([
+  'GET /status', 'GET /devices', 'POST /backup/exists', 'POST /backup/download', 'GET /backup/snapshots',
+  'GET /backup/state', 'GET /recovery', 'POST /this-mac',
+]);
+const PROOF = /^[0-9a-f]{64}$/;
 
 /** The page's own inline scripts, by hash: SvelteKit's static build boots from one in index.html. */
 function inlineScriptHashes(html: string): string[] {
@@ -203,6 +217,8 @@ export function createCloud(opts: {
   discogsToken?: string;
   /** Stands in for fetch on Discogs requests (tests: a fake Discogs). */
   discogsFetch?: typeof fetch;
+  /** The cloud backup bucket (BOOTH_CLOUD_B2_*). Without it, the backup routes answer 503 no_storage. */
+  storage?: ObjectStorage;
 }) {
   if (opts.origin !== undefined) {
     let parsed: URL | null = null;
@@ -226,6 +242,11 @@ export function createCloud(opts: {
   const attempts = attemptLimiter(now);
   const challenges = challengeStore({ max: MAX_CHALLENGES, ttlMs: CHALLENGE_MS, now: () => now().getTime() });
   const discogs = opts.discogsToken ? cloudDiscogs({ token: opts.discogsToken, fetch: opts.discogsFetch }) : null;
+  const backup = backupRoutes({
+    store, storage: opts.storage ?? null, now,
+    onSignedOut: (ids) => { for (const id of ids) for (const stop of [...(streams.get(id) ?? [])]) stop(); },
+    readJson: async (req) => { const b = await readJson(req); return b === TOO_LARGE ? null : b; },
+  });
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -372,8 +393,19 @@ export function createCloud(opts: {
       return r.ok ? json(200, { token: r.token, recoveryCodes: r.recoveryCodes }) : json(r.status, { error: r.error });
     }
     if (path === '/api/cloud/v1/recover') {
-      const r = store.recover({ code: str(b?.code, '') }, deviceName(b?.deviceName, 'Mac'), now());
+      // A Mac-made code arrives as its proof; the cloud's own codes as typed.
+      const input = typeof b?.proof === 'string' && PROOF.test(b.proof) ? { proof: b.proof as string } : { code: str(b?.code, '') };
+      const r = store.recover(input, deviceName(b?.deviceName, 'Mac'), now());
       return r ? json(200, r) : json(403, { error: 'that recovery code is not valid' });
+    }
+    if (path === RECOVERY_KEY) {
+      const auth = tokenOf(req);
+      const device = auth ? store.authenticate(auth.token, now()) : null;
+      if (!device) return json(401, { error: 'signed_out' });
+      if (device.kind !== 'desktop') return json(403, { error: 'desktop_only' });
+      if (store.isDetached(device.id)) return json(409, { error: 'detached' });
+      const keyCopy = typeof b?.proof === 'string' && PROOF.test(b.proof) ? store.spendForKey(b.proof, now()) : null;
+      return keyCopy ? json(200, { keyCopy }) : json(403, { error: 'that recovery code is not valid' });
     }
     if (path === LOGIN_OPTIONS || path === LOGIN_VERIFY) return passkeyLogin(req, url, b);
     const r = store.claimPairingCode(str(b?.code, ''), deviceName(b?.deviceName, 'Phone'), now());
@@ -403,6 +435,12 @@ export function createCloud(opts: {
     const device = auth ? store.authenticate(auth.token, now()) : null;
     if (!device) return json(401, { error: 'signed_out' });
     if (auth!.byCookie && method !== 'GET' && method !== 'HEAD' && crossSite(req, url)) return json(403, { error: 'cross_site' });
+    if (device.kind === 'desktop' && store.isDetached(device.id)) {
+      const allowed = path.startsWith('/api/cloud/v1/')
+        ? DETACHED_MAY.has(`${method} ${path.slice('/api/cloud/v1'.length)}`)
+        : method === 'GET' || method === 'HEAD';
+      if (!allowed) return json(409, { error: 'detached', message: 'Confirm this is your Mac now first.' });
+    }
 
     if (path.startsWith('/api/cloud/v1/')) {
       // The Mac compares this with its own: across versions, edit kinds may differ.
@@ -527,6 +565,8 @@ export function createCloud(opts: {
     }
     if (path === '/events' && method === 'GET') return eventStream(req, device, peer);
     if ((path === '/passkey/register/options' || path === '/passkey/register/verify') && method === 'POST') return passkeyRegister(req, url, device);
+    const backupAnswer = await backup(req, path, device);
+    if (backupAnswer) return backupAnswer;
     // Everything below is the Mac's alone.
     const known =
       (path === '/pair' && method === 'POST') ||
@@ -734,6 +774,8 @@ if (import.meta.main) {
     process.exit(1);
   }
   const dataDir = process.env.BOOTH_CLOUD_DATA ?? join(process.cwd(), 'cloud-data');
+  const storageCfg = storageConfigFromEnv(process.env);
+  if (!storageCfg) console.log('[cloud] no backup storage configured (BOOTH_CLOUD_B2_*): cloud backup is off');
   const cloud = createCloud({
     dataDir,
     migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'),
@@ -742,6 +784,7 @@ if (import.meta.main) {
     behindFly,
     origin: process.env.BOOTH_CLOUD_ORIGIN || undefined,
     discogsToken: process.env.BOOTH_CLOUD_DISCOGS_TOKEN || undefined,
+    storage: storageCfg ? createStorage(storageCfg) : undefined,
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.

@@ -1,0 +1,269 @@
+/**
+ * Booth Cloud's backup routes against the local B2 stand-in. Load-bearing:
+ *  - without storage the backup routes answer 503; phones get 403; a name outside the rules is 400;
+ *  - single and multipart uploads go straight to storage through short-lived links, and only a
+ *    complete whose size matches what landed makes a record (a second complete is still ok);
+ *  - a part link that expired mid-upload can be asked for again;
+ *  - download links only for held objects; the used-list arrives in pages;
+ *  - the newest 10 snapshots are kept, with their logs; the audit drops records of lost objects;
+ *  - recovery codes from the Mac replace the cloud's; a recovered Mac is detached (reads only) until
+ *    "this is my Mac now", which signs the old desktop out; a code spent for its key copy works once;
+ *  - nothing logged carries a token, a proof, a key copy or a link's signature.
+ *
+ * Run: bun verify scripts/verify-cloud-backup-routes.ts
+ */
+import { Database } from 'bun:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCloud } from '../cloud/server';
+import { createStorage } from '../cloud/storage';
+import { startFakeS3 } from './fake-s3';
+import { HEADER_SIZE, PART_PIECES, PIECE_SIZE, TAG_SIZE } from '../src/lib/cloudBackupProtocol';
+
+function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
+function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
+
+// Capture every console line from here on, to show nothing secret is logged.
+const logged: string[] = [];
+for (const k of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+  const orig = console[k].bind(console);
+  console[k] = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); if (k === 'error' && String(args[0]).startsWith('FAIL')) orig(...args); };
+}
+const report = (msg: string) => process.stdout.write(msg + '\n');
+
+const SECRET = 'a-setup-secret-that-is-long-enough-1234';
+const migrationsDir = join(process.cwd(), 'src/lib/server/db/migrations');
+let offsetMs = 0;
+const creds = { accessKeyId: 'AKIAFAKEFAKEFAKE', secretAccessKey: 'fake-secret-not-real', bucket: 'booth-test', region: 'us-west-004' };
+const fake = startFakeS3({ ...creds, now: () => new Date(Date.now() + offsetMs) });
+const storage = createStorage({ endpoint: fake.endpoint, region: creds.region, bucket: creds.bucket, keyId: creds.accessKeyId, appKey: creds.secretAccessKey });
+const dataDir = mkdtempSync(join(tmpdir(), 'booth-cloud-backup-'));
+const cloud = createCloud({ dataDir, migrationsDir, setupSecret: SECRET, storage });
+const recordCount = () => {
+  const db = new Database(join(dataDir, 'cloud.db'), { readonly: true });
+  try { return (db.prepare(`SELECT COUNT(*) AS n FROM backup_object`).get() as { n: number }).n; } finally { db.close(); }
+};
+const bare = createCloud({ dataDir: mkdtempSync(join(tmpdir(), 'booth-cloud-nostore-')), migrationsDir, setupSecret: SECRET });
+type Cloud = typeof cloud;
+
+async function callOn(c: Cloud, method: string, path: string, opts: { token?: string; json?: unknown } = {}) {
+  const headers: Record<string, string> = {};
+  if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+  if (opts.json !== undefined) headers['content-type'] = 'application/json';
+  const res = await c.fetch(new Request('http://cloud.test/api/cloud/v1' + path, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : undefined }));
+  const text = await res.text();
+  let data: any = text;
+  try { data = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, data };
+}
+const call = (method: string, path: string, opts: { token?: string; json?: unknown } = {}) => callOn(cloud, method, path, opts);
+const bytes = (n: number, seed = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) & 255);
+const name = (kind: string, c: string) => `${kind}/${c.repeat(64)}`;
+const tokens: string[] = [];
+
+try {
+  // Setup on both clouds; a phone on the real one.
+  const setup = await call('POST', '/setup', { json: { secret: SECRET, deviceName: 'Mac' } });
+  assert(setup.status === 200, 'setup');
+  const mac = setup.data.token as string;
+  tokens.push(mac);
+  const setupCodes = setup.data.recoveryCodes as string[];
+  const pair = await call('POST', '/pair', { token: mac });
+  const claim = await call('POST', '/pair/claim', { json: { code: pair.data.code, deviceName: 'Phone', returnToken: true } });
+  const phone = claim.data.token as string;
+  tokens.push(phone);
+  const bareSetup = await callOn(bare, 'POST', '/setup', { json: { secret: SECRET, deviceName: 'Mac' } });
+  const bareMac = bareSetup.data.token as string;
+
+  // No storage, phones, bad names.
+  const ns = await callOn(bare, 'POST', '/backup/exists', { token: bareMac, json: { names: [] } });
+  assert(ns.status === 503 && ns.data.error === 'no_storage', `no storage → 503: ${ns.status}`);
+  assert((await callOn(bare, 'GET', '/recovery', { token: bareMac })).status === 200, 'recovery routes work without storage');
+  const ph = await call('POST', '/backup/exists', { token: phone, json: { names: [] } });
+  assert(ph.status === 403 && ph.data.error === 'desktop_only', 'phone → 403');
+  assert((await call('GET', '/recovery', { token: phone })).status === 403, 'phone → 403 on recovery');
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: ['../etc/passwd'] } })).status === 400, 'bad name → 400');
+  assert((await call('POST', '/backup/upload', { token: mac, json: { name: 'a/' + 'G'.repeat(64), size: 10 } })).status === 400, 'uppercase hash → 400');
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: Array(1001).fill(name('a', '1')) } })).status === 400, 'more than 1,000 names → 400');
+  assert((await call('POST', '/backup/nope', { token: mac, json: {} })).status === 404, 'unknown backup route → 404');
+
+  // Single upload.
+  const n1 = name('a', '1');
+  const up1 = await call('POST', '/backup/upload', { token: mac, json: { name: n1, size: 1000 } });
+  assert(up1.status === 200 && typeof up1.data.url === 'string' && up1.data.expiresAt, `single upload link: ${JSON.stringify(up1.data).slice(0, 80)}`);
+  const ttl = Date.parse(up1.data.expiresAt) - Date.now();
+  assert(ttl > 14 * 60_000 && ttl <= 15 * 60_000 + 1000, 'links last 15 minutes');
+  assert((await fetch(up1.data.url, { method: 'PUT', body: bytes(1000) })).ok, 'PUT through the link');
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n1] } })).data.held.length === 0, 'not held before complete');
+  const c1 = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n1, size: 1000 } });
+  assert(c1.status === 200 && c1.data.ok, `complete: ${c1.status} ${JSON.stringify(c1.data)}`);
+  assert(JSON.stringify((await call('POST', '/backup/exists', { token: mac, json: { names: [n1, name('a', '2')] } })).data.held) === JSON.stringify([n1]), 'held after complete');
+  assert((await call('POST', '/backup/upload', { token: mac, json: { name: n1, size: 1000 } })).data.held === true, 'upload of a held object answers held');
+  const c1b = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n1, size: 1000 } });
+  assert(c1b.status === 200 && c1b.data.ok, 'a second complete is ok');
+  assert(recordCount() === 1, 'still one record');
+  const missing = await call('POST', '/backup/upload/complete', { token: mac, json: { name: name('a', '9'), size: 10 } });
+  assert(missing.status === 409 && missing.data.error === 'missing', 'complete with nothing uploaded → 409 missing');
+
+  // Declared size wrong.
+  const n2 = name('t', '2');
+  const up2 = await call('POST', '/backup/upload', { token: mac, json: { name: n2, size: 500 } });
+  await fetch(up2.data.url, { method: 'PUT', body: bytes(499) });
+  const bad = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n2, size: 500 } });
+  assert(bad.status === 409 && bad.data.error === 'size_mismatch', 'size mismatch → 409');
+  assert(!fake.objects.has(n2), 'the wrong-size object is deleted');
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n2] } })).data.held.length === 0, 'and not held');
+
+  // Multipart, with an expired part link asked for again.
+  const n3 = name('a', '3');
+  const partSize = PART_PIECES * (PIECE_SIZE + TAG_SIZE);
+  const part1 = bytes(partSize + HEADER_SIZE, 5);
+  const part2 = bytes(1000, 6);
+  const total = part1.byteLength + part2.byteLength;
+  const mp = await call('POST', '/backup/upload', { token: mac, json: { name: n3, size: total } });
+  assert(mp.status === 200 && typeof mp.data.uploadId === 'string' && mp.data.partSize === partSize, `multipart: ${JSON.stringify(mp.data)}`);
+  const uploadId = mp.data.uploadId as string;
+  assert((await call('POST', '/backup/upload/parts', { token: mac, json: { name: n3, uploadId, parts: [3] } })).status === 400, 'a part past the end → 400');
+  assert((await call('POST', '/backup/upload/parts', { token: mac, json: { name: n3, uploadId: 'nope', parts: [1] } })).status === 404, 'unknown upload → 404');
+  assert((await call('POST', '/backup/upload/parts', { token: mac, json: { name: n3, uploadId, parts: Array.from({ length: 33 }, (_, i) => i + 1) } })).status === 400, 'more than 32 parts at once → 400');
+  const links = await call('POST', '/backup/upload/parts', { token: mac, json: { name: n3, uploadId, parts: [1, 2] } });
+  assert(links.status === 200 && links.data.urls['1'] && links.data.urls['2'], 'part links');
+  assert((await fetch(links.data.urls['1'], { method: 'PUT', body: part1 })).ok, 'part 1 uploaded');
+  const st = await call('POST', '/backup/upload/status', { token: mac, json: { name: n3, uploadId } });
+  assert(st.status === 200 && st.data.parts.length === 1 && st.data.parts[0].part === 1 && st.data.parts[0].size === part1.byteLength, `status lists part 1: ${JSON.stringify(st.data)}`);
+  offsetMs = 16 * 60_000; // the laptop slept
+  assert((await fetch(links.data.urls['2'], { method: 'PUT', body: part2 })).status === 403, 'the old part link has expired');
+  offsetMs = 0;
+  const again = await call('POST', '/backup/upload/parts', { token: mac, json: { name: n3, uploadId, parts: [2] } });
+  offsetMs = 60_000; // a fresh link works for its own 15 minutes
+  const p2 = await fetch(again.data.urls['2'], { method: 'PUT', body: part2 });
+  offsetMs = 0;
+  assert(p2.ok, 'a fresh link for the same part works');
+  const parts = (await call('POST', '/backup/upload/status', { token: mac, json: { name: n3, uploadId } })).data.parts as { part: number; etag: string }[];
+  const mc = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n3, size: total, uploadId, parts: parts.map((p) => ({ part: p.part, etag: p.etag })) } });
+  assert(mc.status === 200 && mc.data.ok, `multipart complete: ${mc.status} ${JSON.stringify(mc.data)}`);
+  assert(fake.objects.get(n3)?.byteLength === total, 'stored object has the declared size');
+  assert((await call('POST', '/backup/upload/status', { token: mac, json: { name: n3, uploadId } })).status === 404, 'the upload session is gone after completing');
+  const mc2 = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n3, size: total, uploadId, parts } });
+  assert(mc2.status === 200 && mc2.data.ok && recordCount() === 2, 'a retried multipart complete is ok, one record');
+
+  // Download links.
+  const dl = await call('POST', '/backup/download', { token: mac, json: { names: [n1, name('a', '8')] } });
+  assert(dl.status === 200 && Object.keys(dl.data.urls).length === 1 && dl.data.urls[n1], 'download links only for held names');
+  const ranged = await fetch(dl.data.urls[n1], { headers: { range: 'bytes=0-9' } });
+  assert(ranged.status === 206 && (await ranged.arrayBuffer()).byteLength === 10, 'ranged GET through a download link');
+
+  // Used-list in three pages of 5,000.
+  const start = await call('POST', '/backup/used/start', { token: mac, json: {} });
+  const listId = start.data.listId as string;
+  assert(typeof listId === 'string', 'list started');
+  for (let p = 0; p < 3; p++) {
+    const page = Array.from({ length: 5000 }, (_, i) => `a/${(p * 5000 + i).toString(16).padStart(64, '0')}`);
+    if (p === 0) page[0] = n3; // n1 left out
+    const add = await call('POST', '/backup/used/add', { token: mac, json: { listId, names: page } });
+    assert(add.status === 200 && add.data.ok, `page ${p} added: ${add.status}`);
+  }
+  assert((await call('POST', '/backup/used/add', { token: mac, json: { listId, names: Array(5001).fill(n1) } })).status === 400, 'more than 5,000 in a page → 400');
+  assert((await call('POST', '/backup/used/add', { token: mac, json: { listId: 'nope', names: [n1] } })).status === 404, 'unknown list → 404');
+  const finish = await call('POST', '/backup/used/finish', { token: mac, json: { listId } });
+  assert(finish.status === 200 && finish.data.nowUnused === 1 && finish.data.backInUse === 0, `finish counts: ${JSON.stringify(finish.data)}`);
+  assert((await call('POST', '/backup/used/finish', { token: mac, json: { listId } })).status === 404, 'a finished list is gone');
+
+  // Snapshots: twelve, each with two logs; the newest ten stay.
+  const ulid = (i: number) => '01JE' + i.toString().padStart(22, '0');
+  async function put(n: string, size: number) {
+    const u = await call('POST', '/backup/upload', { token: mac, json: { name: n, size } });
+    await fetch(u.data.url, { method: 'PUT', body: bytes(size) });
+    const c = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n, size } });
+    assert(c.status === 200, `complete ${n}: ${c.status}`);
+  }
+  for (let i = 0; i < 12; i++) {
+    await put(`log/${ulid(i)}-a`, 20);
+    await put(`log/${ulid(i)}-p`, 20);
+    await put(`db/${ulid(i)}`, 100);
+  }
+  const snaps = await call('GET', '/backup/snapshots', { token: mac });
+  assert(snaps.status === 200 && snaps.data.snapshots.length === 10, `ten snapshots: ${snaps.data.snapshots?.length}`);
+  assert(snaps.data.snapshots[0].name === `db/${ulid(11)}` && snaps.data.snapshots[0].size === 100 && snaps.data.snapshots[0].uploadedAt, 'newest first');
+  assert(JSON.stringify(snaps.data.snapshots[0].logs.sort()) === JSON.stringify([`log/${ulid(11)}-a`, `log/${ulid(11)}-p`]), 'logs paired');
+  const inFake = [...fake.objects.keys()];
+  assert(inFake.filter((k) => k.startsWith('db/')).length === 10 && inFake.filter((k) => k.startsWith('log/')).length === 20, 'storage holds 10 snapshots and 20 logs');
+  assert(!fake.objects.has(`db/${ulid(0)}`) && !fake.objects.has(`log/${ulid(1)}-a`), 'the oldest went, with their logs');
+
+  // Audit: an object lost from storage.
+  fake.objects.delete(n1);
+  const audit = await call('POST', '/backup/audit', { token: mac, json: {} });
+  assert(audit.status === 200 && audit.data.missing === 1 && audit.data.checked === 2 + 30, `audit: ${JSON.stringify(audit.data)}`);
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n1] } })).data.held.length === 0, 'a lost object is no longer held');
+
+  // Backup state.
+  assert(JSON.stringify((await call('GET', '/backup/state', { token: mac })).data) === JSON.stringify({ on: false, keyCheck: null, offSince: null }), 'state starts off');
+  assert((await call('POST', '/backup/on', { token: mac, json: { keyCheck: 'xyz' } })).status === 400, 'key check must be 32 hex');
+  assert((await call('POST', '/backup/on', { token: mac, json: { keyCheck: 'ab'.repeat(16) } })).status === 200, 'on');
+  const other = await call('POST', '/backup/on', { token: mac, json: { keyCheck: 'cd'.repeat(16) } });
+  assert(other.status === 409 && other.data.error === 'other_key', 'a different key while objects remain → 409');
+  assert((await call('POST', '/backup/off', { token: mac, json: {} })).status === 200, 'off');
+  const off = (await call('GET', '/backup/state', { token: mac })).data;
+  assert(off.on === false && off.keyCheck === 'ab'.repeat(16) && off.offSince, 'off keeps the key check');
+  assert((await call('POST', '/backup/on', { token: mac, json: { keyCheck: 'ab'.repeat(16) } })).status === 200, 'on again with the same key');
+
+  // Recovery codes from the Mac.
+  const proofs = Array.from({ length: 8 }, (_, i) => ({ proof: (i + 1).toString(16).repeat(64), keyCopy: `bG9ja2VkLWtleS1jb3B5LQ${i}` }));
+  for (const p of proofs) tokens.push(p.proof, p.keyCopy);
+  assert((await call('PUT', '/recovery', { token: mac, json: { codes: proofs.slice(0, 7) } })).status === 400, 'exactly eight codes');
+  assert((await call('PUT', '/recovery', { token: mac, json: { codes: [...proofs.slice(0, 7), { proof: 'zz', keyCopy: 'x' }] } })).status === 400, 'proofs are 64 hex');
+  assert((await call('PUT', '/recovery', { token: mac, json: { codes: proofs } })).status === 200, 'codes replaced');
+  assert(JSON.stringify((await call('GET', '/recovery', { token: mac })).data) === JSON.stringify({ left: 8, withKey: 8 }), 'eight left, all with key copies');
+  assert((await call('POST', '/recover', { json: { code: setupCodes[0], deviceName: 'x' } })).status === 403, 'old setup codes stop working');
+  const rec = await call('POST', '/recover', { json: { proof: proofs[0].proof, deviceName: 'New Mac' } });
+  assert(rec.status === 200 && rec.data.token && rec.data.keyCopy === proofs[0].keyCopy, 'a proof recovers with its key copy');
+  const newMac = rec.data.token as string;
+  tokens.push(newMac);
+
+  // A detached Mac reads only.
+  for (const [method, path, json] of [
+    ['PUT', '/snapshot', undefined], ['POST', '/edits', { entries: [] }], ['POST', '/edits/ack', { through: 0 }], ['POST', '/pair', {}],
+    ['POST', '/backup/upload', { name: name('a', '4'), size: 10 }], ['POST', '/backup/used/start', {}], ['POST', '/backup/audit', {}],
+    ['POST', '/backup/off', {}], ['PUT', '/recovery', { codes: proofs }], ['POST', '/recovery/key', { proof: proofs[1].proof }],
+  ] as [string, string, unknown][]) {
+    const r = await call(method, path, { token: newMac, json });
+    assert(r.status === 409 && r.data.error === 'detached', `detached ${method} ${path} → 409: ${r.status}`);
+  }
+  const phonePath = await cloud.fetch(new Request('http://cloud.test/api/library/tracks/T1/star', { method: 'POST', headers: { authorization: `Bearer ${newMac}`, 'content-type': 'application/json' }, body: '{"starred":true}' }));
+  assert(phonePath.status === 409, 'a detached Mac cannot edit through the phone paths either');
+  assert((await call('GET', '/backup/state', { token: mac })).data.on === true, 'nothing changed');
+  assert(JSON.stringify((await call('GET', '/recovery', { token: mac })).data) === JSON.stringify({ left: 7, withKey: 7 }), 'recovery codes untouched by the detached Mac');
+  for (const [method, path, json] of [
+    ['POST', '/backup/exists', { names: [n3] }], ['POST', '/backup/download', { names: [n3] }], ['GET', '/backup/snapshots', undefined],
+    ['GET', '/backup/state', undefined], ['GET', '/recovery', undefined], ['GET', '/status', undefined], ['GET', '/devices', undefined],
+  ] as [string, string, unknown][]) {
+    const r = await call(method, path, { token: newMac, json });
+    assert(r.status === 200, `detached ${method} ${path} → 200: ${r.status}`);
+  }
+  assert((await call('POST', '/this-mac', { token: mac, json: {} })).status === 409, 'an attached Mac cannot claim');
+
+  // "This is my Mac now".
+  const claimed = await call('POST', '/this-mac', { token: newMac, json: {} });
+  assert(claimed.status === 200 && claimed.data.ok && claimed.data.signedOut === 1, `claimed: ${JSON.stringify(claimed.data)}`);
+  assert((await call('GET', '/status', { token: mac })).status === 401, 'the old Mac is signed out');
+  assert((await call('GET', '/status', { token: phone })).status === 200, 'the phone stays signed in');
+  const after = await call('POST', '/backup/upload', { token: newMac, json: { name: name('a', '4'), size: 10 } });
+  assert(after.status === 200 && after.data.url, 'the claimed Mac can upload');
+
+  // A code spent for its key copy.
+  const key = await call('POST', '/recovery/key', { token: newMac, json: { proof: proofs[2].proof } });
+  assert(key.status === 200 && key.data.keyCopy === proofs[2].keyCopy, 'key copy for a proof');
+  assert((await call('POST', '/recovery/key', { token: newMac, json: { proof: proofs[2].proof } })).status === 403, 'a code is spent once');
+  assert((await call('POST', '/recovery/key', { token: phone, json: { proof: proofs[3].proof } })).status === 403, 'not for phones');
+
+  // Nothing secret logged.
+  const all = logged.join('\n');
+  for (const t of tokens) assert(!all.includes(t), 'a token, proof or key copy was logged');
+  assert(!all.includes('X-Amz-Signature') && !all.includes(creds.secretAccessKey), 'a link or the storage key was logged');
+} finally {
+  cloud.close();
+  bare.close();
+  fake.stop();
+}
+report('OK: backup routes hand out links, keep records, retain snapshots and keep recovered Macs read-only');

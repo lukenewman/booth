@@ -79,6 +79,7 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`, which `bun run build:cloud` writes; the Docker image builds it).
 - `BOOTH_CLOUD_BEHIND_FLY=1`: only when it runs behind Fly's proxy. Then the rate limiter counts attempts by the `Fly-Client-IP` header, which Fly sets; otherwise by the connection's own address, since any client can send that header. `X-Forwarded-For` is never trusted.
 - `BOOTH_CLOUD_ORIGIN`: the public address, e.g. `https://booth.example`. Passkeys are bound to its hostname and accepted only from it exactly; behind Fly (`BOOTH_CLOUD_BEHIND_FLY=1`) the server refuses to start without it. Without it, each request's own origin is used (with `X-Forwarded-Proto` counting only behind Fly). A value with a path refuses to start.
+- `BOOTH_CLOUD_B2_ENDPOINT`, `BOOTH_CLOUD_B2_REGION`, `BOOTH_CLOUD_B2_BUCKET`, `BOOTH_CLOUD_B2_KEY_ID`, `BOOTH_CLOUD_B2_APP_KEY`: the private bucket cloud backup stores into (Backblaze B2's S3-compatible endpoint, e.g. `https://s3.us-west-004.backblazeb2.com`). All five or none: without them every `/backup/*` route answers 503 `{ error: 'no_storage' }` and everything else works as before. Never logged.
 - `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs, open a release's Discogs detail, photos and videos, and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as a `discogs.changed` edit, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot (until then the phone's "in your collection" mark reverts on a reload). Without it, every Discogs route answers 409 `needs_mac`; on the phone, searching or adding says "This needs your Mac." and a release's photos and videos (loaded in the background) say quietly that they aren't available. Never logged.
 
 Deploying it to Fly: see [DEPLOY.md](DEPLOY.md).
@@ -98,14 +99,15 @@ only as SHA-256 hashes.
 
 1. **The Mac claims the server** with the setup secret (`POST /api/cloud/v1/setup`, done for you by the desktop's `POST /api/cloud/connect`). It gets the desktop token and eight recovery codes, shown once.
 2. **A phone pairs**: the Mac asks for a one-time code (`POST /api/cloud/v1/pair`, via the desktop's `POST /api/cloud/pair`, which also returns the address for a QR code). The phone claims it and gets its own token as an HttpOnly cookie, out of reach of page scripts; a native app with no cookie jar sends `returnToken: true` to get it in the body as well.
-3. **A lost Mac recovers** with a recovery code (`POST /api/cloud/v1/recover`), which makes a new desktop token.
+3. **A lost Mac recovers** with a recovery code (`POST /api/cloud/v1/recover`), which makes a new desktop token. Once cloud backup is on, the codes are made on the Mac: it sends each code's *proof* (a slow stretch of the code; the cloud stores its hash) with a copy of the library key locked by that code, so recovering also hands back the key copy. The cloud alone can't unlock it.
+4. **A recovered Mac starts detached.** It may only read (status, devices, which backup objects exist, download links, snapshots, backup state, codes left) until it confirms "This is my Mac now" (`POST /api/cloud/v1/this-mac`), which signs every other desktop out. Anything else answers 409 `{ error: 'detached' }`, so a test restore can't push its snapshot over the phone's copy, take phone edits, move the deletion clock or touch the codes.
 
 Whose edit it is comes from the token, never from the request: a phone can't
 claim to be the Mac.
 
 The sign-in routes are rate limited (10 failed attempts a minute from one
 address; overall, 120 a minute for claiming a pairing code and 30 for setup and
-recovery; then 429). Requests from another site (by `Sec-Fetch-Site` or
+recovery, including spending a code for its key copy; then 429). Requests from another site (by `Sec-Fetch-Site` or
 `Origin`) are refused with 403 `cross_site` on the sign-in routes, so a page
 elsewhere can't sign this browser in to a cloud of its choosing, and on
 cookie-signed writes; bearer requests are exempt from the latter. Static pages
@@ -132,7 +134,7 @@ Sync and account, under `/api/cloud/v1/`:
 | Endpoint | Who | What |
 | --- | --- | --- |
 | `POST /setup` `{ secret, deviceName }` | anyone | → `{ token, recoveryCodes }`; 403 wrong secret, 409 already set up |
-| `POST /recover` `{ code, deviceName }` | anyone | → `{ token }` (a new desktop token); 403 |
+| `POST /recover` `{ code \| proof, deviceName }` | anyone | → `{ token, keyCopy }`: a new desktop token, detached; `keyCopy` is the locked library key for a Mac-made code (`proof`, 64 hex), null for the cloud's own codes; 403 |
 | `POST /pair/claim` `{ code, deviceName, returnToken? }` | anyone | → the `booth_token` cookie (90 days; `Secure` over https) and `{ ok: true }`, or `{ token }` with `returnToken: true`; 403 |
 | `POST /passkey/login/options` | anyone | → `{ challengeId, options }` (authentication options for a discoverable passkey; the challenge lasts 5 minutes, once). Every call counts against the sign-in rate limit |
 | `POST /passkey/login/verify` `{ challengeId, credential, returnToken? }` | anyone | → a new token for the passkey's device, as `/pair/claim` gives it (cookie, or `{ token }` with `returnToken: true`); the device's other tokens stay valid; 403 |
@@ -149,6 +151,25 @@ Sync and account, under `/api/cloud/v1/`:
 | `POST /edits` `{ entries: [{ at, body }] }` | Mac | → `{ results }`, one per entry (at most 500) |
 | `GET /edits?after=N` | Mac | → `{ entries: [{ id, at, origin, body }], latest }`. The Mac stops before an edit it can't read (it is older than the cloud) and pauses pulling while `Booth-Migration` differs from its own, so nothing is acknowledged past what it applied |
 | `POST /edits/ack` `{ through }` | Mac | → `{ ok }`; acknowledged edits older than 30 days are pruned |
+| `GET /recovery` | Mac | → `{ left, withKey }`: unused codes, and how many of them lock a key copy |
+| `PUT /recovery` `{ codes: [{ proof, keyCopy }] × 8 }` | Mac | → `{ ok }`; replaces every code at once (proof 64 hex, keyCopy base64url) |
+| `POST /recovery/key` `{ proof }` | Mac | → `{ keyCopy }` for a Mac that lost its Keychain; spends the code; 403. Counts against the recovery rate limit |
+| `POST /this-mac` | detached Mac | → `{ ok, signedOut }`: signs the other desktops out (ending their event streams) and attaches this one; 409 when not detached |
+
+Cloud backup, under `/api/cloud/v1/backup/`, Mac only (`cloud/backupRoutes.ts`). The cloud never sees audio: it hands out links to the bucket that last 15 minutes, and keeps a record per object (name, size, when uploaded, since when unused). Names must match the object-name rules (`src/lib/cloudBackupProtocol.ts`), else 400; name lists hold at most 1,000. Without storage: 503 `no_storage`.
+
+| Endpoint | What |
+| --- | --- |
+| `POST /exists` `{ names }` | → `{ held }` |
+| `POST /upload` `{ name, size }` | → `{ held: true }`, or `{ url, expiresAt }` (one PUT, up to 16 MiB encrypted), or `{ uploadId, partSize }` (in parts: part *n* carries pieces `[(n−1)×32, n×32)`, part 1 also the 32-byte header) |
+| `POST /upload/parts` `{ name, uploadId, parts }` | → `{ urls: { [part]: url }, expiresAt }`, up to 32 parts at a time; ask again for a link that expired |
+| `POST /upload/status` `{ name, uploadId }` | → `{ parts: [{ part, etag, size }] }` (what's already up, to resume); 404 `unknown_upload` |
+| `POST /upload/complete` `{ name, size, uploadId?, parts? }` | → `{ ok }`; the only way an object gets a record. The cloud checks the stored size: 409 `size_mismatch` (and deletes it), 409 `missing`. Completing again is fine. After a snapshot, only the newest 10 are kept, with their logs |
+| `POST /download` `{ names }` | → `{ urls, expiresAt }` for the held ones |
+| `POST /used/start` · `/used/add` `{ listId, names ≤ 5000 }` · `/used/finish` `{ listId }` | the names the library uses, in pages; `finish` → `{ nowUnused, backInUse }`: audio, tag, whole and file objects not listed start a 90-day clock, listed ones lose it. An unfinished list changes nothing |
+| `GET /snapshots` | → `{ snapshots: [{ name, size, uploadedAt, logs }] }`, newest first |
+| `POST /audit` | → `{ checked, missing }`: drops records whose object is gone from the bucket or a different size, so it's uploaded again |
+| `GET /state` · `POST /on` `{ keyCheck }` · `POST /off` | backup on or off; `on` with a different key while objects remain is 409 `other_key`; `off` starts every object's clock |
 
 The phone app's own paths, the same as on the Mac:
 
@@ -186,14 +207,15 @@ Booth Cloud) through its own routes, which never return the Mac's token:
 
 ## The two databases
 
-- **`cloud.db`** (`cloud/store.ts`): the account, devices and token hashes, pairing and recovery codes, and the edit log with each edit's origin. The Mac's cursor into the log and its last acknowledgement live here.
+- **`cloud.db`** (`cloud/store.ts`): the account, devices and token hashes (and whether a desktop is detached), pairing and recovery codes (with locked key copies), the edit log with each edit's origin, and cloud backup's records: stored objects, open part uploads, used-lists being sent, and whether backup is on. The Mac's cursor into the log and its last acknowledgement live here.
 - **`library.db`** (`cloud/library.ts`): the latest snapshot, with `library.json` beside it naming its migration, when it arrived and which logged edits it already includes. A new snapshot is checked (integrity, migration, no triggers or views, size) beside the old one and swapped in only when good; logged edits after its marker are then applied again. `library.json` is written beside and renamed into place; without it, or with one that can't be read, the file is treated as no snapshot (the server still starts). Temp files left by a swap or an art upload cut short are swept at startup.
 
 ## What it may import
 
 The server imports desktop code only through the cloud-safe modules (the read
 queries, the edit applier, the shared read handlers and the edit-body
-validator), plus its own files, `bun:sqlite`, `ulid` and Node/Bun built-ins.
+validator), plus its own files, `bun:sqlite`, `ulid`, `@simplewebauthn/server`, `aws4fetch`
+(signing for the backup bucket) and Node/Bun built-ins.
 `scripts/verify-cloud-safe-imports.ts` walks every file here and fails on
 anything else. That keeps disk-touching desktop code out of a process with no
 music files, and keeps `cloud/` movable to its own private repo (BOO-131).
