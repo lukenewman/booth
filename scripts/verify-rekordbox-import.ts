@@ -8,6 +8,11 @@ import { runMigrations } from '../src/lib/server/db/migrate';
 import { hasTable } from '../src/lib/server/db/hasTable';
 import { DEFAULT_CHOICES, readImportChoices, rekordboxGridTracks, saveImportChoices, usesRekordboxGrid } from '../src/lib/server/grid/rekordboxChoice';
 import { stripLocalOnly } from '../src/lib/server/cloud/snapshotStrip';
+import { collate } from '../src/lib/server/library/collate';
+import { boothCueRowsFor, saveBoothCues } from '../src/lib/server/grid/cues';
+import { importRekordboxCues } from '../src/lib/server/grid/importCues';
+import { deckTrack } from '../src/lib/server/deck/deckData';
+import { factsForTrack } from '../src/lib/server/takeover/engine';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -91,6 +96,102 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	new Database(empty).close();
 	stripLocalOnly(empty);
 	assert(true, 'a snapshot without the table is fine');
+}
+
+// ---- Task 3: cues come over as an imported set, by choice ----
+{
+	const cdb = new Database(':memory:');
+	runMigrations(cdb);
+	const names = ['a', 'b', 'c'];
+	collate(cdb, 'local', {
+		releases: [{ externalId: 'alb', title: 'Album', artist: 'Artist', year: 2020 }],
+		tracks: names.map((k, i) => ({ externalId: `f-${k}`, title: k, artist: 'Artist', album: 'Album', position: String(i + 1), filePath: `/nowhere/${k}.mp3`, releaseExternalId: 'alb' })),
+	});
+	for (const k of names) cdb.prepare(`INSERT INTO audio_file (id, path) VALUES (?, ?)`).run(`f-${k}`, `/nowhere/${k}.mp3`);
+	const tid = Object.fromEntries((cdb.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+	const SHIFT = 45;
+	const run = (enabled = true, dryRun = false) => importRekordboxCues(cdb, { enabled, dryRun, shiftOf: () => SHIFT });
+	const setFacet = (t: string, cues: unknown[] | null) => {
+		cdb.prepare(`DELETE FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = 'cues'`).run(tid[t]);
+		if (cues) cdb.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'cues', ?)`).run(tid[t], JSON.stringify(cues));
+	};
+	const rows = (k: string) => boothCueRowsFor(cdb, [{ id: `f-${k}`, fingerprint: null }]).get(`f-${k}`);
+	const count = () => (cdb.prepare(`SELECT COUNT(*) n FROM cue_set`).get() as { n: number }).n;
+	const rb = [
+		{ start: 10, num: 0, name: 'Drop', rgb: [230, 40, 40] },
+		{ start: 30.5, num: -1, name: 'Mem' },
+		{ start: 40, end: 48, num: -1, name: 'Loop' },
+	];
+	setFacet('a', rb);
+
+	// Deck before any import: no choices saved, so rekordbox's raw cues still show.
+	assert(deckTrack(cdb, tid.a)!.cueSource === 'rekordbox' && deckTrack(cdb, tid.a)!.cues.length === 3, "no choices: the deck shows rekordbox's cues from the facets");
+
+	let r = run(true, true);
+	assert(r.added === 1 && count() === 0, `dry run counts without writing (${JSON.stringify(r)})`);
+	r = run();
+	const a1 = rows('a')!;
+	assert(r.added === 1 && r.updated === 0 && r.removed === 0 && r.keptMine === 0, `first import adds one set (${JSON.stringify(r)})`);
+	assert(a1.origin === 'imported' && !!a1.importKey && a1.cues.length === 3 && a1.cues[0].ms === 10_000 - SHIFT, 'imported set, keyed, shifted');
+	assert(a1.cues[1].rgb === null && a1.cues.find((c) => c.name === 'Loop')!.end === 48_000 - SHIFT, 'memory cue uncoloured, loop keeps its end');
+	r = run();
+	assert(r.added === 0 && r.updated === 0 && r.removed === 0, 'same facet again: nothing changes');
+	assert((cdb.prepare(`SELECT COUNT(*) n FROM owned_write`).get() as { n: number }).n === 0, 'an import queues no tag writes');
+	assert(!readFileSync('src/lib/server/grid/importCues.ts', 'utf8').includes('ownedWrites'), 'the cue import never reaches the write queue');
+
+	// Mine is never touched.
+	saveBoothCues(cdb, { id: 'f-b', fingerprint: null }, [{ num: 0, ms: 777, name: 'Mine', rgb: null }]);
+	setFacet('b', rb);
+	r = run();
+	assert(r.keptMine === 1 && rows('b')!.origin === 'mine' && rows('b')!.cues[0].name === 'Mine', 'a set that is mine is kept');
+
+	// Unticking cues removes imported sets and keeps mine; ticking again brings them back.
+	r = run(false, true);
+	assert(r.removed === 1 && !!rows('a'), `dry run of unticking counts the removal, writes nothing (${JSON.stringify(r)})`);
+	r = run(false);
+	assert(r.removed === 1 && r.added === 0 && !rows('a') && rows('b')!.cues[0].name === 'Mine', 'cues unticked: imported set removed, mine stays');
+	r = run(true);
+	assert(r.added === 1 && rows('a')?.origin === 'imported' && rows('b')!.cues[0].name === 'Mine', 'ticked again: imported set back, mine still there');
+
+	// A cuesByTrack map stands in for the stored facets (the preview of a new export).
+	r = importRekordboxCues(cdb, { enabled: true, dryRun: true, shiftOf: () => SHIFT, cuesByTrack: new Map([[tid.a, JSON.stringify([...rb, { start: 50, num: 2, name: 'New' }])], [tid.c, JSON.stringify(rb)]]) });
+	assert(r.updated === 1 && r.added === 1 && rows('a')!.cues.length === 3 && !rows('c'), `cuesByTrack: counts against the given cues (${JSON.stringify(r)})`);
+
+	// The tag carries only a set that is mine.
+	const deckTag = (k: string) => factsForTrack(cdb, tid[k]).deck;
+	assert(!deckTag('a')?.includes('"c"'), `an imported set never reaches the file's tag (${deckTag('a')})`);
+	assert(!!deckTag('b')?.includes('"c"'), `a set that is mine does (${deckTag('b')})`);
+
+	// Deck: an imported set shows; with cues:false after an import, no facet fallback.
+	assert(deckTrack(cdb, tid.a)!.cues.length === 3, 'the deck shows the imported set');
+	saveImportChoices(cdb, { grids: false, cues: false, cuesGrid: true });
+	run(false);
+	assert(deckTrack(cdb, tid.a)!.cues.length === 0 && deckTrack(cdb, tid.a)!.cueSource === null, "cues unticked: the deck shows no cues, not rekordbox's facets");
+	cdb.exec('DELETE FROM rekordbox_choice');
+}
+
+// Two tracks on the same audio with different rekordbox cues: one decision for the audio, stable across imports.
+{
+	const ddb = new Database(':memory:');
+	runMigrations(ddb);
+	collate(ddb, 'local', {
+		releases: [{ externalId: 'alb', title: 'Album', artist: 'Artist', year: 2020 }],
+		tracks: ['b', 'a'].map((k, i) => ({ externalId: `f-${k}`, title: k, artist: 'Artist', album: 'Album', position: String(i + 1), filePath: `/nowhere/${k}.mp3`, releaseExternalId: 'alb' })),
+	});
+	ddb.prepare(`INSERT INTO audio_file (id, path, fingerprint) VALUES ('f-b', '/nowhere/b.mp3', 'fp-dup'), ('f-a', '/nowhere/a.mp3', 'fp-dup')`).run();
+	const tid = Object.fromEntries((ddb.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+	const facet = (k: string, cues: unknown[]) =>
+		ddb.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', 'cues', ?)`).run(tid[k], JSON.stringify(cues));
+	facet('a', [{ start: 10, num: 0, name: 'A' }]);
+	facet('b', [{ start: 20, num: 0, name: 'B' }, { start: 30, num: 1, name: 'B2' }]);
+	const cues = () => importRekordboxCues(ddb, { enabled: true, shiftOf: () => 0 });
+	const c1 = cues();
+	const sets = () => ddb.prepare(`SELECT file_id, cues FROM cue_set`).all() as { file_id: string; cues: string }[];
+	assert(c1.added === 1 && sets().length === 1 && sets()[0].file_id === 'f-a' && JSON.parse(sets()[0].cues)[0].name === 'A', `shared audio: one cue set, from the lowest file id (${JSON.stringify(c1)})`);
+	for (const pass of ['second', 'third']) {
+		const c = cues();
+		assert(c.added === 0 && c.updated === 0 && c.removed === 0, `shared audio: a ${pass} cue import changes nothing (${JSON.stringify(c)})`);
+	}
 }
 
 if (failures) {

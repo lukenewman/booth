@@ -1,15 +1,19 @@
 /**
  * Booth's cues per audio file: the whole set, on the decoded-audio clock. Once a
  * file has a set (even an empty one) it is what the deck, readiness and the stick
- * use, and a rekordbox import never touches it. rekordbox's cues stay in the
- * track's facets. Pure SQL (cloud-safe).
+ * use. A set is mine (you saved it) or imported (rekordbox's, from the last
+ * import that brought cues); an import replaces or removes only imported sets,
+ * never mine. rekordbox's raw cues stay in the track's facets. Pure SQL (cloud-safe).
  */
 import type { Database } from 'bun:sqlite';
 import type { DeckCue } from '$lib/deck/types';
 import type { Cue } from '../cdj/cues';
 import { clearByAudio, rowsByAudio, saveByAudio, type AudioRef } from './perAudio';
+import { readImportChoices } from './rekordboxChoice';
 
-interface Row { file_id: string; fingerprint: string | null; cues: string }
+export type CueOrigin = 'mine' | 'imported';
+const ORIGINS: readonly string[] = ['mine', 'imported'] satisfies CueOrigin[];
+interface Row { file_id: string; fingerprint: string | null; cues: string; origin: CueOrigin; import_key: string | null }
 
 const parse = (s: string): DeckCue[] => {
 	try {
@@ -26,10 +30,19 @@ export function boothCuesFor(db: Database, files: AudioRef[]): Map<string, DeckC
 	return out;
 }
 
+/** The sets with where they came from: imported ones may be replaced by a later import, mine never. */
+export function boothCueRowsFor(db: Database, files: AudioRef[]): Map<string, { cues: DeckCue[]; origin: CueOrigin; importKey: string | null }> {
+	const out = new Map<string, { cues: DeckCue[]; origin: CueOrigin; importKey: string | null }>();
+	for (const [id, r] of rowsByAudio<Row>(db, 'cue_set', files)) out.set(id, { cues: parse(r.cues), origin: r.origin ?? 'mine', importKey: r.import_key ?? null });
+	return out;
+}
+
 export const boothCueSetFor = (db: Database, file: AudioRef): DeckCue[] | null => boothCuesFor(db, [file]).get(file.id) ?? null;
 
-export function saveBoothCues(db: Database, file: AudioRef, cues: DeckCue[]): void {
-	saveByAudio(db, 'cue_set', file, { cues: JSON.stringify(cues) });
+/** origin is checked here, not by the table, so a new origin (cues read back from a player) needs no table rebuild. */
+export function saveBoothCues(db: Database, file: AudioRef, cues: DeckCue[], origin: CueOrigin = 'mine', importKey: string | null = null): void {
+	if (!ORIGINS.includes(origin)) throw new Error(`unknown cue origin: ${origin}`);
+	saveByAudio(db, 'cue_set', file, { cues: JSON.stringify(cues), origin, import_key: importKey });
 }
 
 export function clearBoothCues(db: Database, file: AudioRef): void {
@@ -52,4 +65,13 @@ export function rekordboxCuesFor(db: Database, trackIds: string[]): Map<string, 
 		}
 	}
 	return out;
+}
+
+/**
+ * rekordbox's raw cues, for tracks without a cue set, only while no import choices are saved: an
+ * existing connection's cues keep showing until its first import, which brings them over as
+ * imported sets (or leaves them out). After that, the sets are the only cues.
+ */
+export function rekordboxCuesFallback(db: Database, trackIds: string[]): Map<string, Cue[]> {
+	return readImportChoices(db) ? new Map() : rekordboxCuesFor(db, trackIds);
 }

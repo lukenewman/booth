@@ -12,14 +12,13 @@ import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs, type StoredGrid } from '../analysis/grid';
 import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
-import { boothCueSetFor } from '../grid/cues';
+import { boothCueSetFor, rekordboxCuesFallback } from '../grid/cues';
+import { rekordboxCuesAsDeck } from '../grid/importCues';
 import { readyMarksFor } from '../grid/ready';
 import { readImportChoices, usesRekordboxGrid } from '../grid/rekordboxChoice';
 import { prepOf } from '$lib/deck/prep';
-import { HOT_CUES, MAX_CUE_NAME } from '$lib/deck/cueEdit';
 import { toDeckGrid } from '$lib/deck/gridEdit';
-import type { DeckCue, DeckGrid, DeckTrack } from '$lib/deck/types';
-import type { Cue } from '../cdj/cues';
+import type { DeckGrid, DeckTrack } from '$lib/deck/types';
 import { beatsOfGrid, beatsOfSections, compareGrids, isVariableTempo, type Beat } from '$lib/deck/compareGrids';
 import type { GridSection } from '../cdj/rekordbox-xml';
 
@@ -128,21 +127,11 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 		out.cueSource = 'booth';
 		out.cues = mine;
 	} else {
-		const cues = facet<Cue[]>(db, trackId, 'cues');
+		const cues = rekordboxCuesFallback(db, [trackId]).get(trackId);
 		if (cues?.length) {
 			out.cueSource = 'rekordbox';
-			const sh = shift();
-			// Shown as Booth would store them, so the first edit's copy-over is a valid set that matches the screen:
-			// times to 0.1 ms, memory cues without colour (the players draw none), names cut to Booth's length,
-			// pads past H left out, loops keeping their end.
-			const r = (x: number) => Math.round(x * 10) / 10;
-			out.cues = cues.filter((c) => c.num < HOT_CUES).map((c): DeckCue => ({
-				ms: r(c.start * 1000 - sh),
-				num: c.num,
-				name: (c.name ?? '').slice(0, MAX_CUE_NAME),
-				rgb: c.num < 0 ? null : c.colour ? [c.colour[1], c.colour[2], c.colour[3]] : (c.rgb ?? null),
-				...(c.end !== undefined && c.end > c.start ? { end: r(c.end * 1000 - sh) } : {}),
-			}));
+			// Shown as Booth would store them, so the first edit's copy-over is a valid set that matches the screen.
+			out.cues = rekordboxCuesAsDeck(cues, shift());
 		}
 	}
 	out.prep = prepOf({

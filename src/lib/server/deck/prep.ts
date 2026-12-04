@@ -8,7 +8,7 @@ import type { Database } from 'bun:sqlite';
 import { prepOf, type Prep } from '$lib/deck/prep';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { gridEditsFor, playingFiles } from '../grid/edits';
-import { boothCuesFor, rekordboxCuesFor } from '../grid/cues';
+import { boothCuesFor, rekordboxCuesFallback } from '../grid/cues';
 import { readyMarksFor } from '../grid/ready';
 
 const marks = (n: number) => Array(n).fill('?').join(',');
@@ -22,7 +22,7 @@ export function prepForTracks(db: Database, trackIds: string[]): Map<string, Pre
 	const edits = gridEditsFor(db, list);
 	const booth = boothCuesFor(db, list);
 	const ready = readyMarksFor(db, list);
-	const rbCues = rekordboxCuesFor(db, [...files.keys()]);
+	const rbCues = rekordboxCuesFallback(db, [...files.keys()]);
 
 	let analysis = new Map<string, { status: string; grid_period_ms: number | null; grid_confidence: number | null }>();
 	try {

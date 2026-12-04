@@ -13,7 +13,7 @@ import type { FileTags } from '../library/tags';
 import { dedupePath, ingestTargetPath, looseTargetPath } from '../sources/local/ingest_paths';
 import { tagDifferences } from './rebuild';
 import { gridEditFor, playingFile } from '../grid/edits';
-import { boothCueSetFor } from '../grid/cues';
+import { boothCueRowsFor } from '../grid/cues';
 import { encodeDeckTag } from '../grid/deckTag';
 
 /**
@@ -80,6 +80,11 @@ export function createTakeoverRun(db: Database, releaseIds: string[], opts: { sa
 }
 
 /** What Booth knows about a track, as it goes into the copy's tags. */
+function mineCues(db: Database, file: { id: string; fingerprint: string | null }) {
+  const set = boothCueRowsFor(db, [file]).get(file.id);
+  return set && set.origin !== 'imported' ? set.cues : null;
+}
+
 export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
   const t = db
     .prepare(
@@ -151,7 +156,8 @@ export function factsForTrack(db: Database, trackId: string): BoothTrackFacts {
     discogsReleaseId: discogs?.external_id,
     releaseKey,
     restoreComment,
-    deck: playing ? encodeDeckTag(gridEditFor(db, playing), boothCueSetFor(db, playing)) : undefined,
+    // Only a cue set that is yours goes in the tag: an imported one is rekordbox's and comes back with the next import.
+    deck: playing ? encodeDeckTag(gridEditFor(db, playing), mineCues(db, playing)) : undefined,
   };
 }
 

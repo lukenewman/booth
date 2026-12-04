@@ -18,7 +18,7 @@ import { basename, dirname, join } from 'node:path';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, rekordboxShiftMs, storedFromSpec } from '../analysis/grid';
 import { gridEditFor, type StoredGridEdit } from '../grid/edits';
-import { boothCueSetFor, rekordboxCuesFor } from '../grid/cues';
+import { boothCueSetFor, rekordboxCuesFallback } from '../grid/cues';
 import { buildAnalysisFiles } from '../cdj/anlzBuild';
 import { withBeatGrid, withPath, type LocalAnalysis } from '../cdj/anlz';
 import { vbrIndex } from '../cdj/vbr';
@@ -65,7 +65,7 @@ export function stickCues(db: Database, fileId: string, trackId: string, path: s
 		const cues = mine.map((c): Cue => ({ start: Math.max(0, c.ms + shift) / 1000, num: c.num, name: c.name, ...(c.rgb ? { rgb: c.rgb } : {}), ...(c.end !== undefined ? { end: (c.end + shift) / 1000 } : {}) }));
 		return { cues, key: `bcues:${hash12([mine, shift.toFixed(1)])}` };
 	}
-	const cues = rekordboxCuesFor(db, [trackId]).get(trackId) ?? [];
+	const cues = rekordboxCuesFallback(db, [trackId]).get(trackId) ?? [];
 	return { cues, key: cues.length ? `cues:${hash12(cues)}` : null };
 }
 
