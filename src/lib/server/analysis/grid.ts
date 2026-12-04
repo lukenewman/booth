@@ -184,6 +184,14 @@ export function rekordboxShiftMs(path: string): number {
 	return shiftFromStart(probeStartMs(path), path);
 }
 
+/** rekordboxShiftMs without blocking the server: for working out many files' offsets (a rekordbox import). */
+export async function rekordboxShiftMsAsync(path: string): Promise<number> {
+	const probe = Bun.spawn(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', path], { stdout: 'pipe', stderr: 'ignore' });
+	const out = await new Response(probe.stdout).text();
+	await probe.exited;
+	return shiftFromStart((Number(out.trim().replace(/,$/, '')) || 0) * 1000, path);
+}
+
 /**
  * A grid edit as a StoredGrid, so `beatsFromStored` writes it: the edit's
  * tempo is already whole hundredths, so the mid-track pin changes nothing and

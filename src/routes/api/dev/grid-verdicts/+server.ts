@@ -4,7 +4,7 @@ import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { nextDisagreeing, saveVerdict, tally, verdictFor, VERDICTS, type Verdict } from '$lib/server/grid/verdicts';
 
-/** Dev only (BOO-211): GET ?track= → { verdict }, ?next=1 → { trackId }, ?tally=1 → the tally. */
+/** Dev only: GET ?track= → { verdict }, ?next=1 → { trackId }, ?tally=1 → the tally. */
 export const GET: RequestHandler = ({ url }) => {
 	if (!dev) error(404, 'Not found');
 	const db = getDb();

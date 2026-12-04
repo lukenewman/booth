@@ -113,6 +113,8 @@ export function resolveBpm(facets: FacetLike[], rekordboxLeads = false): Resolve
 export function resolveBpmForTracks(
   db: Database,
   trackIds: string[],
+  /** followChoices false: as if rekordbox's grid were in use nowhere (a file's tag, which mustn't change when the import choices do). */
+  opts: { followChoices?: boolean } = {},
 ): Map<string, ResolvedBpm> {
   const out = new Map<string, ResolvedBpm>();
   if (trackIds.length === 0) return out;
@@ -173,7 +175,7 @@ export function resolveBpmForTracks(
   }
   for (const [fileId, e] of gridEditsFor(db, [...files.values()])) for (const t of byFile.get(fileId) ?? []) push(t, GRID_EDIT_SOURCE, e.tempoCenti / 100);
 
-  const leads = rekordboxGridTracks(db, trackIds);
+  const leads = opts.followChoices === false ? new Set<string>() : rekordboxGridTracks(db, trackIds);
   for (const [trackId, facets] of byTrack) {
     const resolved = resolveBpm(facets, leads.has(trackId));
     if (resolved) out.set(trackId, resolved);

@@ -7,9 +7,11 @@
 import type { Database } from 'bun:sqlite';
 import { statSync } from 'node:fs';
 import { readRekordboxCollection, type GridSection, type RekordboxTrack } from '../cdj/rekordbox-xml';
+import { loadAnalysis } from '../analysis/store';
+import { rekordboxShiftMsAsync } from '../analysis/grid';
 import { compareOne, refreshComparisons } from '../grid/compareStore';
-import { playingFiles } from '../grid/edits';
-import { importRekordboxCues, type CueImportResult } from '../grid/importCues';
+import { playingFiles, type PlayingFile } from '../grid/edits';
+import { defaultShift, importRekordboxCues, type CueImportResult } from '../grid/importCues';
 import { DEFAULT_CHOICES, readImportChoices, saveImportChoices, type ImportChoices } from '../grid/rekordboxChoice';
 import { importRekordbox, matchExport, type RekordboxImportSummary } from './rekordbox';
 
@@ -32,13 +34,20 @@ export type RekordboxRunSummary = RekordboxImportSummary & { cues: CueImportResu
 
 const CHUNK = 500;
 
+/** The export couldn't be read or parsed; anything else going wrong in an import is not the file's fault. */
+export class UnreadableExport extends Error {}
+
 // The parse is the slow part of a preview: kept per path and file time, so reopening the dialog is quick.
 let parsed: { key: string; tracks: RekordboxTrack[] } | null = null;
 function readExport(path: string): { tracks: RekordboxTrack[]; modifiedAt: string } {
-	const modifiedAt = statSync(path).mtime.toISOString();
-	const key = `${path}\n${modifiedAt}`;
-	if (parsed?.key !== key) parsed = { key, tracks: readRekordboxCollection(path) };
-	return { tracks: parsed.tracks, modifiedAt };
+	try {
+		const modifiedAt = statSync(path).mtime.toISOString();
+		const key = `${path}\n${modifiedAt}`;
+		if (parsed?.key !== key) parsed = { key, tracks: readRekordboxCollection(path) };
+		return { tracks: parsed.tracks, modifiedAt };
+	} catch (e) {
+		throw new UnreadableExport(e instanceof Error ? e.message : String(e));
+	}
 }
 
 export function previewRekordboxImport(db: Database, path: string): ImportPreview {
@@ -79,16 +88,55 @@ export function previewRekordboxImport(db: Database, path: string): ImportPrevie
 	};
 }
 
-/** Throws on a missing or unreadable export before anything is saved. */
-export function runRekordboxImport(db: Database, path: string, choices: ImportChoices): RekordboxRunSummary {
+const PROBES = 8;
+
+/**
+ * Offsets for the files whose imported cue set would be written and that Booth hasn't analysed, worked
+ * out with ffprobe off the main thread before anything is written: a few thousand unanalysed files
+ * would otherwise block the server inside the write.
+ */
+async function shiftsFor(db: Database, cuesByTrack: Map<string, string>, shiftMs: (path: string) => Promise<number>): Promise<Map<string, number>> {
+	const files: PlayingFile[] = [];
+	importRekordboxCues(db, { enabled: true, cuesByTrack, dryRun: true, collect: files });
+	const need = files.filter((f) => f.present && loadAnalysis(db, f.id, { waveforms: false })?.shiftMs == null);
+	const out = new Map<string, number>();
+	let next = 0;
+	await Promise.all(Array.from({ length: Math.min(PROBES, need.length) }, async () => {
+		while (next < need.length) {
+			const f = need[next++];
+			out.set(f.id, await shiftMs(f.path));
+		}
+	}));
+	return out;
+}
+
+/**
+ * Throws on a missing or unreadable export before anything is saved. The writes (choices, facts, cues,
+ * the last-import record) are one transaction: a failure partway leaves nothing of the run.
+ */
+export async function runRekordboxImport(
+	db: Database,
+	path: string,
+	choices: ImportChoices,
+	deps: { shiftMs?: (path: string) => Promise<number> } = {},
+): Promise<RekordboxRunSummary> {
 	const { tracks } = readExport(path);
-	saveImportChoices(db, choices);
-	const summary = importRekordbox(db, path, tracks);
-	const cues = importRekordboxCues(db, { enabled: choices.cues });
-	const out: RekordboxRunSummary = { ...summary, cues };
-	db.prepare(
-		`INSERT OR REPLACE INTO source_state (source, last_synced_at, last_summary) VALUES ('rekordbox', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)`,
-	).run(JSON.stringify(out));
+	let shifts = new Map<string, number>();
+	if (choices.cues) {
+		const cuesByTrack = new Map<string, string>();
+		for (const [t, f] of matchExport(db, path, tracks).factsByTrack) if (f.cues) cuesByTrack.set(t, JSON.stringify(f.cues));
+		shifts = await shiftsFor(db, cuesByTrack, deps.shiftMs ?? rekordboxShiftMsAsync);
+	}
+	const out = db.transaction((): RekordboxRunSummary => {
+		saveImportChoices(db, choices);
+		const summary = importRekordbox(db, path, tracks);
+		const cues = importRekordboxCues(db, { enabled: choices.cues, shiftOf: (f) => shifts.get(f.id) ?? defaultShift(db, f) });
+		const run: RekordboxRunSummary = { ...summary, cues };
+		db.prepare(
+			`INSERT OR REPLACE INTO source_state (source, last_synced_at, last_summary) VALUES ('rekordbox', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)`,
+		).run(JSON.stringify(run));
+		return run;
+	})();
 	try {
 		refreshComparisons(db);
 	} catch (e) {

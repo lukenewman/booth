@@ -3,7 +3,7 @@
    * Compare mode's strip: Booth's and rekordbox's tempos, how their grids differ,
    * which one the click follows, and a button to use either as your confirmed grid.
    * Only drawn when the track has a rekordbox grid (the deck hides it otherwise).
-   * Dev builds add a row for judging whose grid is right (BOO-211); `dev` is compile-time, so builds drop it.
+   * Dev builds add a row for judging whose grid is right; `dev` is compile-time, so builds drop it.
    */
   import { dev } from '$app/environment';
   import { deck } from '$lib/stores/deck.svelte';

@@ -33,6 +33,7 @@
     missing: 'The export isn’t there any more. In rekordbox: File → Export Collection in xml format.',
     no_permission: 'macOS won’t let Booth read the export.',
     not_an_export: 'Booth couldn’t read the export. Export it again from rekordbox (File → Export Collection in xml format).',
+    import_failed: 'The import didn’t finish, and nothing was changed. Try again.',
   };
   const say = (b: { problem?: string } | null) => PROBLEMS[b?.problem ?? ''] ?? 'Something went wrong.';
 

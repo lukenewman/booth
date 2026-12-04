@@ -16,7 +16,7 @@ import { factsForTrack } from '../src/lib/server/takeover/engine';
 import { compareOne, comparisonCounts, refreshComparisons } from '../src/lib/server/grid/compareStore';
 import { boothCandidate } from '../src/lib/server/deck/deckData';
 import { clearRekordboxFacts, lastRekordboxImport } from '../src/lib/server/library/rekordbox';
-import { previewRekordboxImport, runRekordboxImport } from '../src/lib/server/library/rekordboxImport';
+import { previewRekordboxImport, runRekordboxImport, UnreadableExport } from '../src/lib/server/library/rekordboxImport';
 import { playingFile } from '../src/lib/server/grid/edits';
 import { nextDisagreeing, saveVerdict, tally, verdictFor } from '../src/lib/server/grid/verdicts';
 
@@ -327,7 +327,17 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	assert(!!p.modifiedAt && p.path === xmlPath, 'preview says which export and when');
 	assert(facets() === 0 && sets() === 0 && n(`SELECT COUNT(*) n FROM grid_compare`) === 0, 'a preview writes nothing');
 
-	const r = runRekordboxImport(idb, xmlPath, DEFAULT_CHOICES);
+	const tidI = Object.fromEntries((idb.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((x) => [x.title, x.id]));
+	const probed: string[] = [];
+	const deps = { shiftMs: async (path: string) => (probed.push(path), 30) };
+	const r = await runRekordboxImport(idb, xmlPath, DEFAULT_CHOICES, deps);
+	// The offset for a file Booth hasn't analysed is worked out up front, off the database (no sync ffprobe in the write).
+	assert(probed.length === 1 && probed[0] === fp('c'), `only the unanalysed cued file is probed (${JSON.stringify(probed)})`);
+	const cSet = boothCueRowsFor(idb, [{ id: 'f-c', fingerprint: null }]).get('f-c');
+	assert(cSet?.cues[0].ms === 5000 - 30, `its imported cues use that offset (${JSON.stringify(cSet?.cues)})`);
+	// The tag's tempo doesn't follow the import choices (no wave of tag rewrites): your edit, then Booth's analysis.
+	assert(rekordboxGridTracks(idb, [tidI.a]).has(tidI.a), "scenario: rekordbox's grid in use for a");
+	assert(factsForTrack(idb, tidI.a).bpm === 120, `the tag keeps Booth's tempo (${factsForTrack(idb, tidI.a).bpm})`);
 	assert(r.matched === 3 && r.cues.added === 2 && facets() > 0 && sets() === 2, `run: facets and imported sets (${JSON.stringify(r)})`);
 	assert(JSON.stringify(readImportChoices(idb)) === JSON.stringify(DEFAULT_CHOICES), 'run saves the choices');
 	const last = lastRekordboxImport(idb);
@@ -341,12 +351,22 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	// A bad export: nothing saved, nothing imported (Review Focus 3).
 	const before = facets();
 	let threw = false;
-	try { runRekordboxImport(idb, join(dir, 'gone.xml'), { grids: true, cues: false, cuesGrid: true }); } catch { threw = true; }
+	try { await runRekordboxImport(idb, join(dir, 'gone.xml'), { grids: true, cues: false, cuesGrid: true }, deps); } catch { threw = true; }
 	assert(threw && JSON.stringify(readImportChoices(idb)) === JSON.stringify(DEFAULT_CHOICES) && facets() === before && sets() === 2, 'missing export: throws, choices and facts unchanged');
 	writeFileSync(join(dir, 'other.xml'), '<?xml version="1.0"?><plist><dict/></plist>');
 	threw = false;
-	try { runRekordboxImport(idb, join(dir, 'other.xml'), { grids: true, cues: false, cuesGrid: true }); } catch { threw = true; }
+	try { await runRekordboxImport(idb, join(dir, 'other.xml'), { grids: true, cues: false, cuesGrid: true }, deps); } catch { threw = true; }
 	assert(threw && readImportChoices(idb)!.grids === false && facets() === before, 'not an export: throws, nothing saved');
+	// A failure partway through the write leaves nothing of the run behind.
+	const lastBefore = JSON.stringify(lastRekordboxImport(idb));
+	idb.exec(`CREATE TEMP TRIGGER no_sets BEFORE DELETE ON cue_set BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+	threw = false;
+	try { await runRekordboxImport(idb, xmlPath, { grids: true, cues: false, cuesGrid: true }, deps); } catch { threw = true; }
+	idb.exec(`DROP TRIGGER no_sets`);
+	assert(threw && readImportChoices(idb)!.grids === false && sets() === 2 && JSON.stringify(lastRekordboxImport(idb)) === lastBefore, 'a failed run: choices, cue sets and last import unchanged');
+	let kind = '';
+	try { await runRekordboxImport(idb, join(dir, 'gone.xml'), DEFAULT_CHOICES, deps); } catch (e) { kind = e instanceof UnreadableExport ? 'unreadable' : 'other'; }
+	assert(kind === 'unreadable', 'a missing export is told apart from other failures');
 
 	// Library syncs never read the export.
 	const syncSrc = readFileSync('src/lib/server/library/sync_run.ts', 'utf8');

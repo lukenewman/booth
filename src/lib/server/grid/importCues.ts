@@ -36,7 +36,7 @@ export function rekordboxCuesAsDeck(cues: Cue[], shiftMs: number): DeckCue[] {
 export interface CueImportResult { added: number; updated: number; removed: number; keptMine: number }
 
 /** Stored analysis first; ffprobe only when the file has none. */
-function defaultShift(db: Database, file: PlayingFile): number {
+export function defaultShift(db: Database, file: PlayingFile): number {
 	const stored = loadAnalysis(db, file.id, { waveforms: false })?.shiftMs;
 	return stored ?? (file.present ? rekordboxShiftMs(file.path) : 0);
 }
@@ -57,10 +57,11 @@ const parseCues = (raw: string | undefined): Cue[] => {
  * cuesByTrack: track id → rekordbox's raw cue JSON, standing in for the stored facets (a preview of a new export).
  * dryRun: count without writing. A dry run doesn't work out shifts, so a keyless imported set
  * (restored from a tag) whose cues would come out the same counts as updated.
+ * collect: on a dry run, the files whose set would be written (to work out their offsets beforehand).
  */
 export function importRekordboxCues(
 	db: Database,
-	opts: { enabled: boolean; cuesByTrack?: Map<string, string>; dryRun?: boolean; shiftOf?: (file: PlayingFile) => number },
+	opts: { enabled: boolean; cuesByTrack?: Map<string, string>; dryRun?: boolean; shiftOf?: (file: PlayingFile) => number; collect?: PlayingFile[] },
 ): CueImportResult {
 	const out: CueImportResult = { added: 0, updated: 0, removed: 0, keptMine: 0 };
 	const write = !opts.dryRun;
@@ -130,6 +131,7 @@ export function importRekordboxCues(
 				const key = createHash('sha1').update(raw!).digest('hex');
 				if (existing && existing.importKey === key) continue;
 				if (!write) {
+					opts.collect?.push(file);
 					if (existing) out.updated++;
 					else out.added++;
 					continue;

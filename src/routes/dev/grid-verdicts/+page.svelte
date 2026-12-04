@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** Dev only (BOO-211): whose grid was right, by kind of difference. Judge tracks from the deck's compare strip. */
+  /** Dev only: whose grid was right, by kind of difference. Judge tracks from the deck's compare strip. */
   import { onMount } from 'svelte';
 
   interface Row { diff: string; booth: number; rekordbox: number; both_wrong: number; cant_tell: number; remaining: number }

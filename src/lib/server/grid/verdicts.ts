@@ -1,6 +1,6 @@
 /**
  * Dev-only: whose grid is right, judged by ear one disagreeing track at a time, tallied by kind
- * of difference. Answers whether "Import beat grids" should narrow to some kinds (BOO-211).
+ * of difference. Answers whether "Import beat grids" should narrow to some kinds.
  * Verdicts never leave the Mac: the Booth Cloud snapshot drops the table.
  */
 import type { Database } from 'bun:sqlite';

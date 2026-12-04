@@ -3,7 +3,7 @@ import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { checkRekordboxXml } from '$lib/server/library/rekordbox';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
-import { previewRekordboxImport, runRekordboxImport } from '$lib/server/library/rekordboxImport';
+import { previewRekordboxImport, runRekordboxImport, UnreadableExport } from '$lib/server/library/rekordboxImport';
 import { tildePath } from '$lib/server/sources/local/music_library';
 
 /** The connected export, checked: a path, or a Response to send back. */
@@ -40,10 +40,11 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (typeof path !== 'string') return path;
 	let summary;
 	try {
-		summary = runRekordboxImport(getDb(), path, { grids, cues, cuesGrid });
+		summary = await runRekordboxImport(getDb(), path, { grids, cues, cuesGrid });
 	} catch (e) {
 		console.warn('[rekordbox] import failed:', e);
-		return unreadable(path);
+		if (e instanceof UnreadableExport) return unreadable(path);
+		return json({ problem: 'import_failed' }, { status: 500 });
 	}
 	return json({ ...summary, path: tildePath(summary.path) });
 };
