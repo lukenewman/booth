@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { hashSpan, layoutOf, parseTagObject, reassemble, tagObject, type Layout } from '../src/lib/server/cloudBackup/split';
+import { hashLayout, hashSpan, layoutOf, parseTagObject, reassemble, tagObject, type Layout } from '../src/lib/server/cloudBackup/split';
 import { audioFingerprint } from '../src/lib/server/library/fingerprint';
 import { writeTags } from '../src/lib/server/library/tag_writer';
 
@@ -157,5 +157,16 @@ assert((await layoutOf(f('t.wav'))).kind === 'whole', 'WAV is stored whole');
 
 function u32le(n: number) { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; }
 function u32be(n: number) { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; }
+
+// hashLayout: one read gives the audio hash and the whole file's hash, for every format.
+for (const name of ['t.mp3', 't.flac', 'fast.m4a', 'late.m4a', 't.aiff', 't.wav', 'ape.mp3', 'plain.mp3']) {
+  const p = f(name);
+  const l = await layoutOf(p);
+  const h = await hashLayout(p, l);
+  const whole = createHash('sha256').update(readFileSync(p)).digest('hex');
+  assert(h.fileSha256 === whole, `${name}: hashLayout's file hash is the whole file's sha256`);
+  if (l.kind === 'split') assert(h.audioSha256 === (await hashSpan(p, l.audioStart, l.audioLength)), `${name}: hashLayout's audio hash agrees with hashSpan`);
+  else assert(h.audioSha256 === null, `${name}: a whole layout has no audio hash`);
+}
 
 console.log(`OK verify-cloud-backup-split (${basename(tmp)})`);

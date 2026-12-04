@@ -215,6 +215,35 @@ export async function hashSpan(path: string, start: number, length: number): Pro
   return h.digest('hex');
 }
 
+/**
+ * The audio span's sha256 and the whole file's, in one pass of positioned
+ * reads (reading the file twice would double the first backup's disk time).
+ * `audioSha256` is null for a whole layout. Throws when the file is no longer
+ * the size the layout was read at.
+ */
+export async function hashLayout(path: string, layout: Layout): Promise<{ audioSha256: string | null; fileSha256: string }> {
+  const file = createHash('sha256');
+  const audio = layout.kind === 'split' ? createHash('sha256') : null;
+  const audioStart = layout.kind === 'split' ? layout.audioStart : 0;
+  const audioEnd = layout.kind === 'split' ? layout.audioStart + layout.audioLength : 0;
+  const fh = await open(path, 'r');
+  try {
+    if ((await fh.stat()).size !== layout.size) throw new Error(`${path} changed size since its layout was read`);
+    const CHUNK = 1024 * 1024;
+    for (let at = 0; at < layout.size; at += CHUNK) {
+      const buf = await readAt(fh, at, Math.min(CHUNK, layout.size - at));
+      file.update(buf);
+      if (audio) {
+        const from = Math.max(at, audioStart), to = Math.min(at + buf.length, audioEnd);
+        if (from < to) audio.update(buf.subarray(from - at, to - at));
+      }
+    }
+  } finally {
+    await fh.close();
+  }
+  return { audioSha256: audio ? audio.digest('hex') : null, fileSha256: file.digest('hex') };
+}
+
 interface TagObjectHeader {
   v: 1;
   format: SplitFormat;
