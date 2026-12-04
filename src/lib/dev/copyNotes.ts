@@ -1,0 +1,33 @@
+// Copy-review notes made in the Your library gallery (BOO-214). They live in a file outside the
+// repo (see the dev copy-notes endpoint) and attach to wording, not to a place on the page.
+
+export interface CopyNote {
+  id: string;
+  /** Shown on the marker and in the margin; never reused. */
+  n: number;
+  /** The wording's key (see galleryText), so the note follows it into every state that shows it. */
+  key: string;
+  /** The wording as it read when the note was made. */
+  text: string;
+  /** The card it sits in ("Sources", "Backups"…), or "Page". */
+  card: string;
+  /** The state it was made in. */
+  state: string;
+  suggestion: string;
+  comment: string;
+  done: boolean;
+  createdAt: string;
+}
+
+/** The copy-pass ticket each card's notes belong to (BOO-199). */
+export const CARD_TICKET: Record<string, string> = {
+  Sources: 'BOO-200',
+  'Needs attention': 'BOO-201',
+  Backups: 'BOO-202',
+  Analysis: 'BOO-203',
+  'Your files': 'BOO-204',
+  Page: 'BOO-205',
+};
+
+/** What a frame needs to draw a note's marker. */
+export interface NoteMarker { key: string; n: number; done: boolean }

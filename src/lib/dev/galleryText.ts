@@ -8,12 +8,15 @@ export function textKey(raw: string): string | null {
   return s.replace(/\d[\d,.:]*/g, '#').replace(/# (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, '# Mon');
 }
 
-/** Every visible text node under root with its key. */
-export function textNodes(root: Node): { node: Text; key: string }[] {
+/**
+ * Every visible text node under root with its key. `read` gives a node's own wording, for nodes
+ * the gallery is showing a suggested edit in.
+ */
+export function textNodes(root: Node, read: (node: Text) => string = (n) => n.nodeValue ?? ''): { node: Text; key: string }[] {
   const out: { node: Text; key: string }[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const key = textKey(n.textContent ?? '');
+    const key = textKey(read(n as Text));
     if (key && (n.parentElement?.getClientRects().length ?? 0) > 0) out.push({ node: n as Text, key });
   }
   return out;

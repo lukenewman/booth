@@ -1,30 +1,118 @@
 <script lang="ts">
   /**
    * Every made-up state of Your library on one page, each drawn by the real cards in its own frame
-   * (BOO-214). For reviewing copy that only shows in some library states. Dev only.
+   * (BOO-214). For reviewing copy that only shows in some library states: new wording is
+   * highlighted, and notes on any wording sit in the margin. Dev only.
    */
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { HUB_STATES } from '$lib/dev/hubStates';
   import { highlights, type HighlightMode } from '$lib/dev/galleryText';
+  import { CARD_TICKET, type CopyNote, type NoteMarker } from '$lib/dev/copyNotes';
 
   let width = $state(1120);
   let heights = $state<Record<string, number>>({});
   let texts = $state<Record<string, string[]>>({});
+  let markerOrder = $state<Record<string, string[]>>({});
   let mode = $state<HighlightMode>('first');
+  let noteMode = $state(true);
+  let preview = $state(false);
+  let notes = $state<CopyNote[]>([]);
+  let notesFile = $state('');
+  let loaded = $state(false);
   const frames: Record<string, HTMLIFrameElement> = {};
 
   const order = HUB_STATES.map((s) => s.id);
+  const titleOf = Object.fromEntries(HUB_STATES.map((s) => [s.id, s.title]));
   const marked = $derived(highlights(order, texts, mode));
-  // Send each frame its marks whenever they change.
+
+  // A note lives in the margin of the first state that shows its wording; with none, its wording changed.
+  const home = $derived.by(() => {
+    const out: Record<string, string | null> = {};
+    for (const note of notes) out[note.id] = order.find((id) => texts[id]?.includes(note.key)) ?? null;
+    return out;
+  });
+  const allReported = $derived(order.every((id) => texts[id]));
+  const orphans = $derived(allReported ? notes.filter((n) => home[n.id] === null) : []);
+  function marginNotes(id: string): CopyNote[] {
+    const pos = markerOrder[id] ?? [];
+    const rank = (k: string) => { const i = pos.indexOf(k); return i < 0 ? Infinity : i; };
+    return notes.filter((n) => home[n.id] === id).sort((a, b) => rank(a.key) - rank(b.key) || a.n - b.n);
+  }
+  const open = $derived(notes.filter((n) => !n.done).length);
+
+  // Each frame gets its highlights, the markers for the notes whose wording it shows, and the preview.
   $effect(() => {
-    for (const id of order) frames[id]?.contentWindow?.postMessage({ highlight: $state.snapshot(marked[id] ?? []) }, location.origin);
+    const previewMap: Record<string, string> = {};
+    if (preview) for (const n of notes) if (n.suggestion.trim()) previewMap[n.key] = n.suggestion.trim();
+    for (const id of order) {
+      const shown = new Set(texts[id] ?? []);
+      const markers: NoteMarker[] = notes.filter((n) => shown.has(n.key)).map((n) => ({ key: n.key, n: n.n, done: n.done }));
+      frames[id]?.contentWindow?.postMessage({ highlight: $state.snapshot(marked[id] ?? []), notes: markers, preview: previewMap, noteMode }, location.origin);
+    }
   });
 
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let saveError = $state<string | null>(null);
+  function save() {
+    if (!loaded) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      try {
+        const res = await fetch('/dev/copy-notes', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify($state.snapshot(notes)) });
+        saveError = res.ok ? null : 'Notes didn’t save.';
+      } catch {
+        saveError = 'Notes didn’t save.';
+      }
+    }, 400);
+  }
+
+  async function addNote(stateId: string, at: { key: string; text: string; card: string }) {
+    let note = notes.find((n) => n.key === at.key && !n.done);
+    if (!note) {
+      note = {
+        id: crypto.randomUUID(),
+        n: Math.max(0, ...notes.map((x) => x.n)) + 1,
+        key: at.key,
+        text: at.text,
+        card: at.card,
+        state: stateId,
+        suggestion: '',
+        comment: '',
+        done: false,
+        createdAt: new Date().toISOString(),
+      };
+      notes.push(note);
+    }
+    await tick();
+    const el = document.querySelector<HTMLTextAreaElement>(`[data-note="${note.id}"] textarea`);
+    el?.focus();
+    el?.closest('[data-note]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function remove(id: string) {
+    notes = notes.filter((n) => n.id !== id);
+    save();
+  }
+
+  /** A note left with nothing written is dropped when focus leaves it. */
+  function onLeave(e: FocusEvent, note: CopyNote) {
+    if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+    if (!note.suggestion.trim() && !note.comment.trim()) remove(note.id);
+  }
+
   onMount(() => {
+    void fetch('/dev/copy-notes').then((r) => r.json()).then((d) => {
+      notes = d.notes;
+      notesFile = d.file;
+      loaded = true;
+    });
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== location.origin || !e.data?.hubGallery) return;
-      heights[e.data.hubGallery] = e.data.height;
-      texts[e.data.hubGallery] = e.data.texts;
+      const d = e.data;
+      if (e.origin !== location.origin || !d?.hubGallery) return;
+      if (d.height !== undefined) heights[d.hubGallery] = d.height;
+      if (d.texts) texts[d.hubGallery] = d.texts;
+      if (d.markerOrder) markerOrder[d.hubGallery] = d.markerOrder;
+      if (d.noteAt) void addNote(d.hubGallery, d.noteAt);
     };
     addEventListener('message', onMessage);
     return () => removeEventListener('message', onMessage);
@@ -33,38 +121,73 @@
 
 <svelte:head><title>Your library: every state</title></svelte:head>
 
+{#snippet noteCard(note: CopyNote, showWhere: boolean)}
+  <div class="note" class:done={note.done} data-note={note.id} onfocusout={(e) => onLeave(e, note)}>
+    <div class="top">
+      <span class="n">{note.n}</span>
+      <span class="where">{note.card} · {CARD_TICKET[note.card] ?? 'BOO-205'}{showWhere ? ` · from ${titleOf[note.state] ?? note.state}` : ''}</span>
+      <label class="tick" title="Done: the edit is in the code"><input type="checkbox" bind:checked={note.done} onchange={save} /> done</label>
+      <button class="x" aria-label="Delete note {note.n}" onclick={() => remove(note.id)}>×</button>
+    </div>
+    <p class="orig">“{note.text}”</p>
+    <input class="suggest" placeholder="Suggested wording (optional)" bind:value={note.suggestion} oninput={save} />
+    <textarea rows="2" placeholder="Note" bind:value={note.comment} oninput={save}></textarea>
+  </div>
+{/snippet}
+
 <div class="gallery">
   <header>
     <h1>Your library, every state</h1>
     <p>Made-up library states drawn by the real cards. Nothing here talks to the server, so the buttons are safe to press, but the windows they open don't show. Edit the states in <code>src/lib/dev/hubStates.ts</code>.</p>
-    <div class="widths">
+    <div class="bar">
       Width:
       <button class:on={width === 1120} onclick={() => (width = 1120)}>Laptop</button>
       <button class:on={width === 760} onclick={() => (width = 760)}>Narrow window</button>
     </div>
-    <div class="widths">
+    <div class="bar">
       Highlight:
       <button class:on={mode === 'first'} onclick={() => (mode = 'first')} title="Each piece of wording is marked where it first appears, so reading top to bottom shows it once">First time it appears</button>
       <button class:on={mode === 'only'} onclick={() => (mode = 'only')} title="Wording no other state shows">Only in this state</button>
       <button class:on={mode === 'off'} onclick={() => (mode = 'off')}>Off</button>
       <small>Numbers, times and dates count as the same wording.</small>
     </div>
+    <div class="bar">
+      Notes:
+      <button class:on={noteMode} onclick={() => (noteMode = !noteMode)} title="On: click any wording to note it. Off: clicks reach the page's buttons">Click wording to note it</button>
+      <button class:on={preview} onclick={() => (preview = !preview)} title="Show suggested wording in place of the real wording">Preview suggestions</button>
+      <small>
+        {open} open, {notes.length - open} done{#if notesFile} · saved to <code>{notesFile}</code>, outside the repo: delete it when the edits are in{/if}
+        {#if saveError}<b class="err">{saveError}</b>{/if}
+      </small>
+    </div>
     <nav>
       {#each HUB_STATES as s (s.id)}<a href="#{s.id}">{s.title}{#if mode !== 'off' && texts[s.id]} <b>{marked[s.id]?.length ?? 0}</b>{/if}</a>{/each}
     </nav>
   </header>
 
+  {#if orphans.length}
+    <section class="orphans">
+      <h2>Wording changed <span class="sub">These notes' wording no longer shows in any state: the edit is likely in. Tick them done or delete them.</span></h2>
+      <div class="orphan-list">{#each orphans as note (note.id)}{@render noteCard(note, true)}{/each}</div>
+    </section>
+  {/if}
+
   {#each HUB_STATES as s (s.id)}
     <section id={s.id}>
       <h2>{s.title}{#if mode !== 'off' && texts[s.id]} <span class="count">{marked[s.id]?.length ?? 0} highlighted</span>{/if}</h2>
       <p class="shows">{s.shows}</p>
-      <iframe
-        title={s.title}
-        bind:this={frames[s.id]}
-        src="/dev/hub-gallery/frame?state={s.id}"
-        style:width="{width}px"
-        style:height="{heights[s.id] ?? 600}px"
-      ></iframe>
+      <div class="row">
+        <iframe
+          title={s.title}
+          bind:this={frames[s.id]}
+          src="/dev/hub-gallery/frame?state={s.id}"
+          style:width="{width}px"
+          style:height="{heights[s.id] ?? 600}px"
+        ></iframe>
+        <aside class="margin">
+          {#each marginNotes(s.id) as note (note.id)}{@render noteCard(note, false)}{/each}
+        </aside>
+      </div>
     </section>
   {/each}
 </div>
@@ -72,19 +195,34 @@
 <style>
   :global(html), :global(body) { height: auto; overflow: auto; }
   .gallery { padding: 28px 36px 80px; color: var(--text); }
-  header { max-width: 900px; margin-bottom: 24px; }
+  header { max-width: 1100px; margin-bottom: 24px; }
   h1 { font-size: 22px; margin: 0 0 8px; font-weight: 600; }
   header p { color: var(--text-subtle); font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
-  .widths { font-size: 12px; color: var(--text-subtle); margin-bottom: 12px; }
-  .widths button { font: inherit; padding: 3px 10px; margin-left: 4px; border-radius: 6px; border: 1px solid var(--border, #444); background: none; color: inherit; cursor: pointer; }
-  .widths button.on { background: var(--text); color: var(--bg, #000); }
+  .bar { font-size: 12px; color: var(--text-subtle); margin-bottom: 10px; }
+  .bar button { font: inherit; padding: 3px 10px; margin-left: 4px; border-radius: 6px; border: 1px solid var(--border, #444); background: none; color: inherit; cursor: pointer; }
+  .bar button.on { background: var(--text); color: var(--bg, #000); }
+  .bar small { margin-left: 8px; }
+  .err { color: #f66; margin-left: 6px; }
   nav { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
   nav a { color: var(--text-subtle); }
   section { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--border, #333); }
   h2 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+  .sub { font-weight: 400; font-size: 12px; color: var(--text-subtle); margin-left: 8px; }
   .count, nav b { font-weight: 500; font-size: 11px; padding: 1px 6px; border-radius: 8px; background: rgba(255, 214, 0, 0.32); color: var(--text); }
   .count { margin-left: 6px; vertical-align: 2px; }
-  .widths small { margin-left: 8px; }
   .shows { color: var(--text-subtle); font-size: 13px; margin: 0 0 12px; }
-  iframe { display: block; border: 1px solid var(--border, #333); border-radius: 10px; background: var(--bg, transparent); max-width: 100%; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+  iframe { display: block; flex: none; border: 1px solid var(--border, #333); border-radius: 10px; background: var(--bg, transparent); }
+  .margin { width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px; }
+  .orphan-list { display: grid; grid-template-columns: repeat(auto-fill, 300px); gap: 10px; margin-top: 12px; }
+  .note { border: 1px solid rgba(77, 163, 255, 0.5); border-radius: 8px; padding: 8px 10px; font-size: 12px; background: rgba(77, 163, 255, 0.06); }
+  .note.done { border-color: rgba(102, 204, 102, 0.4); background: none; opacity: .7; }
+  .top { display: flex; align-items: center; gap: 6px; }
+  .n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #4da3ff; color: #000; font: 600 10px/16px system-ui; text-align: center; }
+  .done .n { background: #6c6; }
+  .where { flex: 1; color: var(--text-subtle); font-size: 11px; }
+  .tick { font-size: 11px; color: var(--text-subtle); display: flex; align-items: center; gap: 3px; }
+  .x { background: none; border: none; color: var(--text-subtle); font-size: 15px; line-height: 1; padding: 0 2px; }
+  .orig { margin: 6px 0; color: var(--text-subtle); }
+  .suggest, textarea { width: 100%; font: inherit; color: inherit; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border, #444); border-radius: 5px; padding: 4px 6px; margin-top: 4px; resize: vertical; }
 </style>
