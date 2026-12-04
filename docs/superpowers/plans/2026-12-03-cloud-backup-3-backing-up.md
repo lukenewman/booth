@@ -25,14 +25,16 @@ All of stage 1's and stage 2's Global Constraints apply. In addition:
 ## Decisions this stage makes
 
 - **Parts and single uploads are 16 MiB.** A presigned PUT needs a known length, so the Mac encrypts each part into memory before sending it; 16 MiB × 3 uploads at once keeps memory modest. Three files upload at a time.
-- **One read pass per changed file** computes the layout, the audio bytes' sha256 and the whole file's sha256 together. A file whose size or modified time differ between before and after the pass is skipped this run ("changed while reading", not a failure).
+- **One read pass per changed file** computes the audio bytes' sha256 and the whole file's sha256 together (`hashLayout`, added to stage 1's splitter in Task 3; `layoutOf` only reads headers, and `hashSpan` plus a whole-file hash would read every file twice). A file whose size or modified time differ between before and after the pass is skipped this run ("changed while reading", not a failure).
 - **Before completing an upload the file is statted again**; if it changed since the hashing pass the multipart upload is aborted (or the single PUT not completed) and the file skipped. Content names promise content, so a changed file must never complete under the old name.
 - **A multipart upload in progress is recorded in `cloud_upload`** (name, upload id, salt, size, where the bytes come from) before the first part goes up. The next run asks the cloud which parts landed and sends only the rest, encrypting with the recorded salt. A recorded upload whose name this run no longer needs is aborted. **Before reusing a recorded salt, re-read the file's current layout, take start and length from it (never from the record), re-hash that span and confirm it still matches the hash the name was made from; if the file is gone, changed size or hashes differently, abort the upload and start over with a fresh salt.** A retag moves the audio span (a 21 KB shift was measured) without changing the audio hash, so the name is still wanted while the recorded start is stale; encrypting different bytes under the same salt reuses AES-GCM nonces, which leaks plaintext XOR and the object's authentication key. Pin it with a test: start a multipart upload, grow the file's tags, resume, and see the recorded upload aborted and restarted with a new salt.
 - **Records:** `cloud_file` per library file: the audio (or whole) object's name, the tag object's name, whether it's whole, the audio and whole-file sha256, the fingerprint, size and modified time when backed up. `backup_item` gets the same size and mtime with `dest_path` = the audio object's name and `sha256` = whole-file sha256, so status needs no change. `cloud_extra` per Booth-made file (cover art root, analysis root) by relative path. `backup_place` holds the places and their paths as of the last run, so a restore on a new Mac knows where Booth's folder and each folder source were.
 - **What a run uploads, in order:** audio and tag objects for files that need them; Booth-made files; the history logs (`log/<id>-a`, `log/<id>-p`, gzipped); then the snapshot (`db/<id>`, `VACUUM INTO`, local-only rows stripped as for the phone's snapshot, `integrity_check`, gzipped). Logs before the snapshot, so a listed snapshot always has its logs. Then the used-list.
 - **The used-list** is every name in `cloud_file` and `cloud_extra`. `cloud_file` rows are removed by `ON DELETE CASCADE` only when the library forgets the `audio_file`, which is exactly "audio the library has forgotten".
+- **An audit answering `storage_empty` ends the run as failed** with "Booth Cloud's storage looks empty; nothing was uploaded." and uploads nothing: a wrong bucket or key is likelier than a lost backup, and carrying on would re-upload the whole library into it.
+- **A complete whose answer is lost is retried once** before the file counts as failed; stage 2 made a retried complete safe.
 - **A file the cloud reports held is recorded without uploading**, including after stage 2's audit dropped a lost object (then it's not held and is uploaded again).
-- **Cloud destination online** = connected, not detached, key loaded and matching the cloud's key check, and the cloud answered within the last two minutes (from the sync loop's last good contact). The status shows which of these is missing.
+- **Cloud destination online** = connected, not detached, key loaded and matching the cloud's key check, and the cloud answered within the last two minutes (the sync loop's `cloudSyncStatus().lastOkAt`, which already exists). The status shows which of these is missing.
 - **Turning on** (`POST /api/backup/cloud`): if the cloud has a key check and the Keychain holds a key that matches it, reuse it (no new codes). If the cloud has a key check and the Keychain doesn't match, answer `needs_code`. Otherwise make a key, store it in the Keychain, make codes, send them (`PUT /recovery`), then `POST /backup/on`, then add the destination. With `{ code }`: unlock through `POST /recovery/key`, store the key, then issue a fresh set of codes (one was just spent) and show them.
 - **Turning off** (`DELETE /api/backup/cloud`) and **disconnecting from the cloud**: `POST /backup/off` (best effort when disconnecting), destination `active = 0`. The Keychain key stays. Connecting to a different cloud deactivates the cloud destination; its Keychain account differs, so turning on there makes a new key.
 
@@ -60,7 +62,7 @@ All of stage 1's and stage 2's Global Constraints apply. In addition:
   - `cloud_extra (root TEXT NOT NULL CHECK (root IN ('artwork', 'analysis')), rel_path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, mtime_ms INTEGER NOT NULL, PRIMARY KEY (root, rel_path))`
   - `cloud_upload (name TEXT PRIMARY KEY, upload_id TEXT NOT NULL, salt BLOB NOT NULL, size INTEGER NOT NULL, source TEXT NOT NULL, started_at TEXT NOT NULL)` (`source` is JSON `{ path, start, length }`)
   - `backup_place (name TEXT PRIMARY KEY, path TEXT NOT NULL)`
-- Produces (TS): `export interface Destination { id: string; kind: 'folder' | 'cloud'; path: string; sameDisk: boolean; online: boolean; needsCode?: boolean; problem?: string | null }`; `export function libraryFiles(db: Database): LibraryFile[]` (unchanged query, now exported); `export function addCloudDestination(db: Database, cloudUrl: string): Destination` (adopts an inactive cloud row with the same URL, else inserts).
+- Produces (TS): `export interface Destination { id: string; kind: 'folder' | 'cloud'; path: string; sameDisk: boolean; online: boolean; needsCode?: boolean; problem?: string | null }`; `export function libraryFiles(db: Database): LibraryFile[]` and its `LibraryFile` type (unchanged query, now exported); `export function addCloudDestination(db: Database, cloudUrl: string): Destination` (adopts an inactive cloud row with the same URL, else inserts).
 
 - [ ] **Step 1: Write the failing test** — start `scripts/verify-cloud-backup-run.ts` with migrations on `:memory:` and:
 
@@ -97,19 +99,20 @@ git commit -m "feat(backup): Booth Cloud as a kind of backup destination, with i
 
 **Files:**
 - Create: `src/lib/server/cloudBackup/client.ts`
-- Test: `scripts/verify-cloud-backup-client.ts`
+- Modify: `cloud/backupRoutes.ts`, `cloud/README.md` (the backup endpoint table): a new `POST /backup/upload/abort` `{ name, uploadId }` → `{ ok }` (aborts the part upload in storage and ends its record; unknown or already-ended upload → `{ ok }` too; Mac only, not open to a detached Mac). Stage 2 has no abort route, and the client needs one for a file that changed mid-upload and for a resume that must start over with a fresh salt; otherwise the stale upload lingers until the daily job, a day after it was last asked about.
+- Test: `scripts/verify-cloud-backup-client.ts`, `scripts/verify-cloud-backup-routes.ts` (abort case added)
 
 **Interfaces:**
 - Consumes: stage 2's routes (table in stage 2, Task 3); `PART_PIECES`, `PIECE_SIZE`, `HEADER_SIZE`, `TAG_SIZE`, `encryptedSize` from the protocol module.
 - Produces:
-  - `export class CloudBackupError extends Error { constructor(readonly code: 'offline' | 'detached' | 'no_storage' | 'refused' | 'stopped', message: string) }`
+  - `export class CloudBackupError extends Error { constructor(readonly code: 'offline' | 'detached' | 'no_storage' | 'storage_empty' | 'refused' | 'stopped', message: string) }`
   - `export type EncryptPart = (fromPiece: number, toPiece: number) => AsyncIterable<Uint8Array>`
   - `export interface CloudBackupClient { audit(): Promise<{ checked: number; missing: number }>; exists(names: string[]): Promise<Set<string>>; upload(name: string, size: number, encrypt: EncryptPart, opts?: { resumeUploadId?: string; onUploadId?(id: string): void; beforeComplete?(): Promise<boolean>; shouldStop?(): boolean }): Promise<{ result: 'uploaded' | 'held' | 'skipped'; bytes: number }>; abortUpload(name: string, uploadId: string): Promise<void>; downloadUrls(names: string[]): Promise<Map<string, string>>; fetchObject(url: string, range?: { start: number; end: number }): Promise<ReadableStream<Uint8Array>>; usedList(names: string[]): Promise<{ nowUnused: number; backInUse: number }>; snapshots(): Promise<{ name: string; size: number; uploadedAt: string; logs: string[] }[]>; state(): Promise<{ on: boolean; keyCheck: string | null; offSince: string | null }>; turnOn(keyCheck: string): Promise<void>; turnOff(): Promise<void>; recoveryLeft(): Promise<{ left: number; withKey: number }>; replaceRecovery(codes: { proof: string; keyCopy: string }[]): Promise<void>; keyFromCode(proof: string): Promise<string>; claimThisMac(): Promise<void> }`
   - `export function createBackupClient(cfg: { url: string; token: string; fetch?: typeof fetch }): CloudBackupClient`
   - `export async function recoverWithCode(url: string, proof: string, deviceName: string, fetchImpl?: typeof fetch): Promise<{ token: string; keyCopy: string | null }>` (the sign-in route; no token)
-- Behaviour the tests pin: `exists` and `downloadUrls` batch by 1,000; `usedList` pages by 5,000; `upload` asks part links 32 at a time and again for any part whose PUT answers 403 (expired); with `resumeUploadId` it asks `upload/status` and skips parts already there; `beforeComplete` returning false aborts (multipart) or skips completing (single) and gives `'skipped'`; a network error or 5xx becomes `offline`; 409 `detached` becomes `detached`.
+- Behaviour the tests pin: `exists` and `downloadUrls` batch by 1,000; `usedList` pages by 5,000; `upload` asks part links 32 at a time and again for any part whose PUT answers 403 (expired); with `resumeUploadId` it asks `upload/status` and skips parts already there; `beforeComplete` returning false aborts (multipart) or skips completing (single) and gives `'skipped'`; a network error or 5xx becomes `offline` (except 503 `no_storage` and 503 `storage_empty`, which keep their own codes); 409 `detached` becomes `detached`; a complete that fails `offline` is retried once; `abortUpload` calls `POST /backup/upload/abort`.
 
-- [ ] **Step 1: Write the failing test** against an in-process `createCloud` + fake S3 (a helper `startTestCloud()` in `scripts/cloud-backup-fixture.ts`, reused by later tasks, returns `{ cloud, fake, url, desktopToken, fetch, stop }` where `fetch` routes requests for `url` to `cloud.fetch` and everything else to the real `fetch`, so presigned links reach the fake):
+- [ ] **Step 1: Write the failing test** against an in-process `createCloud` + fake S3 (a helper `startTestCloud()` in `scripts/cloud-backup-fixture.ts`, reused by later tasks, returns `{ cloud, fake, url, desktopToken, fetch, dropNextAnswer, stop }` where `fetch` routes requests for `url` to `cloud.fetch` and everything else to the real `fetch`, so presigned links reach the fake):
 
 ```ts
 // a 40 MiB object made of encrypted pieces: upload → 'uploaded', 3 parts; exists → held; upload again → 'held'
@@ -119,24 +122,29 @@ git commit -m "feat(backup): Booth Cloud as a kind of backup destination, with i
 // 2,500 names: exists makes 3 requests; usedList with 12,000 names makes start + 3 adds + finish
 // cloud down (stop the cloud) → CloudBackupError 'offline'
 // detached token → 'detached' on upload, exists still works
+// audit with records on file and the fake bucket emptied → CloudBackupError 'storage_empty'
+// abortUpload mid-multipart → the fake holds no open upload for that name; aborting again → no error
+// first complete's answer lost (fixture.dropNextAnswer('/backup/upload/complete'): the cloud handles it, the client sees a network error) → retried once, object recorded
 ```
+
+And in `verify-cloud-backup-routes.ts`: `POST /backup/upload/abort` ends the upload (its `upload/status` → 404 `unknown_upload`), answers `{ ok }` for an unknown id, and a detached token gets 409 `detached`.
 
 - [ ] **Step 2: Run it to see it fail**
 
 Run: `bun verify scripts/verify-cloud-backup-client.ts`
 Expected: import error.
 
-- [ ] **Step 3: Implement `client.ts` and `scripts/cloud-backup-fixture.ts`.**
+- [ ] **Step 3: Implement the abort route, `client.ts` and `scripts/cloud-backup-fixture.ts`.** The fixture's `fetch` also offers `dropNextAnswer(pathSuffix)`: pass the request to the cloud, then throw a network error instead of returning its answer.
 
 - [ ] **Step 4: Run it to see it pass**
 
-Run: `bun verify scripts/verify-cloud-backup-client.ts`
-Expected: `OK`.
+Run: `bun verify scripts/verify-cloud-backup-client.ts && bun verify scripts/verify-cloud-backup-routes.ts`
+Expected: `OK`, `OK`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/server/cloudBackup/client.ts scripts/cloud-backup-fixture.ts scripts/verify-cloud-backup-client.ts
+git add cloud/backupRoutes.ts cloud/README.md src/lib/server/cloudBackup/client.ts scripts/cloud-backup-fixture.ts scripts/verify-cloud-backup-client.ts scripts/verify-cloud-backup-routes.ts
 git commit -m "feat(cloud-backup): the Mac's client uploads straight to storage, in resumable parts (BOO-125)"
 ```
 
@@ -146,11 +154,13 @@ git commit -m "feat(cloud-backup): the Mac's client uploads straight to storage,
 
 **Files:**
 - Create: `src/lib/server/cloudBackup/run.ts`
-- Test: `scripts/verify-cloud-backup-run.ts` (main body)
+- Modify: `src/lib/server/cloudBackup/split.ts` (add `hashLayout`)
+- Test: `scripts/verify-cloud-backup-run.ts` (main body), `scripts/verify-cloud-backup-split.ts` (`hashLayout` agrees with `hashSpan` and a whole-file sha256 for every fixture format)
 
 **Interfaces:**
-- Consumes: `libraryFiles`, `copyPathFor`, `Place` (`backup/library.ts`); `layoutOf`, `hashSpan`, `tagObject` (stage 1 split); `deriveKeys`, `objectName`, `snapshotName`, `logName` (stage 1 keys); `encryptPieces`, `encryptBytes`, `newSalt` (stage 1 format); `CloudBackupClient` (Task 2); `stripLocalOnly` (`cloud/snapshotStrip.ts`).
+- Consumes: `libraryFiles`, `copyPathFor`, `Place` (`backup/library.ts`); `layoutOf`, `hashSpan` (resume re-check only), `tagObject` (stage 1 split); `deriveKeys`, `objectName`, `snapshotName`, `logName` (stage 1 keys); `encryptPieces`, `encryptBytes`, `newSalt` (stage 1 format); `CloudBackupClient` (Task 2); `stripLocalOnly` (`cloud/snapshotStrip.ts`).
 - Produces:
+  - in `split.ts`: `export async function hashLayout(path: string, layout: Layout): Promise<{ audioSha256: string | null; fileSha256: string }>` — one pass of positioned reads; `audioSha256` null for a whole layout
   - `export interface CloudBackupDeps { client: CloudBackupClient; keys: LibraryKeys; snapshotDb(to: string): void; logs: { annotations: string; playlists: string }; extraRoots: { artwork: string; analysis: string }; places: Place[]; concurrency?: number; /** tests: called after a file's hashing pass, before its upload */ afterHash?(path: string): Promise<void> }`
   - `export interface CloudBackupResult extends BackupResult { bytesUploaded: number; audioUploaded: number; tagsUploaded: number; extrasUploaded: number; changedWhileReading: number }`
   - `export async function runCloudBackup(db: Database, deps: CloudBackupDeps, opts: { destinationId: string; shouldStop?: () => boolean; onProgress?: () => void }): Promise<CloudBackupResult>` — writes a `backup_run` row and finishes it like `runLibraryBackup`.
@@ -178,6 +188,7 @@ assert(r3.audioUploaded === 0 && r3.tagsUploaded === 2, 'retags upload only tag 
 // the snapshot: download db/<newest>, decrypt, gunzip → integrity_check ok, cloud_file has 5 rows, backup_place has the places
 // behaviour 8: backupStatus(db, { cloud: online }) → cloud destination releasesNotBackedUp 0 after a run; after a retag + sync and before a run, 1
 // a stop request mid-run → state 'stopped'; the next run carries on
+// storage_empty: empty the fake bucket after a run → next run fails with the storage-empty message and makes no upload requests
 ```
 
 - [ ] **Step 2: Run it to see it fail**
@@ -189,13 +200,13 @@ Expected: import error for `run.ts`.
 
 - [ ] **Step 4: Run it to see it pass**
 
-Run: `bun verify scripts/verify-cloud-backup-run.ts`
-Expected: `OK`. Time it; record the run time in the commit message.
+Run: `bun verify scripts/verify-cloud-backup-run.ts && bun verify scripts/verify-cloud-backup-split.ts`
+Expected: `OK`, `OK`. Time the run test; record the run time in the commit message.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/server/cloudBackup/run.ts scripts/verify-cloud-backup-run.ts
+git add src/lib/server/cloudBackup/run.ts src/lib/server/cloudBackup/split.ts scripts/verify-cloud-backup-run.ts scripts/verify-cloud-backup-split.ts
 git commit -m "feat(cloud-backup): a backup run uploads each distinct audio once, tags separately, then the snapshot and logs (BOO-125)"
 ```
 
@@ -207,7 +218,7 @@ git commit -m "feat(cloud-backup): a backup run uploads each distinct audio once
 - Create: `src/lib/server/cloudBackup/setup.ts` (pure, takes deps)
 - Create: `src/lib/server/cloudBackup/live.ts` (real client, Keychain, account, cached keys, online state)
 - Create: `src/routes/api/backup/cloud/+server.ts`
-- Modify: `src/lib/server/backup/runner.ts` (a cloud destination runs `runCloudBackup` with live deps; `maybeCloudBackup`), `src/lib/server/backup/index.ts` (call `maybeCloudBackup` where the post-sync snapshot is taken), `src/routes/api/backup/+server.ts` (pass the cloud state to `backupStatus`), `src/routes/api/cloud/connect/+server.ts` (disconnect and replace turn backup off), `src/lib/server/cloud/live.ts` (expose the time of the last good contact)
+- Modify: `src/lib/server/backup/runner.ts` (a cloud destination runs `runCloudBackup` with live deps; `maybeCloudBackup`), `src/lib/server/backup/index.ts` (call `maybeCloudBackup` where the post-sync snapshot is taken), `src/routes/api/backup/+server.ts` (pass the cloud state to `backupStatus`), `src/routes/api/cloud/connect/+server.ts` (disconnect and replace turn backup off)
 - Test: `scripts/verify-cloud-backup-setup.ts`
 
 **Interfaces:**
@@ -249,7 +260,7 @@ Expected: all `OK`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/server/cloudBackup/setup.ts src/lib/server/cloudBackup/live.ts src/routes/api/backup/cloud/+server.ts src/lib/server/backup/runner.ts src/lib/server/backup/index.ts src/routes/api/backup/+server.ts src/routes/api/cloud/connect/+server.ts src/lib/server/cloud/live.ts scripts/verify-cloud-backup-setup.ts
+git add src/lib/server/cloudBackup/setup.ts src/lib/server/cloudBackup/live.ts src/routes/api/backup/cloud/+server.ts src/lib/server/backup/runner.ts src/lib/server/backup/index.ts src/routes/api/backup/+server.ts src/routes/api/cloud/connect/+server.ts scripts/verify-cloud-backup-setup.ts
 git commit -m "feat(cloud-backup): turn Booth Cloud backup on with new recovery codes; runs by hand and after syncs (BOO-125)"
 ```
 
