@@ -1,12 +1,14 @@
 <script lang="ts">
   /**
-   * Backups, above the local source's sync history: each backup folder, its
-   * last backup and what isn't in it, a run in progress, and adding another.
+   * Backups, above the local source's sync history: each backup folder and
+   * Booth Cloud, its last backup and what isn't in it, a run in progress, and
+   * adding another. Turning Booth Cloud on shows new recovery codes once.
    */
   import { onMount, untrack } from 'svelte';
   import { backupProgress, formatRemaining, type ProgressSample } from '$lib/backupEta';
   import { backup, destinationLabel, formatBytes, type DestinationStatus } from '$lib/stores/backup.svelte';
   import { chooseFolder } from '$lib/pickFolder';
+  import RecoveryCodes from './RecoveryCodes.svelte';
 
   let path = $state('');
   let busy = $state(false);
@@ -24,11 +26,35 @@
     await backup.load();
     pending = null;
   }
+  // Booth Cloud: turning on (codes shown once), the paused state's code field, turning off.
+  let cloudCodes = $state<string[] | null>(null);
+  let cloudBusy = $state(false);
+  let cloudProblem = $state<string | null>(null);
+  let askCode = $state(false);
+  let code = $state('');
+  async function enableCloud(withCode?: string) {
+    cloudBusy = true;
+    cloudProblem = null;
+    const r = await backup.enableCloud(withCode);
+    cloudBusy = false;
+    if (r.needsCode) { askCode = true; return; }
+    if (r.error) { cloudProblem = r.error; return; }
+    askCode = false;
+    code = '';
+    if (r.codes) cloudCodes = r.codes;
+  }
+  async function disableCloud() {
+    removing = null;
+    cloudProblem = await backup.disableCloud();
+  }
+  const cloudHost = (url: string) => { try { return new URL(url).host; } catch { return url; } };
+
   const isPending = (id: string) => !!pending && (pending.id === id || pending.id === 'all');
 
   const s = $derived(backup.status);
   const dests = $derived(s?.destinations ?? []);
   const connected = $derived(dests.filter((d) => d.destination.online));
+  const hasCloud = $derived(dests.some((d) => d.destination.kind === 'cloud'));
 
   // Bytes copied, sampled at each poll while a backup runs: how far through, and roughly how long is left.
   let samples = $state<Record<string, ProgressSample[]>>({});
@@ -83,6 +109,9 @@
   function lastResult(d: DestinationStatus): string | null {
     const r = d.lastRun;
     if (!r || r.state !== 'done' || !r.finishedAt) return null;
+    if (d.destination.kind === 'cloud') {
+      return `Backup finished ${when(r.finishedAt)}: ${r.copied ? `uploaded ${n(r.copied)} file${r.copied === 1 ? '' : 's'} (${formatBytes(r.bytes)})` : 'nothing new to upload'}.`;
+    }
     const parts = [];
     // A verify also copies what's new, so `copied` is new files plus damaged copies replaced.
     if (r.verify) parts.push(`${n(r.checked)} cop${r.checked === 1 ? 'y' : 'ies'} intact${r.copied ? `, ${n(r.copied)} copied fresh (new, or no longer matching)` : ''}`);
@@ -98,7 +127,7 @@
 
   function summary(d: DestinationStatus): string {
     const last = d.lastBackupAt ? `Last backup ${when(d.lastBackupAt)}.` : d.filesHeld ? 'A backup was started but hasn’t finished.' : 'No backup yet.';
-    if (d.releasesNotBackedUp) return `${last} ${n(d.releasesNotBackedUp)} release${d.releasesNotBackedUp === 1 ? '' : 's'} not in it (${formatBytes(d.bytesToCopy)} to copy).`;
+    if (d.releasesNotBackedUp) return `${last} ${n(d.releasesNotBackedUp)} release${d.releasesNotBackedUp === 1 ? '' : 's'} not in it (${formatBytes(d.bytesToCopy)} to ${d.destination.kind === 'cloud' ? 'upload' : 'copy'}).`;
     return d.lastBackupAt ? `${last} Everything is in it.` : last;
   }
 
@@ -111,6 +140,10 @@
     {#if s?.running}<button class="link right" onclick={() => backup.stop()}>stop</button>{/if}
   </div>
 
+  {#if cloudCodes}
+    <RecoveryCodes codes={cloudCodes} note="These codes are now the only way to get your backup back if this Mac is lost. Keep them somewhere safe: Booth doesn’t keep a copy." onDone={() => (cloudCodes = null)} />
+  {/if}
+
   {#if s && !dests.length}
     <p>Pick a folder on another drive (an external disk, a NAS, or a folder your cloud storage syncs). Booth copies your music and its database there, checks each copy, and keeps track of what isn’t backed up yet. It adds and updates copies and never removes your music from that folder; it keeps the newest 10 database snapshots. You can add more than one.</p>
   {/if}
@@ -118,13 +151,27 @@
   {#each dests as d (d.destination.id)}
     <div class="dest">
       <div class="line">
-        <span class="name" title={d.destination.path}>{destinationLabel(d.destination.path)}</span>
-        <span class="path">{d.destination.path}</span>
+        {#if d.destination.kind === 'cloud'}
+          <span class="name" title={d.destination.path}>Booth Cloud</span>
+          <span class="path">{cloudHost(d.destination.path)} · encrypted on this Mac</span>
+        {:else}
+          <span class="name" title={d.destination.path}>{destinationLabel(d.destination.path)}</span>
+          <span class="path">{d.destination.path}</span>
+        {/if}
         {#if d.destination.sameDisk}<span class="tag" title="It won’t help if the disk your music is on fails.">same disk as your music</span>{/if}
       </div>
       {#if d.running}
         <div class="muted"><span class="spinner" aria-hidden="true"></span>{#if d.running.filesTotal}Backing up… {progressLine(d)} <span class="sub">({n(d.running.filesDone)} of {n(d.running.filesTotal)} files · {formatBytes(d.running.bytesDone)} of {formatBytes(d.running.bytesTotal)})</span>{:else}Looking at what needs copying…{/if}</div>
         <progress max={d.running.bytesTotal || 1} value={d.running.bytesDone}></progress>
+      {:else if d.destination.kind === 'cloud' && d.destination.needsCode}
+        <p class="warn" data-testid="cloud-paused">Enter a recovery code to keep backing up.</p>
+        <form onsubmit={(e) => { e.preventDefault(); if (code.trim()) void enableCloud(code.trim()); }}>
+          <label class="visually-hidden" for="cloud-code">Recovery code</label>
+          <input id="cloud-code" bind:value={code} placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off" disabled={cloudBusy} />
+          <button class="button secondary" type="submit" disabled={!code.trim() || cloudBusy}>{cloudBusy ? 'Checking…' : 'Continue'}</button>
+        </form>
+      {:else if d.destination.kind === 'cloud' && !d.destination.online}
+        <div class="muted">{d.destination.problem ?? 'Booth Cloud can’t be reached.'}{#if d.lastBackupAt} Last backup {when(d.lastBackupAt)}.{/if}</div>
       {:else if !d.destination.online}
         <div class="muted">Not connected{#if d.lastBackupAt}; last backup {when(d.lastBackupAt)}{/if}. Connect it to back up or check it.</div>
       {:else}
@@ -136,7 +183,11 @@
           <p class="warn">{n(d.lastRun.failed)} file{d.lastRun.failed === 1 ? '' : 's'} couldn’t be copied last time; they’ll be tried again.</p>
         {/if}
       {/if}
-      {#if removing === d.destination.id}
+      {#if removing === d.destination.id && d.destination.kind === 'cloud'}
+        <div class="row confirm">Booth stops backing up to Booth Cloud. What’s there stays for 90 days; turning it back on within that time carries on from there.
+          <button class="button secondary" onclick={disableCloud}>Turn off</button>
+          <button class="link" onclick={() => (removing = null)}>cancel</button></div>
+      {:else if removing === d.destination.id}
         <div class="row confirm">Booth stops backing up here. The backup stays in the folder; add the folder again to pick it back up.
           <button class="button secondary" onclick={() => remove(d.destination.id)}>Remove</button>
           <button class="link" onclick={() => (removing = null)}>cancel</button></div>
@@ -146,13 +197,31 @@
             <span class="working" role="status"><span class="spinner" aria-hidden="true"></span>{pending?.verify ? 'Verifying backup…' : 'Backing up…'}</span>
           {:else if d.destination.online && !s?.running}
             <button class="button secondary" disabled={!!pending} onclick={() => run(d.destination.id)}>Back up now</button>
-            {#if d.lastBackupAt}<button class="link" disabled={!!pending} title="Re-read every copy and replace any that no longer match what was backed up" onclick={() => run(d.destination.id, true)}>verify backup</button>{/if}
+            {#if d.lastBackupAt && d.destination.kind === 'folder'}<button class="link" disabled={!!pending} title="Re-read every copy and replace any that no longer match what was backed up" onclick={() => run(d.destination.id, true)}>verify backup</button>{/if}
           {/if}
-          <button class="link right" onclick={() => (removing = d.destination.id)}>remove</button>
+          <button class="link right" onclick={() => (removing = d.destination.id)}>{d.destination.kind === 'cloud' ? 'turn off' : 'remove'}</button>
         </div>
       {/if}
     </div>
   {/each}
+
+  {#if s?.cloud?.connected && !hasCloud}
+    <div class="dest cloud-offer">
+      {#if askCode}
+        <p>This Booth Cloud already holds a backup made with a key this Mac doesn’t have. Enter one of its recovery codes to carry on with it.</p>
+        <form onsubmit={(e) => { e.preventDefault(); if (code.trim()) void enableCloud(code.trim()); }}>
+          <label class="visually-hidden" for="cloud-code-on">Recovery code</label>
+          <input id="cloud-code-on" bind:value={code} placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off" disabled={cloudBusy} />
+          <button class="button secondary" type="submit" disabled={!code.trim() || cloudBusy}>{cloudBusy ? 'Checking…' : 'Continue'}</button>
+          <button class="link" type="button" onclick={() => (askCode = false)}>cancel</button>
+        </form>
+      {:else}
+        <p>Booth Cloud can keep a copy of your whole library too, encrypted on this Mac before it leaves. Each recording is uploaded once; retagging never uploads the audio again. Turning it on makes new recovery codes. If this Mac and every code are lost, the backup can’t be read.</p>
+        <div class="row"><button class="button secondary" disabled={cloudBusy} onclick={() => enableCloud()}>{cloudBusy ? 'Turning on…' : 'Back up to Booth Cloud'}</button></div>
+      {/if}
+    </div>
+  {/if}
+  {#if cloudProblem}<p class="problem">{cloudProblem}</p>{/if}
 
   {#if s}
     {#if typing}

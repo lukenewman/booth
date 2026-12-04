@@ -5,17 +5,22 @@ import { runMigrations } from '$lib/server/db/migrate';
 import { addDestination, backupStatus, BackupError } from '$lib/server/backup/library';
 import { libraryRoots, recoverOnce } from '$lib/server/backup/runner';
 import { cloudBackupState, refreshCloudBackupState } from '$lib/server/cloudBackup/live';
+import { cloudConfig } from '$lib/server/cloud/config';
 import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 
-/** GET → the backup status: each destination's last backup, what's not in it, a run in progress. */
+/**
+ * GET → the backup status: each destination's last backup, what's not in it, a run in progress;
+ * and `cloud`: whether this Mac is connected to a Booth Cloud it could back up to.
+ */
 export const GET: RequestHandler = async () => {
   const db = getDb();
   // The dev server reloads code without reopening the database, so a new migration may not be applied yet.
   runMigrations(db);
   recoverOnce(db);
   await refreshCloudBackupState(db);
-  const s = backupStatus(db, { libraryRoots: libraryRoots(db), cloud: cloudBackupState() });
-  return json({ ...s, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: d.destination.kind === 'folder' ? tildePath(d.destination.path) : d.destination.path } })) });
+  const cloud = cloudBackupState();
+  const s = backupStatus(db, { libraryRoots: libraryRoots(db), cloud });
+  return json({ ...s, cloud: { connected: cloudConfig() !== null, ...cloud }, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: d.destination.kind === 'folder' ? tildePath(d.destination.path) : d.destination.path } })) });
 };
 
 /** POST { path } → add that folder as a destination. 400 { error } when it won't do. */

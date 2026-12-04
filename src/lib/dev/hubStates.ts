@@ -51,7 +51,7 @@ function sources(s: Partial<Omit<Sources, 'anyConnected'>> = {}): Sources {
 function dest(path: string, o: { days?: number | null; online?: boolean; running?: boolean } = {}): DestinationStatus {
   const days = o.days === undefined ? 0 : o.days;
   return {
-    destination: { id: path, path, sameDisk: false, online: o.online ?? true },
+    destination: { id: path, kind: 'folder', path, sameDisk: false, online: o.online ?? true },
     lastBackupAt: days === null ? null : daysAgo(days),
     daysSince: days,
     releasesNotBackedUp: 0,

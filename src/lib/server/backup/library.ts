@@ -439,7 +439,7 @@ export interface DestinationStatus {
   /** Files the destination holds. */
   filesHeld: number;
   running: { startedAt: string; filesTotal: number; filesDone: number; bytesTotal: number; bytesDone: number } | null;
-  lastRun: { state: string; finishedAt: string | null; error: string | null; failed: number; copied: number; moved: number; checked: number; verify: boolean } | null;
+  lastRun: { state: string; finishedAt: string | null; error: string | null; failed: number; copied: number; moved: number; checked: number; verify: boolean; bytes: number } | null;
 }
 
 export interface BackupStatus {
@@ -477,7 +477,7 @@ export function backupStatus(db: Database, opts: { libraryRoots?: string[]; clou
     } else if (run) {
       let failed = 0;
       try { failed = run.failed ? (JSON.parse(run.failed) as { count: number }).count : 0; } catch { failed = 0; }
-      st.lastRun = { state: run.state, finishedAt: run.finished_at, error: run.error, failed, copied: run.files_copied, moved: run.files_moved, checked: run.files_checked, verify: run.verify === 1 };
+      st.lastRun = { state: run.state, finishedAt: run.finished_at, error: run.error, failed, copied: run.files_copied, moved: run.files_moved, checked: run.files_checked, verify: run.verify === 1, bytes: run.bytes_done };
     }
     const outstanding = new Set<string>();
     for (const f of files) {

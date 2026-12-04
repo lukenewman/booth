@@ -3,7 +3,8 @@
  * the library. Polls while a run is going.
  */
 export interface DestinationStatus {
-  destination: { id: string; path: string; sameDisk: boolean; online: boolean };
+  /** A folder, or Booth Cloud (`path` is its address; `needsCode`/`problem` say why it's not online). */
+  destination: { id: string; kind: 'folder' | 'cloud'; path: string; sameDisk: boolean; online: boolean; needsCode?: boolean; problem?: string | null };
   lastBackupAt: string | null;
   daysSince: number | null;
   releasesNotBackedUp: number;
@@ -11,7 +12,7 @@ export interface DestinationStatus {
   bytesToCopy: number;
   filesHeld: number;
   running: { startedAt: string; filesTotal: number; filesDone: number; bytesTotal: number; bytesDone: number } | null;
-  lastRun: { state: string; finishedAt: string | null; error: string | null; failed: number; copied: number; moved: number; checked: number; verify: boolean } | null;
+  lastRun: { state: string; finishedAt: string | null; error: string | null; failed: number; copied: number; moved: number; checked: number; verify: boolean; bytes: number } | null;
 }
 
 export interface BackupStatus {
@@ -20,6 +21,8 @@ export interface BackupStatus {
   daysSince: number | null;
   releasesNotBackedUp: number;
   running: boolean;
+  /** Whether this Mac is connected to a Booth Cloud, and the cloud backup's state. */
+  cloud?: { connected: boolean; online: boolean; needsCode: boolean; problem: string | null };
 }
 
 const post = (url: string, body?: unknown) =>
@@ -55,6 +58,27 @@ class BackupStore {
   async start(opts: { destinationId?: string; verify?: boolean } = {}) {
     await post('/api/backup/run', opts);
     await this.load();
+  }
+
+  /** Turn Booth Cloud backup on (with a recovery code when the Keychain lost the key). `codes` are new recovery codes to show once. */
+  async enableCloud(code?: string): Promise<{ codes?: string[] | null; needsCode?: boolean; error?: string }> {
+    const res = await post('/api/backup/cloud', code ? { code } : {});
+    const data = await res.json().catch(() => ({}));
+    await this.load();
+    if (res.ok) return { codes: data.codes ?? null };
+    if (data.error === 'needs_code') return { needsCode: true };
+    if (data.error === 'wrong_code') return { error: 'That recovery code isn’t right.' };
+    if (data.error === 'unreachable') return { error: 'Booth Cloud can’t be reached.' };
+    if (data.error === 'not_connected') return { error: 'Connect to Booth Cloud first.' };
+    return { error: typeof data.error === 'string' ? data.error : 'Something went wrong.' };
+  }
+
+  async disableCloud(): Promise<string | null> {
+    const res = await fetch('/api/backup/cloud', { method: 'DELETE' });
+    await this.load();
+    if (res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    return data.error === 'unreachable' ? 'Booth Cloud can’t be reached, so backup is still on there. Try again when it’s back.' : (data.error ?? 'Something went wrong.');
   }
 
   async stop() {

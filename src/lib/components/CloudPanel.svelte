@@ -6,7 +6,8 @@
    * state until "I've saved them" and are never logged or stored.
    */
   import { onMount } from 'svelte';
-  import { agoText, countdownText, groupRecoveryCode, syncProblem } from '$lib/cloudPanel';
+  import { agoText, countdownText, syncProblem } from '$lib/cloudPanel';
+  import RecoveryCodes from './RecoveryCodes.svelte';
 
   interface Status {
     configured: boolean;
@@ -17,6 +18,8 @@
     cloud: { snapshotAt: string | null } | null;
     desktopMigration: string | null;
     cloudMigration: string | null;
+    /** Recovery codes still unspent on the cloud; null when it can't be asked. */
+    recovery: { left: number; withKey: number } | null;
   }
   interface Device { id: string; kind: 'desktop' | 'phone'; name: string; lastSeenAt: string | null; thisMac: boolean }
   /** `phones`: the phones already listed when the code was made, so a new one shows it was claimed. */
@@ -88,7 +91,7 @@
       if (!res.ok) { problem = connectProblem(res.status, data?.error); return; }
       secret = '';
       address = '';
-      recoveryCodes = Array.isArray(data?.recoveryCodes) ? data.recoveryCodes.map((c: unknown) => groupRecoveryCode(String(c))) : [];
+      recoveryCodes = Array.isArray(data?.recoveryCodes) ? data.recoveryCodes.map((c: unknown) => String(c)) : [];
       warning = typeof data?.warning === 'string' ? data.warning : null;
       await refresh();
     } catch {
@@ -160,12 +163,7 @@
   </div>
 
   {#if recoveryCodes}
-    <div class="codes" data-testid="recovery-codes">
-      <p>Keep these somewhere safe. Each one gets you back in if you lose this Mac.</p>
-      <ol>{#each recoveryCodes as c, i (i)}<li><code>{c}</code></li>{/each}</ol>
-      {#if warning}<p class="warn">{warning}</p>{/if}
-      <button class="button secondary" onclick={() => { recoveryCodes = null; warning = null; }}>I’ve saved them</button>
-    </div>
+    <RecoveryCodes codes={recoveryCodes} note="Keep these somewhere safe. Each one gets you back in if you lose this Mac." {warning} onDone={() => { recoveryCodes = null; warning = null; }} />
   {/if}
 
   {#if status && !status.configured}
@@ -190,6 +188,7 @@
       {#if status.outbox}{plural(status.outbox, 'edit', 'edits')} waiting to send.{/if}
       {#if status.cloud?.snapshotAt}Last snapshot: {agoText(status.cloud.snapshotAt, now)}.{/if}
     </div>
+    {#if status.recovery}<div class="muted" data-testid="cloud-recovery">{plural(status.recovery.left, 'recovery code', 'recovery codes')} left.</div>{/if}
     {#if problemText}<p class="warn" data-testid="cloud-problem" title={status.lastError ?? ''}>{problemText}</p>{/if}
 
     <div class="sub-label">devices</div>
@@ -273,8 +272,6 @@
   }
   .button.secondary { background: var(--bg-input); border-color: var(--border-strong); color: var(--text); }
   .button:disabled { opacity: 0.5; cursor: default; }
-  .codes { margin: 6px 0 12px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
-  .codes ol { margin: 0 0 10px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 16px; }
   code { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; color: var(--text); letter-spacing: 0.04em; user-select: all; }
   .pair { display: flex; gap: 14px; align-items: flex-start; margin-top: 10px; flex-wrap: wrap; }
   /* Dark on white whatever the theme: phone cameras read that most reliably. */
