@@ -11,7 +11,7 @@ import {
   readReleaseDetail, readReleases, readSources, readSyncRuns, readTrackDetail, readTrackIds, readTracks, type ReadResult,
 } from '../src/lib/server/api/reads';
 import { validateEditBody } from '../src/lib/server/edits/validate';
-import { backupRoutes, housekeeping } from './backupRoutes';
+import { backupRoutes, housekeeping, housekeepingDue } from './backupRoutes';
 import { cloudDiscogs, DISCOGS_PATHS } from './discogs';
 import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
@@ -736,16 +736,22 @@ export function createCloud(opts: {
     return { res, file: served };
   }
 
-  /** Cloud backup's daily job: first a minute after start, then every 24 hours. Only with storage. */
+  /**
+   * Cloud backup's daily job. Fly stops the machine when idle, so a 24-hour timer would rarely
+   * fire: instead the last run is kept in cloud.db and checked a minute after start, then hourly.
+   */
   const runHousekeeping = (at = now()) => housekeeping({ store, storage: opts.storage!, now: at });
   const timers: ReturnType<typeof setTimeout>[] = [];
   if (opts.storage) {
-    const run = () => runHousekeeping().catch((e) => console.error(`[cloud] backup housekeeping failed: ${e instanceof Error ? e.message : String(e)}`));
+    const check = () => {
+      if (!housekeepingDue(store.lastHousekeeping(), now())) return;
+      runHousekeeping().catch((e) => console.error(`[cloud] backup housekeeping failed: ${e instanceof Error ? e.message : String(e)}`));
+    };
     const first = setTimeout(() => {
-      void run();
-      const daily = setInterval(() => void run(), 86_400_000);
-      daily.unref?.();
-      timers.push(daily);
+      check();
+      const hourly = setInterval(check, 3_600_000);
+      hourly.unref?.();
+      timers.push(hourly);
     }, 60_000);
     first.unref?.();
     timers.push(first);
@@ -777,6 +783,8 @@ export function createCloud(opts: {
       if (!opts.storage) throw new Error('no backup storage');
       return runHousekeeping(at ?? now());
     },
+    /** Whether the daily job would run at `at`. */
+    housekeepingDue: (at?: Date) => housekeepingDue(store.lastHousekeeping(), at ?? now()),
     close() {
       for (const t of timers) clearTimeout(t);
       for (const set of [...streams.values()]) for (const stop of [...set]) stop();

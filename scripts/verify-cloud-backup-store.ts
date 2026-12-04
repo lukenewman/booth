@@ -97,9 +97,17 @@ assert(!store.backupState().on && store.backupState().offSince === day(30).toISO
 assert(store.objectsUnusedBefore(new Date(day(30).getTime() + 1)).length === store.allObjects().length, 'off starts every clock');
 store.setBackupOn('ab'.repeat(16));
 const stillUnused = store.objectsUnusedBefore(day(1000));
-assert(eq(stillUnused, ['a/' + h1, 't/' + h2]), `on clears snapshot and log clocks only: ${stillUnused}`);
+assert(eq(stillUnused, []), `on clears every clock (the next used-list restarts the right ones): ${stillUnused}`);
 store.clearKeyCheck();
 assert(store.backupState().keyCheck === null, 'key check cleared');
+const { clearKeyCheck, setBackupOff } = store;
+setBackupOff(day(40));
+clearKeyCheck(); // works when taken off the store
+assert(store.lastHousekeeping() === null, 'no housekeeping yet');
+store.setLastHousekeeping(day(41));
+assert(store.lastHousekeeping() === day(41).toISOString(), 'housekeeping time kept');
+store.touchUpload('up2', day(5));
+assert(eq(store.uploadsStartedBefore(day(4)), []), 'touching an upload moves its clock');
 
 // Recovery: setup's codes, then codes from the Mac.
 const s = store.setup(SECRET, SECRET, 'Mac');

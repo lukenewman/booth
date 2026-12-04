@@ -45,6 +45,11 @@ const partsFor = (size: number) => Math.max(1, Math.ceil((size - HEADER_SIZE) / 
 const logsOf = (snapshot: string, names: string[]) => names.filter((n) => n.startsWith(`log/${snapshot.slice(3)}-`));
 
 const DAY_MS = 86_400_000;
+
+/** Whether the daily job is due: never run, or last run a day or more before `now`. */
+export function housekeepingDue(last: string | null, now: Date): boolean {
+  return last === null || now.getTime() - Date.parse(last) >= DAY_MS;
+}
 /** Part uploads left open this long are abandoned. */
 const ABANDONED_MS = DAY_MS;
 
@@ -91,6 +96,7 @@ export async function housekeeping(deps: { store: Store; storage: ObjectStorage;
 
   const listsDropped = store.dropUsedListsBefore(abandonedCutoff);
 
+  store.setLastHousekeeping(now);
   const st = store.backupState();
   if (!st.on && st.keyCheck && st.offSince && Date.parse(st.offSince) <= unusedCutoff.getTime() && store.allObjects().length === 0) {
     store.clearKeyCheck();
@@ -156,6 +162,7 @@ export function backupRoutes(deps: {
         if (!isName(b.name) || typeof b.uploadId !== 'string') return bad('name and uploadId required');
         const up = store.upload(b.uploadId);
         if (!up || up.name !== b.name) return json(404, { error: 'unknown_upload' });
+        store.touchUpload(b.uploadId, now());
         const last = partsFor(up.size);
         const parts = b.parts;
         if (!Array.isArray(parts) || !parts.length || parts.length > MAX_PART_LINKS ||
@@ -168,6 +175,7 @@ export function backupRoutes(deps: {
         if (!isName(b.name) || typeof b.uploadId !== 'string') return bad('name and uploadId required');
         const up = store.upload(b.uploadId);
         if (!up || up.name !== b.name) return json(404, { error: 'unknown_upload' });
+        store.touchUpload(b.uploadId, now());
         return json(200, { parts: await s.listParts(up.name, b.uploadId) });
       }
       case '/backup/upload/complete': return complete(b, s);
@@ -188,12 +196,18 @@ export function backupRoutes(deps: {
         return r ? json(200, r) : json(404, { error: 'unknown_list' });
       }
       case '/backup/audit': {
+        const records = store.allObjects();
         const held = new Map<string, number>();
         for await (const o of s.list()) held.set(o.key, o.size);
-        const records = store.allObjects();
+        // An empty bucket with records is far likelier a wrong bucket or key than everything lost.
+        if (held.size === 0 && records.length > 0) return json(503, { error: 'storage_empty' });
         let missing = 0;
         for (const r of records) {
-          if (held.get(r.name) !== r.size) { store.dropObject(r.name); missing++; }
+          if (held.get(r.name) === r.size) continue;
+          // Confirm before dropping: a listing can miss a key, or a complete can land meanwhile.
+          if ((await s.head(r.name)) === r.size || store.objectSize(r.name) !== r.size) continue;
+          store.dropObject(r.name);
+          missing++;
         }
         return json(200, { checked: records.length, missing });
       }
@@ -216,17 +230,23 @@ export function backupRoutes(deps: {
     if (!isName(b.name) || !isSize(b.size)) return bad('name and size required');
     const name = b.name;
     const size = b.size;
-    // A retry of a complete that already succeeded.
-    if (store.objectSize(name) === size) {
-      if (typeof b.uploadId === 'string' && store.upload(b.uploadId)?.name === name) {
-        await s.abortMultipart(name, b.uploadId).catch(() => {});
-        store.endUpload(b.uploadId);
+    const uploadId = typeof b.uploadId === 'string' ? b.uploadId : null;
+    const up = uploadId ? store.upload(uploadId) : null;
+    if (up && up.name !== name) return json(404, { error: 'unknown_upload' });
+    const recorded = store.objectSize(name);
+    if (recorded !== null) {
+      // A retry of a complete that already succeeded; a different size never touches the held object.
+      if (recorded !== size) return json(409, { error: 'size_mismatch' });
+      if (up) {
+        await s.abortMultipart(name, uploadId!).catch(() => {});
+        store.endUpload(uploadId!);
       }
       return json(200, { ok: true });
     }
-    if (typeof b.uploadId === 'string') {
-      const up = store.upload(b.uploadId);
-      if (!up || up.name !== name) return json(404, { error: 'unknown_upload' });
+    // B2's complete can succeed with the answer lost (a timeout, a restart): a retry then finds
+    // no upload to complete, so what landed decides, not the error.
+    let completeFailed: unknown = null;
+    if (up) {
       if (up.size !== size) return bad('size differs from the upload');
       let parts: { part: number; etag: string }[];
       if (b.parts !== undefined) {
@@ -234,19 +254,21 @@ export function backupRoutes(deps: {
           !b.parts.every((p) => Number.isInteger(p?.part) && typeof p?.etag === 'string')) return bad('parts: { part, etag } list');
         parts = (b.parts as { part: number; etag: string }[]).map((p) => ({ part: p.part, etag: p.etag }));
       } else {
-        parts = (await s.listParts(name, b.uploadId)).map((p) => ({ part: p.part, etag: p.etag }));
+        parts = (await s.listParts(name, uploadId!)).map((p) => ({ part: p.part, etag: p.etag }));
       }
-      await s.completeMultipart(name, b.uploadId, parts);
-      store.endUpload(b.uploadId);
+      try { await s.completeMultipart(name, uploadId!, parts); } catch (e) { completeFailed = e; }
     }
     const landed = await s.head(name);
+    if (uploadId && !up && landed !== size) return json(404, { error: 'unknown_upload' });
+    if (completeFailed && landed !== size) throw completeFailed;
     if (landed === null) return json(409, { error: 'missing' });
     if (landed !== size) {
       await s.delete(name);
-      store.dropObject(name);
       return json(409, { error: 'size_mismatch' });
     }
     store.recordObject(name, size, now());
+    // Only once the object is on record: a retry until then can still find the upload.
+    if (up) store.endUpload(uploadId!);
     if (name.startsWith('db/')) await retain(s);
     return json(200, { ok: true });
   }

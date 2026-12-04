@@ -90,6 +90,9 @@ snapshots until the two match.
 
    The key needs to list, read, write and delete files in that bucket only.
    The startup log says "no backup storage configured" when they're missing.
+   Backup's daily cleanup (deleting what's gone unused for 90 days) runs
+   only while the machine is awake. The Mac's sync wakes it whenever the
+   Mac is connected; a disconnected cloud may sleep through it.
 
 7. **Deploy.**
 

@@ -115,7 +115,7 @@ export function createStorage(cfg: StorageConfig, fetchImpl: typeof fetch = fetc
         }
         if (tag(xml, 'IsTruncated') !== 'true') return out;
         marker = tag(xml, 'NextPartNumberMarker') ?? '';
-        if (!marker) return out;
+        if (!marker) throw new Error('storage list parts was cut short with no marker');
       }
     },
 
@@ -148,7 +148,7 @@ export function createStorage(cfg: StorageConfig, fetchImpl: typeof fetch = fetc
         if (tag(xml, 'IsTruncated') !== 'true') return out;
         keyMarker = tag(xml, 'NextKeyMarker') ?? '';
         idMarker = tag(xml, 'NextUploadIdMarker') ?? '';
-        if (!keyMarker && !idMarker) return out;
+        if (!keyMarker && !idMarker) throw new Error('storage list uploads was cut short with no marker');
       }
     },
 
@@ -169,7 +169,8 @@ export function createStorage(cfg: StorageConfig, fetchImpl: typeof fetch = fetc
         for (const b of blocks(xml, 'Contents')) yield { key: tag(b, 'Key') ?? '', size: Number(tag(b, 'Size')) };
         if (tag(xml, 'IsTruncated') !== 'true') return;
         token = tag(xml, 'NextContinuationToken') ?? '';
-        if (!token) return;
+        // Stopping here would pass off part of the bucket as all of it.
+        if (!token) throw new Error('storage list was cut short with no continuation token');
       }
     },
 

@@ -39,7 +39,16 @@ const creds = { accessKeyId: 'AKIAFAKEFAKEFAKE', secretAccessKey: 'fake-secret-n
 const fake = startFakeS3({ ...creds, now: () => new Date(Date.now() + offsetMs) });
 const storage = createStorage({ endpoint: fake.endpoint, region: creds.region, bucket: creds.bucket, keyId: creds.accessKeyId, appKey: creds.secretAccessKey });
 const dataDir = mkdtempSync(join(tmpdir(), 'booth-cloud-backup-'));
-const cloud = createCloud({ dataDir, migrationsDir, setupSecret: SECRET, storage });
+// The cloud under test sees the bucket through this, so a test can hide keys from a listing.
+const listing = { hide: null as string | null, empty: false };
+const seen = {
+  ...storage,
+  async *list(prefix?: string) {
+    if (listing.empty) return;
+    for await (const o of storage.list(prefix)) if (o.key !== listing.hide) yield o;
+  },
+};
+const cloud = createCloud({ dataDir, migrationsDir, setupSecret: SECRET, storage: seen });
 const recordCount = () => {
   const db = new Database(join(dataDir, 'cloud.db'), { readonly: true });
   try { return (db.prepare(`SELECT COUNT(*) AS n FROM backup_object`).get() as { n: number }).n; } finally { db.close(); }
@@ -197,6 +206,48 @@ try {
   assert(audit.status === 200 && audit.data.missing === 1 && audit.data.checked === 2 + 30, `audit: ${JSON.stringify(audit.data)}`);
   assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n1] } })).data.held.length === 0, 'a lost object is no longer held');
 
+  // An audit never drops what's still there: a listing that missed a key, or an empty one.
+  listing.hide = n3;
+  const partial = await call('POST', '/backup/audit', { token: mac, json: {} });
+  listing.hide = null;
+  assert(partial.status === 200 && partial.data.missing === 0, `a key a listing missed is confirmed, not dropped: ${JSON.stringify(partial.data)}`);
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n3] } })).data.held.length === 1, 'still held');
+  listing.empty = true;
+  const empty = await call('POST', '/backup/audit', { token: mac, json: {} });
+  listing.empty = false;
+  assert(empty.status === 503 && empty.data.error === 'storage_empty', `an empty bucket with records is refused: ${empty.status}`);
+  assert(recordCount() === 31, `nothing dropped: ${recordCount()}`);
+
+  // A retried multipart complete after B2 already completed it records the object.
+  const n5 = name('a', '5');
+  const up5 = (await call('POST', '/backup/upload', { token: mac, json: { name: n5, size: total } })).data.uploadId as string;
+  const l5 = (await call('POST', '/backup/upload/parts', { token: mac, json: { name: n5, uploadId: up5, parts: [1, 2] } })).data.urls;
+  await fetch(l5['1'], { method: 'PUT', body: part1 });
+  await fetch(l5['2'], { method: 'PUT', body: part2 });
+  const parts5 = await storage.listParts(n5, up5);
+  await storage.completeMultipart(n5, up5, parts5); // the first attempt reached B2, then the answer was lost
+  const retry5 = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n5, size: total, uploadId: up5, parts: parts5 } });
+  assert(retry5.status === 200 && retry5.data.ok, `retry after B2 completed: ${retry5.status} ${JSON.stringify(retry5.data)}`);
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n5] } })).data.held.length === 1, 'recorded');
+  // And when the upload record is already gone too.
+  const n6 = name('a', '6');
+  const up6 = (await call('POST', '/backup/upload', { token: mac, json: { name: n6, size: total } })).data.uploadId as string;
+  const l6 = (await call('POST', '/backup/upload/parts', { token: mac, json: { name: n6, uploadId: up6, parts: [1, 2] } })).data.urls;
+  await fetch(l6['1'], { method: 'PUT', body: part1 });
+  await fetch(l6['2'], { method: 'PUT', body: part2 });
+  await storage.completeMultipart(n6, up6, await storage.listParts(n6, up6));
+  const raw = new Database(join(dataDir, 'cloud.db'));
+  raw.prepare(`DELETE FROM backup_upload WHERE upload_id = ?`).run(up6);
+  raw.close();
+  const retry6 = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n6, size: total, uploadId: up6 } });
+  assert(retry6.status === 200 && retry6.data.ok, `retry with the upload record gone: ${retry6.status} ${JSON.stringify(retry6.data)}`);
+
+  // A complete with the wrong size for a held object never deletes the good one.
+  const wrong = await call('POST', '/backup/upload/complete', { token: mac, json: { name: n3, size: total + 1 } });
+  assert(wrong.status === 409 && wrong.data.error === 'size_mismatch', `wrong size for a held object → 409: ${wrong.status}`);
+  assert(fake.objects.get(n3)?.byteLength === total, 'the good object is still stored');
+  assert((await call('POST', '/backup/exists', { token: mac, json: { names: [n3] } })).data.held.length === 1, 'and still held');
+
   // Backup state.
   assert(JSON.stringify((await call('GET', '/backup/state', { token: mac })).data) === JSON.stringify({ on: false, keyCheck: null, offSince: null }), 'state starts off');
   assert((await call('POST', '/backup/on', { token: mac, json: { keyCheck: 'xyz' } })).status === 400, 'key check must be 32 hex');
@@ -307,6 +358,15 @@ try {
     assert((await hcall('POST', '/backup/upload/status', { name: name('a', 'd'), uploadId: oldUp })).status === 404, "the aborted upload's record is gone");
     assert((await hcall('POST', '/backup/upload/status', { name: name('a', 'e'), uploadId: newUp })).status === 200, "the recent upload's record stays");
     assert((await hcall('POST', '/backup/used/add', { listId: oldList, names: [] })).status === 404, 'the abandoned list is dropped');
+    // An upload that paused overnight but was asked about since is not abandoned.
+    clock = at(91, -30 * 3_600_000);
+    const pausedUp = (await hcall('POST', '/backup/upload', { name: name('a', 'f'), size: big })).data.uploadId as string;
+    clock = at(91, -2 * 3_600_000);
+    assert((await hcall('POST', '/backup/upload/parts', { name: name('a', 'f'), uploadId: pausedUp, parts: [1] })).status === 200, 'paused upload asks for a link');
+    clock = at(91);
+    await hk.backupHousekeeping(at(91));
+    assert(fake.uploads.has(pausedUp), 'an upload active in the last day is kept');
+    assert(hk.housekeepingDue(at(91, 23 * 3_600_000)) === false && hk.housekeepingDue(at(92, 60_000)) === true, 'the job is due a day after its last run');
 
     // A storage failure on one delete keeps that record and carries on.
     const o3 = name('w', 'b'), o4 = name('w', 'c');

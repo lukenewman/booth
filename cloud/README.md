@@ -164,11 +164,11 @@ Cloud backup, under `/api/cloud/v1/backup/`, Mac only (`cloud/backupRoutes.ts`).
 | `POST /upload` `{ name, size }` | → `{ held: true }`, or `{ url, expiresAt }` (one PUT, up to 16 MiB encrypted), or `{ uploadId, partSize }` (in parts: part *n* carries pieces `[(n−1)×32, n×32)`, part 1 also the 32-byte header) |
 | `POST /upload/parts` `{ name, uploadId, parts }` | → `{ urls: { [part]: url }, expiresAt }`, up to 32 parts at a time; ask again for a link that expired |
 | `POST /upload/status` `{ name, uploadId }` | → `{ parts: [{ part, etag, size }] }` (what's already up, to resume); 404 `unknown_upload` |
-| `POST /upload/complete` `{ name, size, uploadId?, parts? }` | → `{ ok }`; the only way an object gets a record. The cloud checks the stored size: 409 `size_mismatch` (and deletes it), 409 `missing`. Completing again is fine. After a snapshot, only the newest 10 are kept, with their logs |
+| `POST /upload/complete` `{ name, size, uploadId?, parts? }` | → `{ ok }`; the only way an object gets a record. The cloud checks the stored size: 409 `size_mismatch` (and deletes it), 409 `missing`. Completing again is fine, even after B2 completed it and the answer was lost; a different size for a held object is 409 and leaves it alone. After a snapshot, only the newest 10 are kept, with their logs |
 | `POST /download` `{ names }` | → `{ urls, expiresAt }` for the held ones |
 | `POST /used/start` · `/used/add` `{ listId, names ≤ 5000 }` · `/used/finish` `{ listId }` | the names the library uses, in pages; `finish` → `{ nowUnused, backInUse }`: audio, tag, whole and file objects not listed start a 90-day clock, listed ones lose it. An unfinished list changes nothing |
 | `GET /snapshots` | → `{ snapshots: [{ name, size, uploadedAt, logs }] }`, newest first |
-| `POST /audit` | → `{ checked, missing }`: drops records whose object is gone from the bucket or a different size, so it's uploaded again |
+| `POST /audit` | → `{ checked, missing }`: drops records whose object is gone from the bucket or a different size (each confirmed first), so it's uploaded again; 503 `storage_empty` when the bucket lists nothing but records exist |
 | `GET /state` · `POST /on` `{ keyCheck }` · `POST /off` | backup on or off; `on` with a different key while objects remain is 409 `other_key`; `off` starts every object's clock |
 
 The phone app's own paths, the same as on the Mac:

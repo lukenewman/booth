@@ -79,6 +79,18 @@ try {
   assert(tOnly.length === 1050 && tOnly.every((k) => k.startsWith('t/')), 'prefix filters');
   assert(all.find((o) => o.key === key)?.size === 1000, 'list gives sizes');
 
+  // A listing that says "more" without saying where from fails rather than stopping short.
+  const noToken: typeof fetch = (async (input: Request | string | URL, init?: RequestInit) => {
+    const res = await fetch(input as Request, init);
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.includes('list-type=2')) return res;
+    return new Response((await res.text()).replace(/<NextContinuationToken>[^<]*<\/NextContinuationToken>/, ''), { status: res.status, headers: res.headers });
+  }) as typeof fetch;
+  const cut = createStorage({ endpoint: fake.endpoint, region: creds.region, bucket: creds.bucket, keyId: creds.accessKeyId, appKey: creds.secretAccessKey }, noToken);
+  let cutThrew = false;
+  try { for await (const _ of cut.list()) { /* drain */ } } catch { cutThrew = true; }
+  assert(cutThrew, 'a truncated listing with no token throws');
+
   // Delete.
   await s.delete(key);
   assert(await s.head(key) === null, 'deleted object is gone');

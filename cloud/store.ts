@@ -103,6 +103,10 @@ export function openStore(path: string) {
     return { token, device: { id, kind, name: name.slice(0, MAX_DEVICE_NAME), createdAt: iso(now), lastSeenAt: iso(now) } };
   }
 
+  function readBackupState(): BackupState {
+    const r = db.prepare(`SELECT value FROM state WHERE key = 'backup'`).get() as { value: string } | null;
+    return r ? (JSON.parse(r.value) as BackupState) : { on: false, keyCheck: null, offSince: null };
+  }
   function writeBackupState(st: BackupState): void {
     db.prepare(`INSERT INTO state (key, value) VALUES ('backup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(st));
   }
@@ -256,6 +260,11 @@ export function openStore(path: string) {
       return db.prepare(`SELECT name, size FROM backup_upload WHERE upload_id = ?`).get(uploadId) as { name: string; size: number } | null;
     },
 
+    /** The Mac is still working on this upload: it isn't abandoned yet. */
+    touchUpload(uploadId: string, now = new Date()): void {
+      db.prepare(`UPDATE backup_upload SET started_at = ? WHERE upload_id = ?`).run(iso(now), uploadId);
+    },
+
     endUpload(uploadId: string): void {
       db.prepare(`DELETE FROM backup_upload WHERE upload_id = ?`).run(uploadId);
     },
@@ -309,33 +318,39 @@ export function openStore(path: string) {
       })();
     },
 
-    backupState(): BackupState {
-      const r = db.prepare(`SELECT value FROM state WHERE key = 'backup'`).get() as { value: string } | null;
-      return r ? (JSON.parse(r.value) as BackupState) : { on: false, keyCheck: null, offSince: null };
-    },
+    backupState: readBackupState,
 
     /**
-     * Backup on, under this key. Snapshots and logs lose their clocks (retention keeps them
-     * while backup is on); other objects keep theirs until the next used-list.
+     * Backup on, under this key. Every clock stops: snapshots and logs are kept by retention
+     * while backup is on, and the next finished used-list restarts the clocks of what's really
+     * unused. Stopping only some would let in-use audio go if that list were late.
      */
     setBackupOn(keyCheck: string): void {
       db.transaction(() => {
         writeBackupState({ on: true, keyCheck, offSince: null });
-        db.prepare(`UPDATE backup_object SET unused_since = NULL WHERE unused_since IS NOT NULL AND NOT (${LISTED_KINDS})`).run();
+        db.prepare(`UPDATE backup_object SET unused_since = NULL WHERE unused_since IS NOT NULL`).run();
       })();
     },
 
     /** Backup off: everything stays, and every object without a clock starts one. */
     setBackupOff(now = new Date()): void {
       db.transaction(() => {
-        const st = this.backupState();
+        const st = readBackupState();
         writeBackupState({ on: false, keyCheck: st.keyCheck, offSince: st.on || !st.offSince ? iso(now) : st.offSince });
         db.prepare(`UPDATE backup_object SET unused_since = ? WHERE unused_since IS NULL`).run(iso(now));
       })();
     },
 
     clearKeyCheck(): void {
-      writeBackupState({ ...this.backupState(), keyCheck: null });
+      writeBackupState({ ...readBackupState(), keyCheck: null });
+    },
+
+    lastHousekeeping(): string | null {
+      return (db.prepare(`SELECT value FROM state WHERE key = 'backup_housekeeping'`).get() as { value: string } | null)?.value ?? null;
+    },
+
+    setLastHousekeeping(at: Date): void {
+      db.prepare(`INSERT INTO state (key, value) VALUES ('backup_housekeeping', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(iso(at));
     },
 
     listDevices(): Device[] {
