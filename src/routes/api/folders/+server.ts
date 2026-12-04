@@ -22,7 +22,7 @@ export const POST: RequestHandler = async ({ request }) => {
   try {
     const folder = addFolderSource(db, expandHome(given), {
       // The backup folder too: a folder walk over it would read the copies back in.
-      forbidden: [resolvedLibraryRoot(), resolvedInboxRoot(), join(homedir(), '.booth'), ...listDestinations(db).map((d) => d.path)],
+      forbidden: [resolvedLibraryRoot(), resolvedInboxRoot(), join(homedir(), '.booth'), ...listDestinations(db).filter((d) => d.kind === 'folder').map((d) => d.path)],
     });
     void runFreshSync(db, 'local').catch((e) => console.warn('[folders] sync after add failed:', e));
     return json({ ...folder, path: tildePath(folder.path) });

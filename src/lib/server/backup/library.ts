@@ -53,7 +53,16 @@ export interface BackupDeps {
 
 export class BackupError extends Error {}
 
-export interface Destination { id: string; path: string; sameDisk: boolean; online: boolean }
+/**
+ * A folder destination, or Booth Cloud (`kind: 'cloud'`, `path` is the cloud's
+ * address). A cloud destination's online state comes from the live cloud
+ * state the caller passes in; `needsCode` and `problem` say why it's not.
+ */
+export interface Destination { id: string; kind: 'folder' | 'cloud'; path: string; sameDisk: boolean; online: boolean; needsCode?: boolean; problem?: string | null }
+
+/** What the cloud backup's live state says, for a cloud destination's status. */
+export interface CloudDestinationState { online: boolean; needsCode: boolean; problem: string | null }
+type DestOpts = { libraryRoots: string[]; cloud?: CloudDestinationState };
 
 /** A folder the music lives in and the name its copies are kept under; `match` finds the folder from a file's path. */
 export type Place = { name: string; path: string } | { name: string; match: RegExp };
@@ -131,48 +140,65 @@ export function addDestination(db: Database, path: string, opts: { libraryRoots:
     throw new BackupError('That folder is inside your music library. Pick one outside it, ideally on another drive.');
   }
   const marked = readMarker(dest);
-  const known = marked ? (db.prepare(`SELECT id FROM backup_destination WHERE id = ?`).get(marked) as { id: string } | null) : null;
+  const known = marked ? (db.prepare(`SELECT id FROM backup_destination WHERE id = ? AND kind = 'folder'`).get(marked) as { id: string } | null) : null;
   const id = known?.id ?? marked ?? ulid();
   mkdirSync(join(dest, BACKUP_DIR), { recursive: true });
   if (!marked) writeFileSync(join(dest, BACKUP_DIR, MARKER), id + '\n');
   const sameDisk = sameDiskAs(dest, opts.libraryRoots) ? 1 : 0;
-  if (known) db.prepare(`UPDATE backup_destination SET active = 1, path = ?, same_disk = ? WHERE id = ?`).run(dest, sameDisk, id);
+  if (known) db.prepare(`UPDATE backup_destination SET active = 1, path = ?, same_disk = ? WHERE id = ? AND kind = 'folder'`).run(dest, sameDisk, id);
   else db.prepare(`INSERT INTO backup_destination (id, path, active, same_disk) VALUES (?, ?, 1, ?)`).run(id, dest, sameDisk);
   return getDestination(db, id, opts)!;
 }
 
-/** Booth stops backing up there and forgets it from the list. The backup itself stays where it is; adding the folder again brings back its record. */
-export function removeDestination(db: Database, id: string): void {
-  db.prepare(`UPDATE backup_destination SET active = 0 WHERE id = ?`).run(id);
+/**
+ * Booth Cloud as a destination: an inactive cloud destination with the same
+ * address comes back with its record, else a new one is made.
+ */
+export function addCloudDestination(db: Database, cloudUrl: string): Destination {
+  const known = db.prepare(`SELECT id FROM backup_destination WHERE kind = 'cloud' AND path = ? ORDER BY added_at DESC LIMIT 1`).get(cloudUrl) as { id: string } | null;
+  const id = known?.id ?? ulid();
+  if (known) db.prepare(`UPDATE backup_destination SET active = 1 WHERE id = ?`).run(id);
+  else db.prepare(`INSERT INTO backup_destination (id, kind, path, active, same_disk) VALUES (?, 'cloud', ?, 1, 0)`).run(id, cloudUrl);
+  return getDestination(db, id)!;
 }
 
-type DestRow = { id: string; path: string; same_disk: number };
-function toDestination(row: DestRow, libraryRoots: string[]): Destination {
+/** Booth stops backing up there and forgets it from the list. The backup itself stays where it is; adding the folder again brings back its record. */
+export function removeDestination(db: Database, id: string): void {
+  db.prepare(`UPDATE backup_destination SET active = 0 WHERE id = ? AND kind = 'folder'`).run(id);
+}
+
+type DestRow = { id: string; kind: 'folder' | 'cloud'; path: string; same_disk: number };
+function toDestination(row: DestRow, opts: DestOpts): Destination {
+  if (row.kind === 'cloud') {
+    const c = opts.cloud ?? { online: false, needsCode: false, problem: null };
+    return { id: row.id, kind: 'cloud', path: row.path, sameDisk: false, online: c.online, needsCode: c.needsCode, problem: c.problem };
+  }
+  const libraryRoots = opts.libraryRoots;
   const online = readMarker(row.path) === row.id;
   // Recorded when it was added; refreshed while the drive is here.
   const sameDisk = online && libraryRoots.length ? sameDiskAs(row.path, libraryRoots) : row.same_disk === 1;
-  return { id: row.id, path: row.path, sameDisk, online };
+  return { id: row.id, kind: 'folder', path: row.path, sameDisk, online };
 }
 
 /** The destinations in the list, oldest first; `online` only when the marker is there and names it. */
-export function listDestinations(db: Database, opts: { libraryRoots: string[] } = { libraryRoots: [] }): Destination[] {
-  const rows = db.prepare(`SELECT id, path, same_disk FROM backup_destination WHERE active = 1 ORDER BY added_at, id`).all() as DestRow[];
-  return rows.map((r) => toDestination(r, opts.libraryRoots));
+export function listDestinations(db: Database, opts: DestOpts = { libraryRoots: [] }): Destination[] {
+  const rows = db.prepare(`SELECT id, kind, path, same_disk FROM backup_destination WHERE active = 1 ORDER BY added_at, id`).all() as DestRow[];
+  return rows.map((r) => toDestination(r, opts));
 }
 
-export function getDestination(db: Database, id: string, opts: { libraryRoots: string[] } = { libraryRoots: [] }): Destination | null {
-  const row = db.prepare(`SELECT id, path, same_disk FROM backup_destination WHERE id = ? AND active = 1`).get(id) as DestRow | null;
-  return row ? toDestination(row, opts.libraryRoots) : null;
+export function getDestination(db: Database, id: string, opts: DestOpts = { libraryRoots: [] }): Destination | null {
+  const row = db.prepare(`SELECT id, kind, path, same_disk FROM backup_destination WHERE id = ? AND active = 1`).get(id) as DestRow | null;
+  return row ? toDestination(row, opts) : null;
 }
 
-interface LibraryFile { id: string; path: string; fingerprint: string | null; size: number | null; mtime_ms: number | null; release_id: string | null }
+export interface LibraryFile { id: string; path: string; fingerprint: string | null; size: number | null; mtime_ms: number | null; release_id: string | null }
 
 /**
  * The files a backup protects: present, in the library, not taken out of it;
  * plus the originals of releases Booth took over (kept as the undo path),
  * counted under their copy's release.
  */
-function libraryFiles(db: Database): LibraryFile[] {
+export function libraryFiles(db: Database): LibraryFile[] {
   return db
     .prepare(
       `SELECT f.id, f.path, f.fingerprint, f.size, f.mtime_ms, t.release_id
@@ -233,8 +259,9 @@ export async function runLibraryBackup(
   deps: BackupDeps,
   opts: { destinationId?: string; places?: Place[]; verify?: boolean; shouldStop?: () => boolean; onProgress?: () => void } = {},
 ): Promise<BackupResult> {
-  const dest = opts.destinationId ? getDestination(db, opts.destinationId) : (listDestinations(db)[0] ?? null);
+  const dest = opts.destinationId ? getDestination(db, opts.destinationId) : (listDestinations(db).find((d) => d.kind === 'folder') ?? null);
   if (!dest) throw new BackupError('No backup destination set.');
+  if (dest.kind !== 'folder') throw new BackupError('That destination is Booth Cloud, not a folder.');
   const places = opts.places ?? [MUSIC_APP_PLACE];
   const runId = ulid();
   db.prepare(`INSERT INTO backup_run (id, destination_id, verify) VALUES (?, ?, ?)`).run(runId, dest.id, opts.verify ? 1 : 0);
@@ -426,12 +453,12 @@ export interface BackupStatus {
 }
 
 /** What the nudge and the panel say. Compares the file list with what each destination recorded. */
-export function backupStatus(db: Database, opts: { libraryRoots?: string[]; now?: Date } = {}): BackupStatus {
+export function backupStatus(db: Database, opts: { libraryRoots?: string[]; cloud?: CloudDestinationState; now?: Date } = {}): BackupStatus {
   const now = (opts.now ?? new Date()).getTime();
   const days = (iso: string) => Math.floor((now - Date.parse(iso)) / DAY_MS);
   const files = libraryFiles(db);
   const heldAnywhere = new Set<string>();
-  const destinations = listDestinations(db, { libraryRoots: opts.libraryRoots ?? [] }).map((destination): DestinationStatus => {
+  const destinations = listDestinations(db, { libraryRoots: opts.libraryRoots ?? [], cloud: opts.cloud }).map((destination): DestinationStatus => {
     const st: DestinationStatus = {
       destination, lastBackupAt: null, daysSince: null, releasesNotBackedUp: 0, filesToCopy: 0, bytesToCopy: 0, filesHeld: 0, running: null, lastRun: null,
     };

@@ -59,7 +59,7 @@ export function chooseBoothFolder(db: Database, path: string): string {
     forbidden: [
       ...(media ? [{ path: media, why: 'Music.app’s media folder' }] : []),
       ...listFolderSources(db).map((f) => ({ path: f.path, why: 'a folder Booth reads music from' })),
-      ...listDestinations(db).map((d) => ({ path: d.path, why: 'a backup folder' })),
+      ...listDestinations(db).filter((d) => d.kind === 'folder').map((d) => ({ path: d.path, why: 'a backup folder' })),
       { path: resolvedInboxRoot(), why: 'Booth’s drop folder' },
     ],
   });
