@@ -11,6 +11,7 @@ import { liveDeps } from '$lib/server/edits/live';
 import { cloudConfig } from './config';
 import { forgetCloudPosition, outboxCount } from './outbox';
 import { createCloudSync, type CloudSyncDeps } from './sync';
+import { stripLocalOnly } from './snapshotStrip';
 import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
 /**
@@ -42,6 +43,7 @@ function liveCloudDeps(config: { url: string; token: string }): CloudSyncDeps {
         // VACUUM INTO is the consistent copy and runs on this thread (paced by the loop);
         // reading and compressing tens of megabytes happen off it, so the app stays responsive.
         getDb().exec(`VACUUM INTO '${tmp}'`);
+        stripLocalOnly(tmp);
         return new Uint8Array(await gzipAsync(await readFile(tmp), { level: 6 }));
       } finally {
         await rm(tmp, { force: true });
