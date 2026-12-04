@@ -35,6 +35,8 @@
     prep: { total: number; needs: number; tracks: (PlaylistTrack & { prep: Prep | null })[] };
   }
 
+  // rekordbox's own Sync Manager can rewrite a stick when rekordbox opens (BOO-146; BOO-210 checks it on hardware).
+  const REKORDBOX_SYNC_NOTE = 'If rekordbox syncs this stick automatically, turn that off in rekordbox’s Sync Manager, or it will overwrite Booth’s work the next time you open rekordbox.';
   const TAKEOVER = 'This stick has a rekordbox export. Booth will replace its playlists on the player. Your other files stay. Don’t open this stick in rekordbox afterwards; it will rewrite it.';
 
   const volumeUuid = $derived(item.startsWith('v-') ? item.slice(2) : null);
@@ -349,6 +351,7 @@
             <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || p.bytesToCopy > p.freeBytes || (!p.add && !p.remove && !p.recopy && !p.reanalyse && page.behind === 0)} onclick={() => sync()}>Sync</button>
             <button class="button secondary" disabled={busy} onclick={eject}>{ejecting ? 'Ejecting…' : 'Eject'}</button>
           </div>
+          <p class="hint">{REKORDBOX_SYNC_NOTE}</p>
         {/if}
       {/if}
     </section>
@@ -375,6 +378,7 @@
       <div class="confirm" role="alertdialog" aria-labelledby="takeover-title">
         <p id="takeover-title"><strong>{p?.needsTakeover === 'rekordbox-changed' ? 'Something else rewrote this stick since Booth synced it.' : 'This stick has a rekordbox export.'}</strong></p>
         <p>{TAKEOVER}</p>
+        <p>{REKORDBOX_SYNC_NOTE}</p>
         {#if p?.rekordboxLeftovers?.tracks}
           <label class="clear">
             <input type="checkbox" bind:checked={clearRekordbox} />
