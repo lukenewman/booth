@@ -46,7 +46,7 @@ assert(filesSteps(some, true, false).every((s) => s.key !== 'handover'), 'no han
 assert(filesSteps(some, true, false).map((s) => s.key).join() === 'manage,clear', 'manage then clear without a player');
 assert(filesHidden({ releases: 3, managed: 3, handedOver: 0, keptOriginals: 0 }, false), 'hidden when all managed and no player');
 assert(!filesHidden({ releases: 3, managed: 3, handedOver: 0, keptOriginals: 0 }, true), 'shown while a player waits for hand-over');
-assert(playersName({ appleMusic: true, rekordbox: true }) === 'Apple Music and rekordbox', 'both players named');
+assert(playersName({ appleMusic: true, rekordbox: true }) === 'iTunes and rekordbox', 'both players named');
 assert(playersName({ appleMusic: false, rekordbox: true }) === 'rekordbox', 'one player named');
 assert(playersName({ appleMusic: false, rekordbox: false }) === null, 'no players');
 

@@ -8,7 +8,7 @@
   import { onMount } from 'svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
 
-  let { source = 'music', app = 'Apple Music' }: { source?: 'music' | 'rekordbox'; app?: string } = $props();
+  let { source = 'music', app = 'iTunes' }: { source?: 'music' | 'rekordbox'; app?: string } = $props();
   const api = $derived(`/api/playlists/import/${source}`);
   // Apple Music is always offered; rekordbox only once it's connected.
   let probed = $state<boolean | null>(null);

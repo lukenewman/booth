@@ -9,8 +9,8 @@ import { readMusicPlaylists } from '$lib/server/sources/local/musicPlaylists';
 
 function read() {
   const path = env.ITUNES_XML_PATH;
-  if (!path) throw error(400, 'Booth isn’t connected to Apple Music yet.');
-  try { return readMusicPlaylists(readFileSync(path, 'utf8')); } catch { throw error(400, `Booth couldn’t read the Apple Music library export at ${path}. Export it again from the Music app (File → Library → Export Library…).`); }
+  if (!path) throw error(400, 'Booth isn’t connected to your iTunes library yet.');
+  try { return readMusicPlaylists(readFileSync(path, 'utf8')); } catch { throw error(400, `Booth couldn’t read the iTunes library export at ${path}. Export it again from the Music app (File → Library → Export Library…).`); }
 }
 
 /** GET → Music.app's playlists and folders, with what was imported before. */

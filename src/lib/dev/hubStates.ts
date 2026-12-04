@@ -92,7 +92,7 @@ export const HUB_STATES: HubState[] = [
   },
   {
     id: 'apple-music-connected',
-    title: 'Apple Music just connected',
+    title: 'iTunes just connected',
     shows: 'First sync done: findings appear, no backup yet, nothing managed, nothing analysed.',
     summary: {
       sources: sources({ appleMusic: true, localLastSyncedAt: today }),
@@ -117,7 +117,7 @@ export const HUB_STATES: HubState[] = [
   {
     id: 'no-player',
     title: 'No player connected',
-    shows: 'Discogs and a folder, no Apple Music or rekordbox: no hand-over step. The folder’s drive is unplugged.',
+    shows: 'Discogs and a folder, no iTunes or rekordbox: no hand-over step. The folder’s drive is unplugged.',
     summary: {
       sources: sources({
         discogs: { connected: true, lastSyncedAt: daysAgo(12) },

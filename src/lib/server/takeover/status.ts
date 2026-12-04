@@ -73,7 +73,7 @@ export function releaseTakeoverState(db: Database, releaseId: string): { owned: 
 }
 
 /**
- * Where files Booth reads in place live, once each in order: "Apple Music" for
+ * Where files Booth reads in place live, once each in order: "iTunes" for
  * Music.app's media folder, else the closest folder source, else the file's
  * own folder.
  */
@@ -82,7 +82,7 @@ export function linkedPlaces(paths: string[], folders: string[]): string[] {
   const out: string[] = [];
   for (const p of paths) {
     const place = /\/Media(?:\.localized)?\/Music\//.test(p)
-      ? 'Apple Music'
+      ? 'iTunes'
       : (byDepth.find((f) => p.startsWith(f + '/')) ?? p.slice(0, p.lastIndexOf('/')));
     if (!out.includes(place)) out.push(place);
   }

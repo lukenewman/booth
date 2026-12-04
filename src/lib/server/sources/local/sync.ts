@@ -42,7 +42,7 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
     // without it would prune every one of them, stars and playlists with
     // them; losing a setting must never do that.
     throw new Error(
-      'The Apple Music library file is no longer set, but tracks came from it. Choose the library again in Your library.',
+      'The iTunes library file is no longer set, but tracks came from it. Choose the library again in Your library.',
     );
   }
   const music = xmlPath ? await musicCatalog(xmlPath) : null;

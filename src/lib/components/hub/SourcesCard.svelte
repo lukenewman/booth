@@ -26,11 +26,11 @@
   {#if s}
     <ul>
       {#if s.appleMusic}
-        <HubRow mark="done" text="Apple Music" when={hub.syncing === 'local' ? 'syncing…' : syncedLabel(s.localLastSyncedAt)}>
-          {#snippet action()}{@render connectedActions('apple-music', 'local', 'Apple Music')}{/snippet}
+        <HubRow mark="done" text="iTunes" when={hub.syncing === 'local' ? 'syncing…' : syncedLabel(s.localLastSyncedAt)}>
+          {#snippet action()}{@render connectedActions('apple-music', 'local', 'iTunes')}{/snippet}
         </HubRow>
       {:else}
-        <HubRow mark="add" dim text="Apple Music" small="your songs and playlists">
+        <HubRow mark="add" dim text="iTunes" small="your songs and playlists">
           {#snippet action()}{@render connect('apple-music')}{/snippet}
         </HubRow>
       {/if}

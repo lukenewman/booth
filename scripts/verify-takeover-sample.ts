@@ -66,8 +66,8 @@ assert(suggestSample(db, { seed: 3, size: 3 }).length === 3, 'size is honoured')
     [`${music}/A/B/01.m4a`, `${music}/A/B/02.m4a`, '/Users/x/Downloads/bandcamp/Artist/One/01.flac', '/Users/x/Downloads/bandcamp/Artist/One/02.flac', '/Users/x/Desktop/loose/x.mp3'],
     ['/Users/x/Downloads', '/Users/x/Downloads/bandcamp'],
   );
-  assert(JSON.stringify(got) === JSON.stringify(['Apple Music', '/Users/x/Downloads/bandcamp', '/Users/x/Desktop/loose']),
-    `Apple Music by name, the closest folder source, else the file's own folder, once each; got ${JSON.stringify(got)}`);
+  assert(JSON.stringify(got) === JSON.stringify(['iTunes', '/Users/x/Downloads/bandcamp', '/Users/x/Desktop/loose']),
+    `iTunes by name, the closest folder source, else the file's own folder, once each; got ${JSON.stringify(got)}`);
   console.log('ok linked places');
 }
 

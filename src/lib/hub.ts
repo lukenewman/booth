@@ -48,9 +48,9 @@ export interface FilesStep { key: StepKey; mark: 'done' | 'current' | 'later'; l
 /** How many managed releases open hand-over; at least one, so an empty library never shows it open. */
 export const handoverOpensAt = (f: FilesState): number => Math.max(1, Math.ceil(f.releases * HANDOVER_SHARE));
 
-/** The players connected to Booth, named for a sentence ("Apple Music and rekordbox"), or null when neither is (BOO-189). */
+/** The players connected to Booth, named for a sentence ("iTunes and rekordbox"), or null when neither is (BOO-189). */
 export function playersName(s: { appleMusic: boolean; rekordbox: boolean }): string | null {
-  const names = [s.appleMusic && 'Apple Music', s.rekordbox && 'rekordbox'].filter((x): x is string => !!x);
+  const names = [s.appleMusic && 'iTunes', s.rekordbox && 'rekordbox'].filter((x): x is string => !!x);
   return names.length ? names.join(' and ') : null;
 }
 

@@ -88,7 +88,7 @@
           and the Local source shows what went wrong.
         </p>
       {:else}
-        <p class="good">Imported {fmt.format(phase.trackCount)} tracks from Music.</p>
+        <p class="good">Imported {fmt.format(phase.trackCount)} tracks from iTunes.</p>
       {/if}
       {#if isStale(phase.modifiedAt)}
         <p class="note">
@@ -115,7 +115,7 @@
           </p>
         {:else if phase.problem === 'not_a_library'}
           <p>
-            {phase.path ?? 'That file'} isn't a Music library export. The one booth needs is
+            {phase.path ?? 'That file'} isn't an iTunes library export. The one booth needs is
             <em>Library.xml</em>, in the Music folder inside your Music folder.
           </p>
         {:else}
@@ -131,7 +131,7 @@
 
     <div class="actions">
       <button class="button primary" onclick={() => connect()} disabled={busy}>
-        {phase.kind === 'checking' ? 'Looking…' : phase.kind === 'problem' ? 'Try again' : 'Find my Music library'}
+        {phase.kind === 'checking' ? 'Looking…' : phase.kind === 'problem' ? 'Try again' : 'Find my iTunes library'}
       </button>
       {#if musicLibrary.canChooseFile}
         <button class="button secondary" onclick={choose} disabled={busy}>Choose file…</button>

@@ -20,7 +20,7 @@
   const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' ? null : import('../CloudPanel.svelte');
 
   const TITLES: Record<HubSourceKey, string> = {
-    'apple-music': 'Apple Music',
+    'apple-music': 'iTunes',
     rekordbox: 'rekordbox',
     discogs: 'Discogs',
     bandcamp: 'Bandcamp',

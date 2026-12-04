@@ -6,7 +6,7 @@
 const NAMES: Record<string, string> = {
   bpmAnalyzed: 'bpm (analyzed)',
   bpmAnalyzedConfidence: 'analyzed bpm confidence',
-  dateAddedReported: 'date added (Apple Music)',
+  dateAddedReported: 'date added (iTunes)',
   dateAddedOrigin: 'date added from',
   sourceDiscogsReleaseId: 'discogs release id',
   discogsPosition: 'position',
