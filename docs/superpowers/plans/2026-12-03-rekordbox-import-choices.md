@@ -33,6 +33,7 @@
 - **Unticking "Import cues and loops" at an import removes imported cue sets;** ticking it again brings them back from the stored facets. Your own sets are never touched.
 - **Disconnect** clears rekordbox's facets, comparisons and imported cue sets, and keeps the choices to prefill a reconnect.
 - **The compare strip already says how the two grids differ per track** (live, from the same classifier the stored comparison uses). No change to it beyond the dev-only verdict row.
+- **Edits made on a player count as yours.** Cues and grid fixes read back from a stick (next project) rank with your Booth edits, above any import. Nothing in this plan needs to change for that, apart from leaving `cue_set.origin` open to a new value.
 - **Verdict storage:** a `grid_verdict` table in `booth.db`, deleted from the snapshot copy (with `secure_delete`) before upload.
 
 ## Review Focus
@@ -67,7 +68,7 @@
 - [ ] **Step 1: Write the migration.** Tables, no foreign keys (like `grid_edit`):
   - `rekordbox_choice (id INTEGER PRIMARY KEY CHECK (id = 1), grids INTEGER NOT NULL, cues INTEGER NOT NULL, cues_grid INTEGER NOT NULL, chosen_at TEXT NOT NULL DEFAULT (strftime(...)))`
   - `grid_compare` as on the branch's migration 037 **minus** `tempo_centi`, `first_beat_ms`, `first_beat_in_bar` (nothing adopts rekordbox's grid as an edit any more).
-  - `cue_set` gains `origin TEXT NOT NULL DEFAULT 'mine' CHECK (origin IN ('mine','imported'))` and `import_key TEXT`, as on the branch.
+  - `cue_set` gains `origin TEXT NOT NULL DEFAULT 'mine'` and `import_key TEXT`. Unlike the branch, **no CHECK on `origin`**: reading cues back from a stick (next project) will likely add a third origin, and SQLite can only change a CHECK by rebuilding the table. `saveBoothCues` validates the value instead.
   - `grid_verdict (track_id TEXT PRIMARY KEY, file_id TEXT NOT NULL, diff TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('booth','rekordbox','both_wrong','cant_tell')), at TEXT NOT NULL DEFAULT (...))`
   - No `grid_edit` rebuild and no `grid_choice` table.
 
