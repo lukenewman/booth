@@ -253,7 +253,7 @@ const copyOf = (n: string, at = dest) => join(at, 'Booth Backup', 'files', 'Musi
 
 // --- layout: short place names, and copies moved rather than re-copied ---------
 {
-  assert(copyPathFor('/Users/x/Music/Music/Media.localized/Music/Artist/Album/01.mp3', [MUSIC_APP_PLACE]) === 'Apple Music/Artist/Album/01.mp3', 'Music.app media folder, under a name Finder shows as a folder');
+  assert(copyPathFor('/Users/x/Music/Music/Media.localized/Music/Artist/Album/01.mp3', [MUSIC_APP_PLACE]) === 'iTunes/Artist/Album/01.mp3', 'Music.app media folder, under a name Finder shows as a folder');
   const bundles = namePlaces([{ path: '/a/Mixes.app' }, { path: '/b/Old.photoslibrary' }]);
   assert(bundles.map((x) => x.name).join('|') === 'Mixes|Old', `no place name looks like an app or package to Finder, got ${JSON.stringify(bundles)}`);
   assert(copyPathFor('/elsewhere/a.mp3', places) === 'Other/elsewhere/a.mp3', 'a file outside every place keeps its whole path');

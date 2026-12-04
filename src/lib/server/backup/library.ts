@@ -59,8 +59,7 @@ export interface Destination { id: string; path: string; sameDisk: boolean; onli
 export type Place = { name: string; path: string } | { name: string; match: RegExp };
 
 /** Music.app's own media folder: …/Media(.localized)/Music. Not named "Music.app": Finder would show that folder as an app. */
-// The folder name on existing backup drives: renaming it (BOO-222 calls the source iTunes) would copy everything again.
-export const MUSIC_APP_PLACE: Place = { name: 'Apple Music', match: /^(.*\/Media(?:\.localized)?\/Music)\// };
+export const MUSIC_APP_PLACE: Place = { name: 'iTunes', match: /^(.*\/Media(?:\.localized)?\/Music)\// };
 
 /** Where a library file's copy goes, relative to `files`. */
 export function copyPathFor(path: string, places: Place[]): string {
