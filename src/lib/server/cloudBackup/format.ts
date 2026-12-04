@@ -17,9 +17,11 @@
  *    new final piece was sealed as not-last) and so do trailing bytes.
  *
  * The salt is random per upload, never derived from content: a file that
- * changed mid-read must not reuse a nonce under the same key. Stage 3 records it
- * while an upload is in progress so a resumed multipart upload re-encrypts the
- * same bytes.
+ * changed mid-read must not reuse a nonce under the same key. A resumed
+ * multipart upload reuses its recorded salt, which is safe only if the bytes
+ * are the same: the caller must re-read the file's layout and re-hash the span
+ * before encrypting any part with a recorded salt, and start over with a fresh
+ * salt if anything moved. Same salt + different bytes = reused nonces.
  */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { HEADER_SIZE, PIECE_SIZE, pieceCount, TAG_SIZE } from '../../cloudBackupProtocol';
