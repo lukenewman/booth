@@ -1,7 +1,7 @@
 // rekordbox import with two choices (BOO-146): storage, precedence, cues, comparisons, import on request.
 // Made-up tracks only, in-memory databases.
 import { Database } from 'bun:sqlite';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runMigrations } from '../src/lib/server/db/migrate';
@@ -15,7 +15,8 @@ import { deckTrack } from '../src/lib/server/deck/deckData';
 import { factsForTrack } from '../src/lib/server/takeover/engine';
 import { compareOne, comparisonCounts, refreshComparisons } from '../src/lib/server/grid/compareStore';
 import { boothCandidate } from '../src/lib/server/deck/deckData';
-import { clearRekordboxFacts } from '../src/lib/server/library/rekordbox';
+import { clearRekordboxFacts, lastRekordboxImport } from '../src/lib/server/library/rekordbox';
+import { previewRekordboxImport, runRekordboxImport } from '../src/lib/server/library/rekordboxImport';
 import { playingFile } from '../src/lib/server/grid/edits';
 
 let failures = 0;
@@ -272,6 +273,91 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	assert((cdb.prepare(`SELECT COUNT(*) n FROM grid_compare`).get() as { n: number }).n === 0, 'disconnect: no comparison rows');
 	assert(!boothCueRowsFor(cdb, [{ id: 'f-raw', fingerprint: null }]).get('f-raw'), 'disconnect: imported set gone');
 	assert(boothCueRowsFor(cdb, [{ id: 'f-agr', fingerprint: null }]).get('f-agr')?.cues[0].name === 'Mine', 'disconnect: your set stays');
+}
+
+// ---- Task 5: import on request, with a preview ----
+{
+	const dir = mkdtempSync(join(tmpdir(), 'booth-verify-rbimport-'));
+	const xmlPath = join(dir, 'rekordbox.xml');
+	const url = (path: string) => 'file://localhost' + path.split('/').map(encodeURIComponent).join('/');
+	const fp = (k: string) => join(dir, `${k}.mp3`);
+	const idb = new Database(':memory:');
+	runMigrations(idb);
+	const names = ['a', 'b', 'c'];
+	collate(idb, 'local', {
+		releases: [{ externalId: 'alb', title: 'Album', artist: 'Artist', year: 2020 }],
+		tracks: names.map((k, i) => ({ externalId: `f-${k}`, title: k, artist: 'Artist', album: 'Album', position: String(i + 1), filePath: fp(k), releaseExternalId: 'alb' })),
+	});
+	for (const k of names) idb.prepare(`INSERT INTO audio_file (id, path) VALUES (?, ?)`).run(`f-${k}`, fp(k));
+	for (const k of ['a', 'b']) {
+		idb.prepare(`INSERT INTO file_analysis (file_id, version, status, duration_ms, bpm, grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, has_waveform, analysed_at) VALUES (?, 1, 'ok', 200000, 120, 500, 120, 1, 45, 0, '2026-01-01T00:00:00.000Z')`).run(`f-${k}`);
+	}
+	const booth = boothCandidate({ periodMs: 500, offsetMs: 120, barPhase: 1, shiftMs: 45 }, 200000)!;
+	const agreeStart = ((booth.firstBeatMs + 45) / 1000).toFixed(3);
+	// a: cues, a grid at another tempo; b: a grid that agrees, no cues; c: cues, no grid; d: not in Booth.
+	writeFileSync(xmlPath, `<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <PRODUCT Name="rekordbox" Version="7.2.14" Company="AlphaTheta"/>
+  <COLLECTION Entries="4">
+    <TRACK TrackID="1" Name="a" Artist="Artist" AverageBpm="128.00" Location="${url(fp('a'))}">
+      <TEMPO Inizio="0.200" Bpm="128.00" Metro="4/4" Battito="1"/>
+      <POSITION_MARK Name="Drop" Type="0" Start="10.000" Num="0" Red="230" Green="40" Blue="40"/>
+    </TRACK>
+    <TRACK TrackID="2" Name="b" Artist="Artist" AverageBpm="${booth.bpm.toFixed(2)}" Location="${url(fp('b'))}">
+      <TEMPO Inizio="${agreeStart}" Bpm="${booth.bpm.toFixed(2)}" Metro="4/4" Battito="${booth.firstBeatInBar}"/>
+    </TRACK>
+    <TRACK TrackID="3" Name="c" Artist="Artist" AverageBpm="0.00" Location="${url(fp('c'))}">
+      <POSITION_MARK Name="" Type="0" Start="5.000" Num="1"/>
+    </TRACK>
+    <TRACK TrackID="4" Name="d" Artist="Nobody" AverageBpm="0.00" Location="${url(join(dir, 'elsewhere.mp3'))}">
+    </TRACK>
+  </COLLECTION>
+  <PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"></NODE></PLAYLISTS>
+</DJ_PLAYLISTS>
+`);
+	const n = (sql: string) => (idb.prepare(sql).get() as { n: number }).n;
+	const facets = () => n(`SELECT COUNT(*) n FROM source_facets WHERE source = 'rekordbox'`);
+	const sets = () => n(`SELECT COUNT(*) n FROM cue_set`);
+
+	let p = previewRekordboxImport(idb, xmlPath);
+	assert(!p.saved && JSON.stringify(p.choices) === JSON.stringify(DEFAULT_CHOICES), `fresh connection: defaults, not saved (${JSON.stringify(p.choices)})`);
+	assert(p.entries === 4 && p.matched === 3 && p.unmatchedCount === 1 && p.cueSets.added === 2 && p.cueSets.changed === 0, `preview counts (${JSON.stringify(p)})`);
+	assert(p.grids.compared === 2 && p.grids.disagree === 1, `preview compares grids (${JSON.stringify(p.grids)})`);
+	assert(!!p.modifiedAt && p.path === xmlPath, 'preview says which export and when');
+	assert(facets() === 0 && sets() === 0 && n(`SELECT COUNT(*) n FROM grid_compare`) === 0, 'a preview writes nothing');
+
+	const r = runRekordboxImport(idb, xmlPath, DEFAULT_CHOICES);
+	assert(r.matched === 3 && r.cues.added === 2 && facets() > 0 && sets() === 2, `run: facets and imported sets (${JSON.stringify(r)})`);
+	assert(JSON.stringify(readImportChoices(idb)) === JSON.stringify(DEFAULT_CHOICES), 'run saves the choices');
+	const last = lastRekordboxImport(idb);
+	assert(!!last && 'matched' in last && last.matched === 3 && !!last.at, `last import is this run (${JSON.stringify(last)})`);
+	assert(n(`SELECT COUNT(*) n FROM grid_compare`) === 2, 'run refreshes the comparisons');
+	assert(n(`SELECT COUNT(*) n FROM owned_write`) === 0, 'an import queues no tag writes');
+
+	p = previewRekordboxImport(idb, xmlPath);
+	assert(p.saved && p.cueSets.added === 0 && p.cueSets.changed === 0, `after the run: saved, nothing new (${JSON.stringify(p.cueSets)})`);
+
+	// A bad export: nothing saved, nothing imported (Review Focus 3).
+	const before = facets();
+	let threw = false;
+	try { runRekordboxImport(idb, join(dir, 'gone.xml'), { grids: true, cues: false, cuesGrid: true }); } catch { threw = true; }
+	assert(threw && JSON.stringify(readImportChoices(idb)) === JSON.stringify(DEFAULT_CHOICES) && facets() === before && sets() === 2, 'missing export: throws, choices and facts unchanged');
+	writeFileSync(join(dir, 'other.xml'), '<?xml version="1.0"?><plist><dict/></plist>');
+	threw = false;
+	try { runRekordboxImport(idb, join(dir, 'other.xml'), { grids: true, cues: false, cuesGrid: true }); } catch { threw = true; }
+	assert(threw && readImportChoices(idb)!.grids === false && facets() === before, 'not an export: throws, nothing saved');
+
+	// Library syncs never read the export.
+	const syncSrc = readFileSync('src/lib/server/library/sync_run.ts', 'utf8');
+	assert(!/importRekordbox|readRekordboxCollection|clearRekordboxFacts|rekordboxXmlPath/.test(syncSrc), 'the library sync no longer reads or clears rekordbox');
+	const connectSrc = readFileSync('src/routes/api/setup/rekordbox/+server.ts', 'utf8');
+	assert(!connectSrc.includes('runFreshSync'), 'connecting no longer starts a sync');
+
+	// Disconnect and reconnect (Review Focus 4).
+	clearRekordboxFacts(idb);
+	p = previewRekordboxImport(idb, xmlPath);
+	assert(p.saved && JSON.stringify(p.choices) === JSON.stringify(DEFAULT_CHOICES), 'reconnect: last choices prefill');
+	assert(p.cueSets.added === 2 && n(`SELECT COUNT(*) n FROM grid_compare`) === 0 && sets() === 0, `reconnect: every cued track counts again, no stale rows (${JSON.stringify(p.cueSets)})`);
 }
 
 if (failures) {

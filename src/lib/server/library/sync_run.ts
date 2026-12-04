@@ -6,9 +6,7 @@ import { parseSyncRunRow } from './sync_history';
 import { collate, type CollateSummary } from './collate';
 import type { FileScanSummary } from './fileList';
 import { refreshFindings, type FindingsSummary } from './findings';
-import { clearRekordboxFacts, importRekordbox, type RekordboxImportSummary } from './rekordbox';
-import { rekordboxXmlPath } from './rekordbox_env';
-import { readRekordboxCollection } from '../cdj/rekordbox-xml';
+import type { RekordboxImportSummary } from './rekordbox';
 import { relinkMissing, type RelinkSummary } from './relink';
 import { resolveGenres } from '../genres/resolve';
 import { assignStyleColors } from '../genres/colors';
@@ -67,7 +65,7 @@ export type SyncRunSummary = CollateSummary & {
   findings?: FindingsSummary;
   /** Folder sources this run walked (local source, when any are set up). */
   folders?: { root: string; files: number; online: boolean }[];
-  /** rekordbox's collection export, read after the local sync when connected. */
+  /** rekordbox's collection export: read by local syncs before imports were on request (BOO-146); older runs still carry it. */
   rekordbox?: RekordboxImportSummary | { path: string; error: string };
   /**
    * Playlist entries / crate records re-attached by name after this run.
@@ -150,19 +148,6 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     // After collate, so a file the user excluded has already lost its track.
     if (result.fileIds) summary.findings = refreshFindings(db, id, result.fileIds, { leaveAlone: result.offlineFileIds });
 
-    // rekordbox describes the files this sync just mapped; a bad export is
-    // reported on the run, never a failed sync.
-    const rbPath = sourceId === 'local' ? rekordboxXmlPath() : null;
-    if (rbPath) {
-      try {
-        summary.rekordbox = importRekordbox(db, rbPath, readRekordboxCollection(rbPath));
-      } catch (e) {
-        summary.rekordbox = { path: rbPath, error: e instanceof Error ? e.message : String(e) };
-      }
-    } else if (sourceId === 'local') {
-      // Not connected (any more): nothing rekordbox said may still decide a BPM.
-      clearRekordboxFacts(db);
-    }
     // Grid edits and cues kept in managed files come back into a library that lost them (a rebuild from the files).
     if (sourceId === 'local') {
       const restored = restoreDeckFromTags(db);

@@ -8,7 +8,6 @@ import { writeSetting } from '$lib/server/settings';
 import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 import { checkRekordboxXml, clearRekordboxFacts, defaultRekordboxXmlPath, lastRekordboxImport } from '$lib/server/library/rekordbox';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
-import { runFreshSync } from '$lib/server/library/sync_run';
 
 /**
  * GET → { path, last, suggested }: the connected export (or null), the last
@@ -33,7 +32,7 @@ export const GET: RequestHandler = () => {
 
 /**
  * POST { path? } → check the export (the standard location when no path is
- * given), save it, and start a fresh local sync to read it.
+ * given) and save it. Nothing is read until you import (POST /api/rekordbox/import).
  * 200 { path, trackCount } or 400 { problem, path }.
  */
 export const POST: RequestHandler = async ({ request }) => {
@@ -45,7 +44,6 @@ export const POST: RequestHandler = async ({ request }) => {
 
   writeSetting('REKORDBOX_XML_PATH', check.path);
   setEnv('REKORDBOX_XML_PATH', check.path);
-  void runFreshSync(getDb(), 'local').catch((e) => console.warn('[rekordbox] sync after connect failed:', e));
   return json({ path: tildePath(check.path), trackCount: check.trackCount });
 };
 

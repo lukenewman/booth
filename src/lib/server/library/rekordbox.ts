@@ -9,8 +9,8 @@ import { hasTable } from '../db/hasTable';
  * plays, date added) is attached to the Booth track whose file sits there.
  * It never creates a track; entries with no Booth track are reported instead.
  *
- * Facts are stored as track facets under source 'rekordbox', which the BPM
- * resolver already ranks first. Paths are compared Unicode-normalised:
+ * Facts are stored as track facets under source 'rekordbox'. The export is
+ * read only when you import (rekordboxImport.ts), never by a library sync. Paths are compared Unicode-normalised:
  * Music.app names some files decomposed and rekordbox writes them composed,
  * and the file system treats both spellings as one file.
  */
@@ -75,7 +75,8 @@ export function trackIdsByPath(db: Database): Map<string, string> {
   return out;
 }
 
-export function importRekordbox(db: Database, xmlPath: string, tracks: RekordboxTrack[]): RekordboxImportSummary {
+/** Which Booth track each export entry describes, and the facts to attach. Reads the database, writes nothing. */
+export function matchExport(db: Database, xmlPath: string, tracks: RekordboxTrack[]): { summary: RekordboxImportSummary; factsByTrack: Map<string, Record<string, unknown>> } {
   const trackByPath = trackIdsByPath(db);
 
   const summary: RekordboxImportSummary = {
@@ -101,7 +102,11 @@ export function importRekordbox(db: Database, xmlPath: string, tracks: Rekordbox
     // Where rekordbox has the file: tells whether it was relocated to Booth's copy after hand-over.
     factsByTrack.set(trackId, { ...factsOf(t), location: t.path });
   }
+  return { summary, factsByTrack };
+}
 
+export function importRekordbox(db: Database, xmlPath: string, tracks: RekordboxTrack[]): RekordboxImportSummary {
+  const { summary, factsByTrack } = matchExport(db, xmlPath, tracks);
   const existing = db.prepare(`SELECT entity_id, key FROM source_facets WHERE entity_kind = 'track' AND source = ?`).all(SOURCE) as { entity_id: string; key: string }[];
   // Unchanged values aren't rewritten, so a re-import of the same export is a no-op.
   const upsert = db.prepare(
@@ -149,8 +154,17 @@ export function checkRekordboxXml(path: string): RekordboxXmlCheck {
   return { ok: true, path, trackCount, modifiedAt };
 }
 
-/** The rekordbox part of the most recent local sync that read it. */
+/** The last import you ran; before imports were on request, the rekordbox part of the last local sync that read it. */
 export function lastRekordboxImport(db: Database): (RekordboxImportSummary | { path: string; error: string }) & { at: string } | null {
+  const own = db.prepare(`SELECT last_synced_at, last_summary FROM source_state WHERE source = ?`).get(SOURCE) as { last_synced_at: string | null; last_summary: string | null } | null;
+  if (own && !own.last_synced_at) return null; // disconnected since: that import's facts are gone
+  if (own?.last_synced_at && own.last_summary) {
+    try {
+      return { ...(JSON.parse(own.last_summary) as RekordboxImportSummary), at: own.last_synced_at };
+    } catch {
+      // fall through to the old record
+    }
+  }
   const rows = db
     .prepare(`SELECT finished_at, summary FROM sync_run WHERE source = 'local' AND summary LIKE '%"rekordbox"%' ORDER BY started_at DESC LIMIT 1`)
     .all() as { finished_at: string; summary: string }[];
@@ -175,5 +189,7 @@ export function clearRekordboxFacts(db: Database): number {
   } catch {
     // An older database without cue origins has no imported sets.
   }
+  // Keep a row with no time: the last import is gone, and the old sync record mustn't stand in for it.
+  db.prepare(`INSERT OR REPLACE INTO source_state (source, last_synced_at, last_summary) VALUES (?, NULL, NULL)`).run(SOURCE);
   return db.prepare(`DELETE FROM source_facets WHERE source = ?`).run(SOURCE).changes;
 }

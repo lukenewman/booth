@@ -8,6 +8,7 @@
   import LibraryHub from '$lib/components/hub/LibraryHub.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { HUB_STATES } from '$lib/dev/hubStates';
+  import { textNodes } from '$lib/dev/galleryText';
 
   const id = new URLSearchParams(location.search).get('state');
   const state = HUB_STATES.find((s) => s.id === id) ?? HUB_STATES[0];
@@ -29,13 +30,39 @@
   hub.discogsProblem = state.discogsProblem ? 'invalid_token' : null;
   hub.syncing = state.syncing ?? null;
 
-  // Tell the gallery how tall this state is, so its frame shows it without scrolling.
+  // Tell the gallery how tall this state is and what it says; mark the wording the gallery picks.
   let root: HTMLDivElement;
+  let marked: string[] = [];
+  function mark() {
+    const keys = new Set(marked);
+    const ranges = textNodes(root).filter((t) => keys.has(t.key)).map((t) => {
+      const r = new Range();
+      r.selectNodeContents(t.node);
+      return r;
+    });
+    CSS.highlights.set('gallery-new', new Highlight(...ranges));
+  }
   onMount(() => {
-    const post = () => parent.postMessage({ hubGallery: state.id, height: root.scrollHeight }, location.origin);
-    const ro = new ResizeObserver(post);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const report = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const texts = [...new Set(textNodes(root).map((t) => t.key))];
+        parent.postMessage({ hubGallery: state.id, height: root.scrollHeight, texts }, location.origin);
+        mark();
+      }, 150);
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== location.origin || !Array.isArray(e.data?.highlight)) return;
+      marked = e.data.highlight;
+      mark();
+    };
+    addEventListener('message', onMessage);
+    const ro = new ResizeObserver(report);
     ro.observe(root);
-    return () => ro.disconnect();
+    const mo = new MutationObserver(report);
+    mo.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+    return () => { ro.disconnect(); mo.disconnect(); clearTimeout(timer); removeEventListener('message', onMessage); };
   });
 </script>
 
@@ -44,4 +71,5 @@
 <style>
   :global(html), :global(body) { height: auto; overflow: hidden; }
   .frame :global(.hub) { height: auto; overflow: visible; }
+  :global(::highlight(gallery-new)) { background-color: rgba(255, 214, 0, 0.32); color: #fff; }
 </style>
