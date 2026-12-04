@@ -74,6 +74,23 @@ snapshots until the two match.
      BOOTH_CLOUD_DISCOGS_TOKEN=<token>
    ```
 
+   Cloud backup's bucket is five more secrets, all or none. Leave them out
+   until there's a bucket: without them backup routes answer `no_storage`
+   and everything else works. With a private Backblaze B2 bucket and an
+   application key limited to it:
+
+   ```bash
+   fly secrets set \
+     BOOTH_CLOUD_B2_ENDPOINT=https://s3.<region>.backblazeb2.com \
+     BOOTH_CLOUD_B2_REGION=<region> \
+     BOOTH_CLOUD_B2_BUCKET=<bucket> \
+     BOOTH_CLOUD_B2_KEY_ID=<key id> \
+     BOOTH_CLOUD_B2_APP_KEY=<application key>
+   ```
+
+   The key needs to list, read, write and delete files in that bucket only.
+   The startup log says "no backup storage configured" when they're missing.
+
 7. **Deploy.**
 
    ```bash

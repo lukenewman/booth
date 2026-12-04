@@ -268,7 +268,9 @@ src/
         devices/+server.ts                    GET → the cloud's devices; DELETE ?id → revoke a phone (never the Mac)
 cloud/                                        Booth Cloud, the server (plain Bun; see cloud/README.md)
   server.ts                                   createCloud: auth, sync endpoints, the phone's reads and edits at the desktop's paths; `bun cloud/server.ts` runs it
-  store.ts                                    cloud.db: the account, devices and token hashes, pairing and recovery codes, the edit log
+  store.ts                                    cloud.db: the account, devices and token hashes, pairing and recovery codes, the edit log, cloud backup's object records
+  storage.ts                                  the backup bucket (B2, S3-compatible): presigned links for the Mac, signed housekeeping calls for the cloud
+  backupRoutes.ts                             cloud backup's routes (links, records, used-lists, snapshots, recovery codes, "this is my Mac now") and the daily housekeeping
   library.ts                                  library.db: the latest snapshot, checked and swapped in, with logged edits applied on top
   editRoutes.ts                               the phone's edit endpoints turned into edit bodies, answered in the desktop's shapes
   discogs.ts                                  Discogs from the cloud with its own token: search, release detail, photos and videos, add/remove (then a discogs.changed edit)
@@ -277,6 +279,7 @@ cloud/                                        Booth Cloud, the server (plain Bun
   docker-entrypoint.sh                        hands the data volume to the `bun` user and drops to it
 Dockerfile, .dockerignore, fly.toml           Booth Cloud's image and Fly app (see cloud/DEPLOY.md)
 scripts/
+  fake-s3.ts                                  a local, in-memory stand-in for B2's S3 API that checks every signature, for the cloud backup tests
   cloud-dev.ts                                runs Booth Cloud on :8787 with a scratch data directory and a random setup secret, serving the built phone app, for trying by hand
   deploy-cloud.sh                             guarded Fly deploy: refuses CHANGE-ME, another branch or a dirty tree, runs the cloud checks, then prints (or with --deploy runs) fly deploy
 docs/
@@ -867,6 +870,16 @@ Spec: `docs/superpowers/specs/2026-12-03-booth-cloud-backup-design.md`; plan: `d
 - **The key lives in the Keychain**, one entry per cloud address and data folder, so the sandbox app's key never meets the real one. Commands go to `security` on stdin so the key never shows in a process list.
 - **Bun pitfall found on the way:** in Bun 1.2.21 `Bun.file(p).slice(a, b).stream()`, and `Bun.write` of a sliced file, ignore the slice and yield the whole file. The splitter reads through file handles instead. Nothing else in the app uses that pattern today.
 - **Verified** by `verify-cloud-backup-format`, `verify-cloud-backup-recovery` (add `--keychain` for a real Keychain round trip under a throwaway entry) and `verify-cloud-backup-split` (ffmpeg tones in MP3, FLAC, M4A with the index first and last, AIFF and WAV, retagged through Booth's own tag writer).
+
+### Cloud backup: the cloud's part (BOO-125, stage 2 of 5, 2026-12-03)
+Plan: `docs/superpowers/plans/2026-12-03-cloud-backup-2-cloud-storage.md`. Booth Cloud's routes and records for cloud backup, proven against a local B2 stand-in. No Mac side yet, and no real bucket (stage 5).
+- **Links, not bytes.** The cloud holds the B2 credentials (five Fly secrets, `BOOTH_CLOUD_B2_*`; without all five every backup route answers 503 `no_storage`) and hands the Mac presigned links that last 15 minutes. Encrypted objects up to 16 MiB go up in one PUT; larger ones in parts of 32 pieces (part 1 also carries the header), so every part but the last clears S3's 5 MiB minimum and a resumed upload can encrypt any part on its own. Part links are handed out in batches on request, so a slow upload asks again instead of using expired ones.
+- **A complete is the only way an object gets a record**, and only when the size that landed matches what the Mac declared (otherwise the object is deleted). Completing twice is fine. Records are name, size, when uploaded and since when unused; that's all the cloud knows.
+- **The 90-day clock.** The Mac sends the full list of names its library uses, in pages of up to 5,000; finishing the list starts the clock on audio, tag, whole and file objects it leaves out and stops it on those it names. A list started and never finished changes nothing. Snapshots and logs are never in the list: the cloud keeps the newest 10 snapshots, each with the logs that share its ULID. Turning backup off starts every clock. A daily job (a minute after start, then every 24 h; on Fly, which stops idle machines, effectively at each wake-up) deletes objects unused for 90 days, aborts part uploads abandoned for a day, and forgets the key check once backup has been off 90 days with nothing left. A failed delete keeps its record for the next run.
+- **"Is what's held still there"** is an audit the Mac calls at the start of each run: the cloud lists the bucket and drops records whose object is gone or the wrong size, so they're uploaded again.
+- **Recovery codes from the Mac** replace the cloud's in one go: the cloud stores each proof's hash and the key copy it locks. Recovering by proof hands back that key copy; an attached Mac that lost its Keychain can spend a code for its copy, under the sign-in rate limits.
+- **A recovered Mac is detached**: it may read (status, devices, what's held, download links, snapshots, backup state, codes left) but nothing else, here or on the phone paths, until "This is my Mac now" signs the other desktops out. So a test restore onto the sandbox can't push its snapshot over the phone's copy, take phone edits, move the clock or touch the codes.
+- **Verified** by `verify-cloud-storage` (the client against the stand-in: links, tampered and expired links refused, multipart, paging), `verify-cloud-backup-store` and `verify-cloud-backup-routes` (uploads, an expired part link asked for again, retention, audit, detached Macs, housekeeping on a moved clock, and nothing secret in the logs).
 
 ## Data model
 
