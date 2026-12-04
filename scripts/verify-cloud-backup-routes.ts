@@ -257,6 +257,82 @@ try {
   assert((await call('POST', '/recovery/key', { token: newMac, json: { proof: proofs[2].proof } })).status === 403, 'a code is spent once');
   assert((await call('POST', '/recovery/key', { token: phone, json: { proof: proofs[3].proof } })).status === 403, 'not for phones');
 
+  // ---- Daily housekeeping, on a cloud with its own clock ----
+  const DAY = 86_400_000;
+  const T0 = Date.now();
+  let clock = new Date(T0);
+  const at = (days: number, ms = 0) => new Date(T0 + days * DAY + ms);
+  const hk = createCloud({ dataDir: mkdtempSync(join(tmpdir(), 'booth-cloud-hk-')), migrationsDir, setupSecret: SECRET, storage, now: () => clock });
+  try {
+    const hcall = (method: string, path: string, json?: unknown) => callOn(hk, method, path, { token: hmac, json });
+    const hs = await callOn(hk, 'POST', '/setup', { json: { secret: SECRET, deviceName: 'Mac' } });
+    const hmac = hs.data.token as string;
+    tokens.push(hmac);
+    async function hput(n: string, size: number) {
+      const u = await hcall('POST', '/backup/upload', { name: n, size });
+      await fetch(u.data.url, { method: 'PUT', body: bytes(size) });
+      assert((await hcall('POST', '/backup/upload/complete', { name: n, size })).status === 200, `hk complete ${n}`);
+    }
+    async function used(names: string[]) {
+      const l = (await hcall('POST', '/backup/used/start', {})).data.listId;
+      await hcall('POST', '/backup/used/add', { listId: l, names });
+      await hcall('POST', '/backup/used/finish', { listId: l });
+    }
+    const o1 = name('a', 'b'), o2 = name('a', 'c');
+    await hput(o1, 30);
+    await hput(o2, 30);
+    await used([]); // both unused since day 0
+    assert(typeof hk.backupHousekeeping === 'function', 'backupHousekeeping is not a function');
+    const r89 = await hk.backupHousekeeping(at(89));
+    assert(r89.deleted === 0 && fake.objects.has(o1), 'nothing deleted on day 89');
+    clock = at(89);
+    await used([o2]); // o2 comes back into use on day 89
+    const r90 = await hk.backupHousekeeping(at(90, 60_000));
+    assert(r90.deleted === 1 && !fake.objects.has(o1) && fake.objects.has(o2), `day 90 deletes the unused object: ${JSON.stringify(r90)}`);
+    assert((await hcall('POST', '/backup/exists', { names: [o1, o2] })).data.held.join() === o2, 'and its record');
+    assert((await hk.backupHousekeeping(at(91))).deleted === 0 && fake.objects.has(o2), 'the object back in use survives day 91');
+
+    // Abandoned multipart uploads and used-lists.
+    const big = PART_PIECES * (PIECE_SIZE + TAG_SIZE) * 2;
+    clock = at(91, -25 * 3_600_000);
+    const oldUp = (await hcall('POST', '/backup/upload', { name: name('a', 'd'), size: big })).data.uploadId as string;
+    clock = at(91, -2 * DAY);
+    const oldList = (await hcall('POST', '/backup/used/start', {})).data.listId as string;
+    clock = at(91, -3_600_000);
+    const newUp = (await hcall('POST', '/backup/upload', { name: name('a', 'e'), size: big })).data.uploadId as string;
+    clock = at(91);
+    const r91 = await hk.backupHousekeeping(at(91));
+    assert(r91.aborted === 1 && r91.listsDropped === 1, `abandoned upload and list: ${JSON.stringify(r91)}`);
+    assert(!fake.uploads.has(oldUp) && fake.uploads.has(newUp), 'the day-old upload is aborted, the hour-old one kept');
+    assert((await hcall('POST', '/backup/upload/status', { name: name('a', 'd'), uploadId: oldUp })).status === 404, "the aborted upload's record is gone");
+    assert((await hcall('POST', '/backup/upload/status', { name: name('a', 'e'), uploadId: newUp })).status === 200, "the recent upload's record stays");
+    assert((await hcall('POST', '/backup/used/add', { listId: oldList, names: [] })).status === 404, 'the abandoned list is dropped');
+
+    // A storage failure on one delete keeps that record and carries on.
+    const o3 = name('w', 'b'), o4 = name('w', 'c');
+    await hput(o3, 10);
+    await hput(o4, 10);
+    await used([o2]);
+    fake.failNext(1);
+    const rf = await hk.backupHousekeeping(at(91 + 91));
+    assert(rf.deleted === 1, `one delete failed, the other went: ${JSON.stringify(rf)}`);
+    const left = (await hcall('POST', '/backup/exists', { names: [o3, o4] })).data.held as string[];
+    assert(left.length === 1 && fake.objects.has(left[0]), 'the failed one is still recorded and stored');
+    assert((await hk.backupHousekeeping(at(91 + 91))).deleted === 1, 'and goes on the next run');
+
+    // Backup off for 90 days with nothing left: the key check goes.
+    assert((await hcall('POST', '/backup/on', { keyCheck: 'ef'.repeat(16) })).status === 200, 'hk on');
+    clock = at(200);
+    assert((await hcall('POST', '/backup/off', {})).status === 200, 'hk off');
+    await hk.backupHousekeeping(at(289));
+    assert((await hcall('GET', '/backup/state')).data.keyCheck === 'ef'.repeat(16), 'key check kept within 90 days');
+    const rOff = await hk.backupHousekeeping(at(290, 60_000));
+    assert(rOff.deleted >= 1 && !fake.objects.has(o2), 'everything deleted after 90 days off');
+    assert((await hcall('GET', '/backup/state')).data.keyCheck === null, 'key check cleared once nothing is left');
+  } finally {
+    hk.close();
+  }
+
   // Nothing secret logged.
   const all = logged.join('\n');
   for (const t of tokens) assert(!all.includes(t), 'a token, proof or key copy was logged');

@@ -11,7 +11,7 @@ import {
   readReleaseDetail, readReleases, readSources, readSyncRuns, readTrackDetail, readTrackIds, readTracks, type ReadResult,
 } from '../src/lib/server/api/reads';
 import { validateEditBody } from '../src/lib/server/edits/validate';
-import { backupRoutes } from './backupRoutes';
+import { backupRoutes, housekeeping } from './backupRoutes';
 import { cloudDiscogs, DISCOGS_PATHS } from './discogs';
 import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
@@ -736,6 +736,21 @@ export function createCloud(opts: {
     return { res, file: served };
   }
 
+  /** Cloud backup's daily job: first a minute after start, then every 24 hours. Only with storage. */
+  const runHousekeeping = (at = now()) => housekeeping({ store, storage: opts.storage!, now: at });
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  if (opts.storage) {
+    const run = () => runHousekeeping().catch((e) => console.error(`[cloud] backup housekeeping failed: ${e instanceof Error ? e.message : String(e)}`));
+    const first = setTimeout(() => {
+      void run();
+      const daily = setInterval(() => void run(), 86_400_000);
+      daily.unref?.();
+      timers.push(daily);
+    }, 60_000);
+    first.unref?.();
+    timers.push(first);
+  }
+
   // Served over https (Fly's edge, or an https origin pinned): browsers should never try plain http.
   const hsts = !!opts.behindFly || !!opts.origin?.startsWith('https:');
 
@@ -757,7 +772,13 @@ export function createCloud(opts: {
     events,
     /** Event streams open now, across devices. */
     openStreams: () => [...streams.values()].reduce((n, set) => n + set.size, 0),
+    /** Run cloud backup's daily job now (tests pass the time); needs storage. */
+    async backupHousekeeping(at?: Date) {
+      if (!opts.storage) throw new Error('no backup storage');
+      return runHousekeeping(at ?? now());
+    },
     close() {
+      for (const t of timers) clearTimeout(t);
       for (const set of [...streams.values()]) for (const stop of [...set]) stop();
       library.close();
       store.close();

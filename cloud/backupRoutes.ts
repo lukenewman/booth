@@ -44,6 +44,60 @@ const partsFor = (size: number) => Math.max(1, Math.ceil((size - HEADER_SIZE) / 
 /** Snapshot ULID from `db/<ULID>`; its logs are `log/<ULID>-a` and `-p`. */
 const logsOf = (snapshot: string, names: string[]) => names.filter((n) => n.startsWith(`log/${snapshot.slice(3)}-`));
 
+const DAY_MS = 86_400_000;
+/** Part uploads left open this long are abandoned. */
+const ABANDONED_MS = DAY_MS;
+
+/**
+ * The daily job: delete objects unused for 90 days, abort part uploads and drop used-lists
+ * abandoned for a day, and forget the key check once backup has been off 90 days and nothing
+ * is left. A failed delete keeps its record, so the next run tries again.
+ */
+export async function housekeeping(deps: { store: Store; storage: ObjectStorage; now: Date }): Promise<{ deleted: number; aborted: number; listsDropped: number }> {
+  const { store, storage, now } = deps;
+  const warn = (what: string, e: unknown) => console.warn(`[cloud] backup housekeeping could not ${what}: ${e instanceof Error ? e.message : String(e)}`);
+  const unusedCutoff = new Date(now.getTime() - UNUSED_DAYS * DAY_MS);
+  const abandonedCutoff = new Date(now.getTime() - ABANDONED_MS);
+
+  let deleted = 0;
+  for (const name of store.objectsUnusedBefore(unusedCutoff)) {
+    try {
+      await storage.delete(name);
+      store.dropObject(name);
+      deleted++;
+    } catch (e) { warn('delete an object', e); }
+  }
+
+  let aborted = 0;
+  for (const id of store.uploadsStartedBefore(abandonedCutoff)) {
+    const up = store.upload(id);
+    if (!up) continue;
+    try {
+      await storage.abortMultipart(up.name, id);
+      store.endUpload(id);
+      aborted++;
+    } catch (e) { warn('abort an upload', e); }
+  }
+  // Uploads the bucket holds that no record knows (a crash between creating one and recording it).
+  try {
+    for (const u of await storage.listMultipartUploads()) {
+      if (u.initiated >= abandonedCutoff || store.upload(u.uploadId)) continue;
+      try {
+        await storage.abortMultipart(u.key, u.uploadId);
+        aborted++;
+      } catch (e) { warn('abort an upload', e); }
+    }
+  } catch (e) { warn('list uploads', e); }
+
+  const listsDropped = store.dropUsedListsBefore(abandonedCutoff);
+
+  const st = store.backupState();
+  if (!st.on && st.keyCheck && st.offSince && Date.parse(st.offSince) <= unusedCutoff.getTime() && store.allObjects().length === 0) {
+    store.clearKeyCheck();
+  }
+  return { deleted, aborted, listsDropped };
+}
+
 export function backupRoutes(deps: {
   store: Store;
   storage: ObjectStorage | null;
