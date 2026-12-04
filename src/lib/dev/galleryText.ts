@@ -1,11 +1,11 @@
 // The wording a gallery frame shows, as keys that compare across states (BOO-214). Numbers,
-// counts and times become #, so "203 songs…" and "12 songs…" are the same copy.
+// counts, times and dates become #, so "203 songs…" and "12 songs…" are the same copy.
 
 /** A text node's key, or null when it's no wording to review (a status mark, a gear). */
 export function textKey(raw: string): string | null {
   const s = raw.replace(/\s+/g, ' ').trim();
   if (!/\p{L}/u.test(s)) return null;
-  return s.replace(/\d[\d,.:]*/g, '#');
+  return s.replace(/\d[\d,.:]*/g, '#').replace(/# (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, '# Mon');
 }
 
 /** Every visible text node under root with its key. */

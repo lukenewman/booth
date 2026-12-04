@@ -47,7 +47,7 @@
       <button class:on={mode === 'first'} onclick={() => (mode = 'first')} title="Each piece of wording is marked where it first appears, so reading top to bottom shows it once">First time it appears</button>
       <button class:on={mode === 'only'} onclick={() => (mode = 'only')} title="Wording no other state shows">Only in this state</button>
       <button class:on={mode === 'off'} onclick={() => (mode = 'off')}>Off</button>
-      <small>Numbers and times count as the same wording.</small>
+      <small>Numbers, times and dates count as the same wording.</small>
     </div>
     <nav>
       {#each HUB_STATES as s (s.id)}<a href="#{s.id}">{s.title}{#if mode !== 'off' && texts[s.id]} <b>{marked[s.id]?.length ?? 0}</b>{/if}</a>{/each}
