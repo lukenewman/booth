@@ -21,8 +21,8 @@ export interface ImportPreview {
 	entries: number;
 	matched: number;
 	unmatchedCount: number;
-	/** What ticking "Import cues and loops" would do now. */
-	cueSets: { added: number; changed: number; keptMine: number };
+	/** What ticking "Import cues and loops" would do now; removedIfOff: the imported sets unticking it would remove. */
+	cueSets: { added: number; changed: number; keptMine: number; removedIfOff: number };
 	/** Tracks both have analysed (M), and those whose grids differ (N). */
 	grids: { disagree: number; compared: number };
 	/** The saved choices, or the defaults when none are saved yet. */
@@ -58,6 +58,7 @@ export function previewRekordboxImport(db: Database, path: string): ImportPrevie
 	const cuesByTrack = new Map<string, string>();
 	for (const [t, f] of factsByTrack) if (f.cues) cuesByTrack.set(t, JSON.stringify(f.cues));
 	const c = importRekordboxCues(db, { enabled: true, cuesByTrack, dryRun: true });
+	const off = importRekordboxCues(db, { enabled: false, dryRun: true });
 
 	let compared = 0;
 	let disagree = 0;
@@ -81,7 +82,7 @@ export function previewRekordboxImport(db: Database, path: string): ImportPrevie
 		entries: summary.entries,
 		matched: summary.matched,
 		unmatchedCount: summary.unmatchedCount,
-		cueSets: { added: c.added, changed: c.updated, keptMine: c.keptMine },
+		cueSets: { added: c.added, changed: c.updated, keptMine: c.keptMine, removedIfOff: off.removed },
 		grids: { disagree, compared },
 		choices: saved ?? DEFAULT_CHOICES,
 		saved: !!saved,

@@ -12,10 +12,10 @@ import { existsSync } from 'node:fs';
 import { loadAnalysis } from '../analysis/store';
 import { beatsFromStored, GRID_UNSURE_BELOW, rekordboxShiftMs, type StoredGrid } from '../analysis/grid';
 import { gridEditFor, playingFile, type PlayingFile } from '../grid/edits';
-import { boothCueSetFor, rekordboxCuesFallback } from '../grid/cues';
+import { boothCueRowsFor, rekordboxCuesFallback } from '../grid/cues';
 import { rekordboxCuesAsDeck } from '../grid/importCues';
 import { readyMarksFor } from '../grid/ready';
-import { readImportChoices, usesRekordboxGrid } from '../grid/rekordboxChoice';
+import { hasUsableCues, readImportChoices, usesRekordboxGrid } from '../grid/rekordboxChoice';
 import { prepOf } from '$lib/deck/prep';
 import { toDeckGrid } from '$lib/deck/gridEdit';
 import type { DeckGrid, DeckTrack } from '$lib/deck/types';
@@ -110,7 +110,8 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 
 	const rbGrid = facet<GridSection[]>(db, trackId, 'grid');
 	if (rbGrid?.length) out.candidates = gridCandidates(a?.grid, rbGrid, shift(), out.durationMs);
-	const hasRbCues = !!db.prepare(`SELECT 1 FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = 'cues'`).get(trackId);
+	const rbCuesRaw = db.prepare(`SELECT value FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = 'cues'`).get(trackId) as { value: string } | null;
+	const hasRbCues = hasUsableCues(rbCuesRaw?.value);
 	if (out.candidates && usesRekordboxGrid(readImportChoices(db), !!rbGrid?.length, hasRbCues)) out.base = out.candidates.rekordbox;
 	else out.base = out.candidates ? out.candidates.booth : boothCandidate(a?.grid, out.durationMs);
 	const edit = gridEditFor(db, file);
@@ -121,11 +122,12 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	out.gridUnsure = out.grid?.source === 'booth' && out.confidence !== null && out.confidence < GRID_UNSURE_BELOW;
 	out.editable = (out.status === 'ok' || out.status === 'no_pulse' || out.status === 'no_grid') && out.waveformUrl !== null;
 
-	// Booth's set wins from the first edit (even empty); it's on the decoded-audio clock already.
-	const mine = boothCueSetFor(db, file);
-	if (mine) {
-		out.cueSource = 'booth';
-		out.cues = mine;
+	// A cue set wins (even empty); it's on the decoded-audio clock already. One rekordbox's import
+	// brought over still reads as rekordbox's until you edit it.
+	const set = boothCueRowsFor(db, [file]).get(file.id);
+	if (set) {
+		out.cueSource = set.origin === 'imported' ? 'rekordbox' : 'booth';
+		out.cues = set.cues;
 	} else {
 		const cues = rekordboxCuesFallback(db, [trackId]).get(trackId);
 		if (cues?.length) {

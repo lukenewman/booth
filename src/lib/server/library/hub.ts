@@ -1,9 +1,16 @@
 import type { Database } from 'bun:sqlite';
 import { folderStatus } from './folders';
+import { lastRekordboxImport } from './rekordbox';
 import { tildePath } from '../sources/local/music_library';
 import { ATTENTION_ORDER, type AttentionKind, type AttentionRow, type HubSummary } from '$lib/hub';
 
 const count = (db: Database, sql: string, ...params: string[]): number => (db.prepare(sql).get(...params) as { n: number }).n;
+
+/** The same last import the rekordbox panel shows, so the two agree (before the first import on request, the last sync that read the export). */
+function rekordboxImportedAt(db: Database): string | null {
+  const last = lastRekordboxImport(db);
+  return last && !('error' in last) ? last.at : null;
+}
 
 /** What the Your library page needs that no other endpoint answers: which sources are connected, open findings per kind, how far moving files has got. */
 export function libraryHub(
@@ -40,7 +47,7 @@ export function libraryHub(
       bandcamp,
       folders,
       localLastSyncedAt: synced('local'),
-      rekordboxImportedAt: synced('rekordbox'),
+      rekordboxImportedAt: synced('rekordbox') ?? rekordboxImportedAt(db),
       anyConnected: appleMusic || rekordbox || bandcamp || settings.discogsToken || folders.length > 0,
     },
     attention,

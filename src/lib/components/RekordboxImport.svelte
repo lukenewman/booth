@@ -12,7 +12,7 @@
     entries: number;
     matched: number;
     unmatchedCount: number;
-    cueSets: { added: number; changed: number; keptMine: number };
+    cueSets: { added: number; changed: number; keptMine: number; removedIfOff: number };
     grids: { disagree: number; compared: number };
     choices: { grids: boolean; cues: boolean; cuesGrid: boolean };
     saved: boolean;
@@ -93,6 +93,9 @@
         <input type="checkbox" checked={subChecked} disabled={subDisabled} onchange={(e) => (cuesGrid = e.currentTarget.checked)} />
         Also use rekordbox’s grid on these tracks
       </label>
+      {#if !cues && preview.cueSets.removedIfOff}
+        <p class="note warn">This removes the {n(preview.cueSets.removedIfOff)} cue set{s(preview.cueSets.removedIfOff)} brought over from rekordbox. Cues you’ve edited in Booth stay.</p>
+      {/if}
     </fieldset>
 
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
@@ -113,6 +116,7 @@
   .choice.sub { margin-left: 24px; }
   .choice.dim { color: var(--text-subtle); cursor: default; }
   .note { margin: 2px 0 12px 24px; font-size: 11px; color: var(--text-subtle); }
+  .note.warn { margin-top: 6px; color: var(--text); }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
   .button {
     display: inline-flex; align-items: center; height: 28px; padding: 0 12px;

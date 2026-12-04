@@ -16,6 +16,7 @@ import type { DeckCue } from '$lib/deck/types';
 import type { Cue } from '../cdj/cues';
 import { boothCueRowsFor, clearBoothCues, saveBoothCues } from './cues';
 import { playingFiles, type PlayingFile } from './edits';
+import { hasUsableCues, readImportChoices } from './rekordboxChoice';
 
 /**
  * rekordbox's cues as Booth stores them: times to 0.1 ms, memory cues without
@@ -35,11 +36,19 @@ export function rekordboxCuesAsDeck(cues: Cue[], shiftMs: number): DeckCue[] {
 
 export interface CueImportResult { added: number; updated: number; removed: number; keptMine: number }
 
-/** Stored analysis first; ffprobe only when the file has none. */
-export function defaultShift(db: Database, file: PlayingFile): number {
+/** Stored analysis first; ffprobe only when the file has none. null: neither (the file is missing and was never analysed). */
+export function defaultShift(db: Database, file: PlayingFile): number | null {
 	const stored = loadAnalysis(db, file.id, { waveforms: false })?.shiftMs;
-	return stored ?? (file.present ? rekordboxShiftMs(file.path) : 0);
+	return stored ?? (file.present ? rekordboxShiftMs(file.path) : null);
 }
+
+/**
+ * Appended to the import key of a set written without the file's offset (its file was missing and
+ * never analysed): the times may be off by the offset, so the next import writes the set again
+ * once the offset can be worked out, even if rekordbox's cues haven't changed.
+ */
+const UNSHIFTED = ':unshifted';
+const offsetStillUnknown = (db: Database, file: PlayingFile) => !file.present && loadAnalysis(db, file.id, { waveforms: false })?.shiftMs == null;
 
 const CHUNK = 500;
 
@@ -61,7 +70,7 @@ const parseCues = (raw: string | undefined): Cue[] => {
  */
 export function importRekordboxCues(
 	db: Database,
-	opts: { enabled: boolean; cuesByTrack?: Map<string, string>; dryRun?: boolean; shiftOf?: (file: PlayingFile) => number; collect?: PlayingFile[] },
+	opts: { enabled: boolean; cuesByTrack?: Map<string, string>; dryRun?: boolean; shiftOf?: (file: PlayingFile) => number | null; collect?: PlayingFile[] },
 ): CueImportResult {
 	const out: CueImportResult = { added: 0, updated: 0, removed: 0, keptMine: 0 };
 	const write = !opts.dryRun;
@@ -130,14 +139,17 @@ export function importRekordboxCues(
 				}
 				const key = createHash('sha1').update(raw!).digest('hex');
 				if (existing && existing.importKey === key) continue;
+				// Written without the offset, and it still can't be worked out: writing again would change nothing.
+				if (existing && existing.importKey === key + UNSHIFTED && offsetStillUnknown(db, file)) continue;
 				if (!write) {
 					opts.collect?.push(file);
 					if (existing) out.updated++;
 					else out.added++;
 					continue;
 				}
-				const deck = rekordboxCuesAsDeck(cues, shiftOf(file));
-				saveBoothCues(db, file, deck, 'imported', key);
+				const shift = shiftOf(file);
+				const deck = rekordboxCuesAsDeck(cues, shift ?? 0);
+				saveBoothCues(db, file, deck, 'imported', shift === null ? key + UNSHIFTED : key);
 				// A set restored from a tag has no key; saving the key alone changes nothing you'd see.
 				if (existing && JSON.stringify(existing.cues) === JSON.stringify(deck)) continue;
 				if (existing) out.updated++;
@@ -148,4 +160,27 @@ export function importRekordboxCues(
 	if (write) db.transaction(apply)();
 	else apply();
 	return out;
+}
+
+/**
+ * Undoing your first edit to a set rekordbox's import brought over: the imported set comes back, as it
+ * would from an import now, so later rekordbox changes keep coming in. Nothing when the saved choices
+ * don't bring cues, or no track on this audio has rekordbox cues up to pad H.
+ */
+export function restoreImportedCues(db: Database, file: PlayingFile, trackIds: string[]): boolean {
+	if (!readImportChoices(db)?.cues || !trackIds.length) return false;
+	const facets = rekordboxCueFacets(db, trackIds);
+	const raw = [...trackIds].sort().map((t) => facets.get(t)).find((r) => hasUsableCues(r));
+	if (!raw) return false;
+	const shift = defaultShift(db, file);
+	const key = createHash('sha1').update(raw).digest('hex');
+	saveBoothCues(db, file, rekordboxCuesAsDeck(parseCues(raw), shift ?? 0), 'imported', shift === null ? key + UNSHIFTED : key);
+	return true;
+}
+
+function rekordboxCueFacets(db: Database, trackIds: string[]): Map<string, string> {
+	const rows = db
+		.prepare(`SELECT entity_id, value FROM source_facets WHERE entity_kind = 'track' AND source = 'rekordbox' AND key = 'cues' AND entity_id IN (${trackIds.map(() => '?').join(',')})`)
+		.all(...trackIds) as { entity_id: string; value: string }[];
+	return new Map(rows.map((r) => [r.entity_id, r.value]));
 }

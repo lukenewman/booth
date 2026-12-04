@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { hasTable } from '../src/lib/server/db/hasTable';
-import { DEFAULT_CHOICES, readImportChoices, rekordboxGridTracks, saveImportChoices, usesRekordboxGrid } from '../src/lib/server/grid/rekordboxChoice';
+import { DEFAULT_CHOICES, hasUsableCues, readImportChoices, rekordboxGridTracks, saveImportChoices, usesRekordboxGrid } from '../src/lib/server/grid/rekordboxChoice';
 import { stripLocalOnly } from '../src/lib/server/cloud/snapshotStrip';
 import { collate } from '../src/lib/server/library/collate';
-import { boothCueRowsFor, saveBoothCues } from '../src/lib/server/grid/cues';
-import { importRekordboxCues } from '../src/lib/server/grid/importCues';
+import { boothCueRowsFor, clearBoothCues, saveBoothCues } from '../src/lib/server/grid/cues';
+import { importRekordboxCues, restoreImportedCues } from '../src/lib/server/grid/importCues';
 import { deckTrack } from '../src/lib/server/deck/deckData';
 import { factsForTrack } from '../src/lib/server/takeover/engine';
 import { compareOne, comparisonCounts, refreshComparisons } from '../src/lib/server/grid/compareStore';
@@ -72,14 +72,18 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	assert(usesRekordboxGrid({ grids: false, cues: false, cuesGrid: true }, true, true) === false, 'sub-option only counts under cues');
 	assert(usesRekordboxGrid({ grids: false, cues: true, cuesGrid: false }, true, true) === false, 'cues without sub-option: Booth');
 	assert(usesRekordboxGrid({ ...T, cues: true }, false, true) === false, 'no rekordbox grid: Booth');
+	assert(hasUsableCues('[{"num":-1,"start":1}]') && hasUsableCues('[{"num":7,"start":1}]'), 'a memory cue or pad H counts as cues');
+	assert(!hasUsableCues('[{"num":8,"start":1}]') && !hasUsableCues('[]') && !hasUsableCues('not json') && !hasUsableCues(null), 'BOO-215: pads past H only, none, or a broken facet: no cues');
 
 	// Per track from the facets.
-	const facet = (t: string, key: string) => db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', ?, '[]')`).run(t, key);
+	const facet = (t: string, key: string, value = key === 'cues' ? '[{"num":0,"start":1}]' : '[]') =>
+		db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', ?, ?)`).run(t, key, value);
 	facet('both', 'grid'); facet('both', 'cues'); facet('gridonly', 'grid'); facet('cuesonly', 'cues');
+	facet('padI', 'grid'); facet('padI', 'cues', '[{"num":8,"start":1}]');
 	db.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', 'other', 'booth', 'grid', '[]')`).run();
 	saveImportChoices(db, C);
-	let s = rekordboxGridTracks(db, ['both', 'gridonly', 'cuesonly', 'other']);
-	assert(s.size === 1 && s.has('both'), `cues + sub-option: only the track with grid and cues (${[...s]})`);
+	let s = rekordboxGridTracks(db, ['both', 'gridonly', 'cuesonly', 'other', 'padI']);
+	assert(s.size === 1 && s.has('both'), `cues + sub-option: only the track with grid and cues, not one whose cues are all past pad H (${[...s]})`);
 	saveImportChoices(db, T);
 	s = rekordboxGridTracks(db, ['both', 'gridonly', 'cuesonly', 'other']);
 	assert(s.size === 2 && s.has('both') && s.has('gridonly'), 'grids on: every track with a rekordbox grid');
@@ -170,6 +174,37 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 
 	// Deck: an imported set shows; with cues:false after an import, no facet fallback.
 	assert(deckTrack(cdb, tid.a)!.cues.length === 3, 'the deck shows the imported set');
+	assert(deckTrack(cdb, tid.a)!.cueSource === 'rekordbox' && deckTrack(cdb, tid.b)!.cueSource === 'booth', 'BOO-215: an imported set still reads as rekordbox’s; mine as Booth’s');
+
+	// BOO-215: undoing the first edit to an imported set brings the imported set back, not a copy that is mine.
+	saveImportChoices(cdb, { grids: false, cues: true, cuesGrid: true });
+	const keyBefore = rows('a')!.importKey;
+	saveBoothCues(cdb, { id: 'f-a', fingerprint: null }, [{ num: 0, ms: 1, name: 'Edit', rgb: null }]);
+	clearBoothCues(cdb, { id: 'f-a', fingerprint: null });
+	const restored = restoreImportedCues(cdb, { id: 'f-a', path: '/nowhere/a.mp3', present: 0, fingerprint: null }, [tid.a]);
+	assert(restored && rows('a')?.origin === 'imported' && rows('a')!.cues.length === 3, 'undo: the imported set is back');
+	assert(rows('a')!.importKey === `${keyBefore}:unshifted`, `undo with the offset unknown (file missing, never analysed): marked to be written again (${rows('a')!.importKey})`);
+	r = run(true, true);
+	assert(r.updated === 1, `that set counts as changed while the offset can be worked out (${JSON.stringify(r)})`);
+	r = run();
+	assert(r.updated === 1 && rows('a')!.importKey === keyBefore && rows('a')!.cues[0].ms === 10_000 - SHIFT, `the next import writes it with the offset, under the plain key (${JSON.stringify(r)})`);
+	clearBoothCues(cdb, { id: 'f-c', fingerprint: null });
+	assert(!restoreImportedCues(cdb, { id: 'f-c', path: '/nowhere/c.mp3', present: 1, fingerprint: null }, [tid.c]), 'undo on a track rekordbox gave no cues: nothing to bring back');
+	saveImportChoices(cdb, { grids: false, cues: false, cuesGrid: true });
+	assert(!restoreImportedCues(cdb, { id: 'f-a', path: '/nowhere/a.mp3', present: 0, fingerprint: null }, [tid.a]), 'undo with cues unticked: nothing brought back');
+
+	// BOO-215: a missing, never-analysed file's set is marked, and stays as it is while the offset is still unknown.
+	cdb.prepare(`UPDATE audio_file SET present = 0 WHERE id = 'f-c'`).run();
+	setFacet('c', rb);
+	importRekordboxCues(cdb, { enabled: true, shiftOf: () => null });
+	assert(rows('c')!.importKey!.endsWith(':unshifted') && rows('c')!.cues[0].ms === 10_000, 'missing file: written without the offset and marked');
+	r = run(true, true);
+	assert(r.updated === 0 && r.added === 0, `still missing: an import would change nothing (${JSON.stringify(r)})`);
+	cdb.prepare(`UPDATE audio_file SET present = 1 WHERE id = 'f-c'`).run();
+	r = run();
+	assert(r.updated === 1 && !rows('c')!.importKey!.endsWith(':unshifted') && rows('c')!.cues[0].ms === 10_000 - SHIFT, `back: the next import puts the offset in (${JSON.stringify(r)})`);
+	setFacet('c', null);
+	run();
 	saveImportChoices(cdb, { grids: false, cues: false, cuesGrid: true });
 	run(false);
 	assert(deckTrack(cdb, tid.a)!.cues.length === 0 && deckTrack(cdb, tid.a)!.cueSource === null, "cues unticked: the deck shows no cues, not rekordbox's facets");
@@ -424,6 +459,14 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 	assert(!tl.some((r) => r.diff === 'agree'), 'agree is not tallied');
 	vdb.prepare(`INSERT INTO grid_compare (track_id, file_id, analysed_at, rekordbox_key, diff, aligned, booth_bpm, rekordbox_bpm, has_cues) VALUES ('tx', 'f-x', 'x', 'k', 'drift', 0.5, 120, 121, 0)`).run();
 	assert(tally(vdb).find((r) => r.diff === 'drift')!.remaining === 1, 'remaining counts unjudged rows');
+	// BOO-215: t2 was judged as tempo; after a new analysis it's an offset, so its verdict counts there.
+	vdb.prepare(`UPDATE grid_compare SET diff = 'offset' WHERE track_id = ?`).run(tid.t2);
+	const moved = tally(vdb);
+	assert(moved.find((r) => r.diff === 'tempo')!.booth === 0 && moved.find((r) => r.diff === 'offset')!.booth === 1, `a verdict counts under the track's kind now (${JSON.stringify(moved)})`);
+	vdb.prepare(`DELETE FROM grid_compare WHERE track_id = ?`).run(tid.t2);
+	assert(tally(vdb).find((r) => r.diff === 'tempo')!.booth === 1, 'no comparison any more: under the kind it was judged at');
+	vdb.prepare(`UPDATE grid_compare SET diff = 'agree' WHERE track_id = ?`).run(tid.b1);
+	assert(!tally(vdb).some((r) => r.diff === 'bar1' && r.both_wrong), 'a track that now agrees drops out of the tally');
 }
 
 if (failures) {

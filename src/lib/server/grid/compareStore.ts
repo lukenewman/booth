@@ -12,6 +12,7 @@ import { rekordboxShiftMs } from '../analysis/grid';
 import { gridCandidates } from '../deck/deckData';
 import type { GridSection } from '../cdj/rekordbox-xml';
 import { playingFiles, tracksPlaying, type PlayingFile } from './edits';
+import { hasUsableCues } from './rekordboxChoice';
 
 export type GridDiff = 'agree' | 'bar1' | 'tempo' | 'drift' | 'half_beat' | 'offset' | 'variable';
 export interface GridComparison { diff: GridDiff; aligned: number | null; boothBpm: number | null; rekordboxBpm: number | null }
@@ -100,7 +101,7 @@ export function refreshComparisons(db: Database, opts: { trackIds?: string[]; fi
 					continue;
 				}
 				const key = createHash('sha1').update(raw!).digest('hex');
-				const hasCues = parseList(cues.get(trackId)).length > 0 ? 1 : 0;
+				const hasCues = hasUsableCues(cues.get(trackId)) ? 1 : 0;
 				if (old && old.file_id === file.id && old.analysed_at === at && old.rekordbox_key === key) {
 					compared++;
 					if (old.has_cues !== hasCues) {

@@ -30,6 +30,13 @@ export function saveVerdict(db: Database, trackId: string, verdict: Verdict): vo
 	db.prepare(`INSERT OR REPLACE INTO grid_verdict (track_id, file_id, diff, verdict) VALUES (?, ?, ?, ?)`).run(trackId, cur.fileId, cur.diff, verdict);
 }
 
+/**
+ * A verdict counts under the track's kind of difference now, which can change after a new analysis,
+ * a new rekordbox grid or a change to the classifier; under the kind it was judged at only when the
+ * track has no comparison any more.
+ */
+const KIND_NOW = `COALESCE((SELECT c.diff FROM grid_compare c WHERE c.track_id = v.track_id), v.diff)`;
+
 export function verdictFor(db: Database, trackId: string): Verdict | null {
 	return (db.prepare(`SELECT verdict FROM grid_verdict WHERE track_id = ?`).get(trackId) as { verdict: Verdict } | null)?.verdict ?? null;
 }
@@ -38,7 +45,7 @@ export function verdictFor(db: Database, trackId: string): Verdict | null {
 export function nextDisagreeing(db: Database, rand: () => number = Math.random): string | null {
 	const kinds = db
 		.prepare(
-			`SELECT c.diff, (SELECT COUNT(*) FROM grid_verdict v WHERE v.diff = c.diff) AS judged
+			`SELECT c.diff, (SELECT COUNT(*) FROM grid_verdict v WHERE ${KIND_NOW} = c.diff) AS judged
 			   FROM grid_compare c LEFT JOIN grid_verdict v ON v.track_id = c.track_id
 			  WHERE c.diff != 'agree' AND v.track_id IS NULL
 			  GROUP BY c.diff ORDER BY judged, c.diff LIMIT 1`,
@@ -54,7 +61,9 @@ export function nextDisagreeing(db: Database, rand: () => number = Math.random):
 export function tally(db: Database): TallyRow[] {
 	const out = new Map<GridDiff, TallyRow>();
 	const row = (diff: GridDiff) => out.get(diff) ?? out.set(diff, { diff, booth: 0, rekordbox: 0, both_wrong: 0, cant_tell: 0, remaining: 0 }).get(diff)!;
-	for (const r of db.prepare(`SELECT diff, verdict, COUNT(*) AS n FROM grid_verdict WHERE diff != 'agree' GROUP BY diff, verdict`).all() as { diff: GridDiff; verdict: Verdict; n: number }[]) {
+	for (const r of db
+		.prepare(`SELECT kind AS diff, verdict, COUNT(*) AS n FROM (SELECT ${KIND_NOW} AS kind, verdict FROM grid_verdict v) WHERE kind != 'agree' GROUP BY kind, verdict`)
+		.all() as { diff: GridDiff; verdict: Verdict; n: number }[]) {
 		row(r.diff)[r.verdict] = r.n;
 	}
 	for (const r of db

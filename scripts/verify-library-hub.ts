@@ -118,6 +118,10 @@ const s = libraryHub(db, { itunesXml: '/x/Library.xml', rekordboxXml: null, disc
 assert(s.sources.appleMusic && !s.sources.rekordbox && !s.sources.discogs.connected && !s.sources.bandcamp, 'connection flags from settings');
 assert(s.sources.anyConnected, 'apple music counts as connected');
 assert(s.sources.rekordboxImportedAt === null, 'no rekordbox import yet');
+db.prepare(`INSERT INTO sync_run (id, source, finished_at, summary) VALUES ('r0', 'local', '2026-11-20T09:00:00.000Z', ?)`).run(
+	JSON.stringify({ rekordbox: { path: '/x/rekordbox.xml', entries: 3, matched: 2, withGrid: 2, withCues: 1, unmatchedCount: 1, unmatched: [] } }),
+);
+assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }).sources.rekordboxImportedAt === '2026-11-20T09:00:00.000Z', 'BOO-215: before the first import on request, the hub shows the last sync that read the export, as the rekordbox panel does');
 db.prepare(`INSERT OR REPLACE INTO source_state (source, last_synced_at) VALUES ('rekordbox', '2026-12-01T10:00:00.000Z')`).run();
 assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }).sources.rekordboxImportedAt === '2026-12-01T10:00:00.000Z', 'the last rekordbox import time');
 const emptyDb = new Database(':memory:');

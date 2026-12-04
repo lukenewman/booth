@@ -5,6 +5,7 @@ import { deckTrack } from '$lib/server/deck/deckData';
 import { editTarget } from '$lib/server/deck/target';
 import { clearBoothCues, saveBoothCues } from '$lib/server/grid/cues';
 import { tracksPlaying } from '$lib/server/grid/edits';
+import { restoreImportedCues } from '$lib/server/grid/importCues';
 import { writeTracksSoon } from '$lib/server/library/ownedWritesLive';
 import { validCues } from '$lib/deck/cueEdit';
 
@@ -20,11 +21,14 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 	return json(deckTrack(db, params.trackId, file.id));
 };
 
-/** Undoing the first edit: Booth's set goes and rekordbox's cues show again. */
+/** Undoing the first edit: your set goes and rekordbox's cues show again (its imported set, when the import choices bring cues). */
 export const DELETE: RequestHandler = ({ params, url }) => {
 	const db = getDb();
 	const { file } = editTarget(db, params.trackId, url.searchParams.get('file'));
-	clearBoothCues(db, file);
+	db.transaction(() => {
+		clearBoothCues(db, file);
+		restoreImportedCues(db, file, tracksPlaying(db, file.id));
+	})();
 	writeTracksSoon(db, tracksPlaying(db, file.id));
 	return json(deckTrack(db, params.trackId, file.id));
 };

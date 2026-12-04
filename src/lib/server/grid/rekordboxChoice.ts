@@ -5,6 +5,21 @@
  */
 import type { Database } from 'bun:sqlite';
 import { hasTable } from '../db/hasTable';
+import { HOT_CUES } from '$lib/deck/cueEdit';
+
+/**
+ * Whether rekordbox's raw cue JSON (the `cues` facet) holds a cue Booth brings over: a memory cue or
+ * a hot cue up to pad H. Cues only on pads past H come over as nothing, so they don't count as cues.
+ */
+export function hasUsableCues(raw: string | null | undefined): boolean {
+	if (!raw) return false;
+	try {
+		const v = JSON.parse(raw);
+		return Array.isArray(v) && v.some((c) => typeof c?.num === 'number' && c.num < HOT_CUES);
+	} catch {
+		return false; // a broken facet counts as none
+	}
+}
 
 export interface ImportChoices {
 	/** rekordbox's grid on every track it has analysed. */
@@ -31,7 +46,7 @@ export function saveImportChoices(db: Database, c: ImportChoices): void {
 	).run(c.grids ? 1 : 0, c.cues ? 1 : 0, c.cuesGrid ? 1 : 0);
 }
 
-/** hasGrid: rekordbox analysed the track. hasCues: rekordbox's last import gave it at least one cue. */
+/** hasGrid: rekordbox analysed the track. hasCues: rekordbox's last import gave it at least one cue up to pad H. */
 export function usesRekordboxGrid(c: ImportChoices | null, hasGrid: boolean, hasCues: boolean): boolean {
 	if (!c || !hasGrid) return false;
 	return c.grids || (c.cues && c.cuesGrid && hasCues);
@@ -48,13 +63,13 @@ export function rekordboxGridTracks(db: Database, trackIds: string[]): Set<strin
 		const ids = trackIds.slice(i, i + CHUNK);
 		const rows = db
 			.prepare(
-				`SELECT entity_id, MAX(key = 'grid') AS g, MAX(key = 'cues') AS q FROM source_facets
+				`SELECT entity_id, MAX(key = 'grid') AS g, MAX(CASE WHEN key = 'cues' THEN value END) AS q FROM source_facets
 				 WHERE entity_kind = 'track' AND source = 'rekordbox' AND key IN ('grid', 'cues')
 				   AND entity_id IN (${ids.map(() => '?').join(',')})
 				 GROUP BY entity_id`,
 			)
-			.all(...ids) as { entity_id: string; g: number; q: number }[];
-		for (const r of rows) if (usesRekordboxGrid(c, !!r.g, !!r.q)) out.add(r.entity_id);
+			.all(...ids) as { entity_id: string; g: number; q: string | null }[];
+		for (const r of rows) if (usesRekordboxGrid(c, !!r.g, hasUsableCues(r.q))) out.add(r.entity_id);
 	}
 	return out;
 }
