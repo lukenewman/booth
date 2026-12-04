@@ -13,6 +13,10 @@ import { boothCueRowsFor, saveBoothCues } from '../src/lib/server/grid/cues';
 import { importRekordboxCues } from '../src/lib/server/grid/importCues';
 import { deckTrack } from '../src/lib/server/deck/deckData';
 import { factsForTrack } from '../src/lib/server/takeover/engine';
+import { compareOne, comparisonCounts, refreshComparisons } from '../src/lib/server/grid/compareStore';
+import { boothCandidate } from '../src/lib/server/deck/deckData';
+import { clearRekordboxFacts } from '../src/lib/server/library/rekordbox';
+import { playingFile } from '../src/lib/server/grid/edits';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -192,6 +196,82 @@ const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.
 		const c = cues();
 		assert(c.added === 0 && c.updated === 0 && c.removed === 0, `shared audio: a ${pass} cue import changes nothing (${JSON.stringify(c)})`);
 	}
+}
+
+// ---- Task 4: a stored comparison per track both have analysed ----
+{
+	const cdb = new Database(':memory:');
+	runMigrations(cdb);
+	const names = ['dis', 'agr', 'var', 'raw'];
+	collate(cdb, 'local', {
+		releases: [{ externalId: 'alb', title: 'Album', artist: 'Artist', year: 2020 }],
+		tracks: names.map((k, i) => ({ externalId: `f-${k}`, title: k, artist: 'Artist', album: 'Album', position: String(i + 1), filePath: `/nowhere/${k}.mp3`, releaseExternalId: 'alb' })),
+	});
+	for (const k of names) cdb.prepare(`INSERT INTO audio_file (id, path) VALUES (?, ?)`).run(`f-${k}`, `/nowhere/${k}.mp3`);
+	const tid = Object.fromEntries((cdb.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+	const stored = { periodMs: 500, offsetMs: 120, barPhase: 1, shiftMs: 45 };
+	for (const k of ['dis', 'agr', 'var']) {
+		cdb.prepare(`INSERT INTO file_analysis (file_id, version, status, duration_ms, bpm, grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, has_waveform, analysed_at) VALUES (?, 1, 'ok', 200000, 120, 500, 120, 1, 45, 0, '2026-01-01T00:00:00.000Z')`).run(`f-${k}`);
+	}
+	const setFacet = (t: string, key: string, v: unknown | null) => {
+		cdb.prepare(`DELETE FROM source_facets WHERE entity_kind = 'track' AND entity_id = ? AND source = 'rekordbox' AND key = ?`).run(tid[t], key);
+		if (v) cdb.prepare(`INSERT INTO source_facets (entity_kind, entity_id, source, key, value) VALUES ('track', ?, 'rekordbox', ?, ?)`).run(tid[t], key, JSON.stringify(v));
+	};
+	const booth = boothCandidate(stored, 200000)!;
+	const agreeing = { start: (booth.firstBeatMs + stored.shiftMs) / 1000, bpm: booth.bpm, beat: booth.firstBeatInBar };
+	setFacet('dis', 'grid', [{ start: 0.2, bpm: 128, beat: 1 }]);
+	setFacet('dis', 'cues', [{ start: 10, num: 0, name: '', rgb: [1, 2, 3] }]);
+	setFacet('agr', 'grid', [agreeing]);
+	setFacet('var', 'grid', [agreeing, { start: 100.2, bpm: 90, beat: 1 }]);
+	setFacet('raw', 'grid', [{ start: 0, bpm: 120, beat: 1 }]);
+	const get = (k: string) => cdb.prepare(`SELECT * FROM grid_compare WHERE track_id = ?`).get(tid[k]) as Record<string, number | string | null> | null;
+
+	// compareOne on its own: the same answer the stored row gets.
+	const one = compareOne(cdb, playingFile(cdb, tid.dis)!, tid.dis, [{ start: 0.2, bpm: 128, beat: 1 }] as never);
+	assert(one?.diff === 'tempo' && one.boothBpm === 120 && one.rekordboxBpm === 128, `compareOne: tempo (${JSON.stringify(one)})`);
+	assert(compareOne(cdb, playingFile(cdb, tid.raw)!, tid.raw, [{ start: 0, bpm: 120, beat: 1 }] as never) === null, 'compareOne: no Booth grid, null');
+
+	let r = refreshComparisons(cdb);
+	assert(r.compared === 3 && r.changed === 3, `three analysed tracks compared (${JSON.stringify(r)})`);
+	const d = get('dis')!;
+	assert(d.diff === 'tempo' && d.has_cues === 1 && d.file_id === 'f-dis' && d.analysed_at === '2026-01-01T00:00:00.000Z' && !!d.rekordbox_key, `disagreeing pair: tempo (${d.diff})`);
+	assert(d.booth_bpm === 120 && d.rekordbox_bpm === 128 && !('tempo_centi' in d), 'both tempos stored, no adopted grid');
+	assert(get('agr')!.diff === 'agree' && get('agr')!.has_cues === 0 && get('agr')!.aligned === 1, 'agreeing pair: agree');
+	assert(get('var')!.diff === 'variable', 'tempo changing partway: variable');
+	assert(!get('raw'), 'unanalysed track has no row');
+	assert(JSON.stringify(comparisonCounts(cdb)) === JSON.stringify({ total: 4, compared: 3, disagree: 2 }), `counts: agree isn't a disagreement (${JSON.stringify(comparisonCounts(cdb))})`);
+
+	r = refreshComparisons(cdb);
+	assert(r.compared === 3 && r.changed === 0, 'nothing changed: nothing recomputed');
+	cdb.prepare(`UPDATE grid_compare SET diff = 'offset' WHERE track_id = ?`).run(tid.agr);
+	r = refreshComparisons(cdb);
+	assert(r.changed === 0 && get('agr')!.diff === 'offset', 'an unchanged key and analysis time leave the row alone');
+	setFacet('agr', 'grid', [{ ...agreeing, bpm: 121 }]);
+	r = refreshComparisons(cdb, { trackIds: [tid.dis] });
+	assert(r.compared === 1 && r.changed === 0 && get('agr')!.diff === 'offset', 'a scoped refresh reads and touches only its own tracks');
+	r = refreshComparisons(cdb, { trackIds: [tid.agr] });
+	assert(r.changed === 1 && get('agr')!.diff !== 'offset', 'a changed facet recomputes that track');
+	cdb.prepare(`UPDATE file_analysis SET analysed_at = '2026-02-02T00:00:00.000Z' WHERE file_id = 'f-dis'`).run();
+	r = refreshComparisons(cdb, { fileIds: ['f-dis'] });
+	assert(r.changed === 1 && get('dis')!.analysed_at === '2026-02-02T00:00:00.000Z', 'a new analysis recomputes, scoped by file');
+	setFacet('dis', 'cues', null);
+	refreshComparisons(cdb);
+	assert(get('dis')!.has_cues === 0, 'has_cues follows the cue facet');
+	setFacet('dis', 'grid', null);
+	r = refreshComparisons(cdb);
+	assert(!get('dis') && r.compared === 2, 'facet removed: row gone');
+	cdb.prepare(`UPDATE file_analysis SET status = 'failed' WHERE file_id = 'f-var'`).run();
+	refreshComparisons(cdb);
+	assert(!get('var'), 'analysis no longer ok: row gone');
+
+	// Disconnect: no comparisons, no imported sets; a set that is mine stays.
+	refreshComparisons(cdb);
+	saveBoothCues(cdb, { id: 'f-agr', fingerprint: null }, [{ num: 0, ms: 1, name: 'Mine', rgb: null }]);
+	saveBoothCues(cdb, { id: 'f-raw', fingerprint: null }, [{ num: 0, ms: 1, name: 'Imp', rgb: null }], 'imported', 'k');
+	clearRekordboxFacts(cdb);
+	assert((cdb.prepare(`SELECT COUNT(*) n FROM grid_compare`).get() as { n: number }).n === 0, 'disconnect: no comparison rows');
+	assert(!boothCueRowsFor(cdb, [{ id: 'f-raw', fingerprint: null }]).get('f-raw'), 'disconnect: imported set gone');
+	assert(boothCueRowsFor(cdb, [{ id: 'f-agr', fingerprint: null }]).get('f-agr')?.cues[0].name === 'Mine', 'disconnect: your set stays');
 }
 
 if (failures) {

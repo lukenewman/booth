@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { readFileSync, statSync } from 'node:fs';
 import type { RekordboxTrack } from '../cdj/rekordbox-xml';
+import { hasTable } from '../db/hasTable';
 
 /**
  * rekordbox as a catalog source: its collection export describes files by
@@ -162,7 +163,17 @@ export function lastRekordboxImport(db: Database): (RekordboxImportSummary | { p
   }
 }
 
-/** Disconnected: rekordbox's facts leave every track, so nothing it said still decides a BPM. */
+/**
+ * Disconnected: rekordbox's facts, the grid comparisons and the imported cue sets leave every track,
+ * so nothing it said still decides a BPM or a cue. Your own cue sets stay; so do the import choices,
+ * to prefill a reconnect.
+ */
 export function clearRekordboxFacts(db: Database): number {
+  if (hasTable(db, 'grid_compare')) db.prepare(`DELETE FROM grid_compare`).run();
+  try {
+    db.prepare(`DELETE FROM cue_set WHERE origin = 'imported'`).run();
+  } catch {
+    // An older database without cue origins has no imported sets.
+  }
   return db.prepare(`DELETE FROM source_facets WHERE source = ?`).run(SOURCE).changes;
 }

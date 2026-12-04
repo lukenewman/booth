@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ANALYSIS_VERSION } from './analyzeFile';
 import { ensureModel, gridsSupported as machineGridsSupported } from './model';
+import { refreshComparisons } from '../grid/compareStore';
 import { analysisDir, noteWorkerDeath, saveAnalysis, waveformPath } from './store';
 
 export interface PendingFile {
@@ -318,6 +319,13 @@ function startWorker(): void {
 		w.job = null;
 		if (msg.ok) saveAnalysis(db, job.fileId, job, { ...msg.analysis, waveforms: null as never }, waveformPath(job.fileId) + '.tmp');
 		else saveAnalysis(db, job.fileId, job, { failed: String(msg.error) });
+		if (msg.ok) {
+			try {
+				refreshComparisons(db, { fileIds: [job.fileId] });
+			} catch (e) {
+				console.error('[analysis] grid comparison failed:', e);
+			}
+		}
 		done++;
 		dispatch(w);
 	});
