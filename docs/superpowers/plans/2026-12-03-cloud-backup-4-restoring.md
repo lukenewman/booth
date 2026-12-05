@@ -34,6 +34,16 @@ All Global Constraints of stages 1–3 apply. In addition:
 - **Verify sample:** files whose bucket (first 8 hex digits of sha256(file id), mod 12) equals the ISO week number mod 12, so the whole library is checked about every three months. On a 50 GB library that is about 4 GB a week, far inside B2's free download allowance. "Check everything" ignores the bucket. Each check downloads, decrypts and reassembles into a temp file, compares sha256 and fingerprint, then deletes it. The newest snapshot is checked too. Results land in a `backup_run` row with `verify = 1` for the cloud destination, so the panel shows them like a folder's.
 - **A recovery code from before backup was turned on** (the cloud has no key copy for it) gives the token but can't unlock anything: the screen says the code is from before Booth Cloud backup was on, and nothing is saved.
 
+## Corrections after stage 3 landed (2026-12-05)
+
+Checked against the code stage 3 committed. These override the tasks below where they disagree.
+
+- **Modified times are restored as whole milliseconds, and the analysis record is brought in line.** The file list, folder and cloud backups record modified time rounded down; the analysis queue rounds to nearest. A file whose original time had a fraction of half a millisecond or more is recorded one millisecond apart in the two, so restoring the recorded time alone would re-queue analysis for about half the library. After placing a file (mtime set to `cloud_file.mtime_ms` exactly), its `file_analysis` row is updated to that time when its size matches and its time was that or one more. This is the spec's "update the database's record of each restored file".
+- **A code from before backup was on** can't be told apart from a wrong one: the Mac sends only the code's proof, and the cloud's own codes are stored as hashes of the typed code, so it answers 403 either way. Sending the typed code as a second try would spend it for a token that unlocks nothing. So `recoverOnThisMac` answers `wrong_code`, and the screen says "That code didn't work. Codes from before Booth Cloud backup was turned on can't restore a backup." `no_backup` remains for an accepted code with no key copy.
+- **Syncs pause in one place:** inside `runSync` (it serves boot, the scheduler and the sync button), not in each caller. A paused sync records nothing and returns a row with state `skipped` and the error "Restoring from Booth Cloud; syncing resumes when it's done."
+- **Restore downloads** use `downloadUrls` + `fetchObject` (the client has no single "fetch by name"); a 403 from storage (an expired link) asks for fresh links once, which is the plan's "one retry with fresh links".
+- **The restored database carries the old Mac's cloud destination and `cloud_file` rows**, which is what the restore reads. The key goes under the new Mac's Keychain entry (`keyAccount(url, newDataDir)`), so after "This is my Mac now" backups carry on with those records and upload nothing for restored files.
+
 ## Review Focus
 
 1. **A new-Mac restore stopped half way and Booth reopened:** it carries on without downloading finished files again, and syncs stay paused until it's done. Pinned in Task 4.
