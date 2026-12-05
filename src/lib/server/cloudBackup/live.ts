@@ -29,6 +29,7 @@ import { loadKeys } from './setup';
 export const PAUSED_MESSAGE = 'Enter a recovery code to keep backing up.';
 export const UNREACHABLE_MESSAGE = 'Booth Cloud can’t be reached.';
 const DETACHED_MESSAGE = 'This Mac reads the backup only until it’s confirmed as your Mac.';
+export const RESTORED_MESSAGE = 'This Mac was restored from Booth Cloud and isn’t syncing yet.';
 const ANSWERED_WITHIN_MS = 2 * 60_000;
 const RECHECK_MS = 30_000;
 
@@ -58,6 +59,7 @@ export function resetCloudBackupState(): void {
 export function cloudBackupState(): { online: boolean; needsCode: boolean; problem: string | null } {
   const cfg = cloudConfig();
   if (!cfg) return { online: false, needsCode: false, problem: 'Not connected to Booth Cloud.' };
+  if (cfg.detached) return { online: false, needsCode: false, problem: RESTORED_MESSAGE };
   const fresh = cache.account === currentAccount(cfg.url);
   if (fresh && cache.needsCode) return { online: false, needsCode: true, problem: PAUSED_MESSAGE };
   if (fresh && cache.problem) return { online: false, needsCode: false, problem: cache.problem };
@@ -70,7 +72,7 @@ export function cloudBackupState(): { online: boolean; needsCode: boolean; probl
 /** Load the key if it isn't, at most every 30 s while it can't be: what the status route calls. */
 export async function refreshCloudBackupState(db: Database, opts: { force?: boolean } = {}): Promise<void> {
   const live = liveClient();
-  if (!live) return;
+  if (!live || cloudConfig()?.detached) return;
   if (!db.prepare(`SELECT 1 FROM backup_destination WHERE kind = 'cloud' AND active = 1`).get()) return;
   if (!opts.force && cache.account === live.account && cache.keys) return;
   if (!opts.force && cache.account === live.account && Date.now() - cache.checkedAt < RECHECK_MS) return;
@@ -94,7 +96,8 @@ async function keysFor(live: { client: CloudBackupClient; account: string }): Pr
 
 export async function liveCloudBackupDeps(db: Database): Promise<CloudBackupDeps | 'needs_code' | 'offline'> {
   const live = liveClient();
-  if (!live) return 'offline';
+  // A restored Mac backs up nothing until it's confirmed: no upload, no used-list, no clock moved.
+  if (!live || cloudConfig()?.detached) return 'offline';
   const keys = await keysFor(live);
   if (keys === 'needs_code' || keys === 'offline') return keys;
   return {

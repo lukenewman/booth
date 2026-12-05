@@ -12,6 +12,8 @@
   interface Status {
     configured: boolean;
     url: string | null;
+    /** Restored from Booth Cloud and not yet confirmed: reads only, doesn't sync. */
+    detached?: boolean;
     lastOkAt: string | null;
     lastError: string | null;
     outbox: number;
@@ -137,6 +139,20 @@
     await loadDevices();
   }
 
+  let claiming = $state(false);
+  let claimProblem = $state<string | null>(null);
+  /** "This is my Mac now": the other Mac is signed out, new recovery codes are shown once, syncing starts. */
+  async function claimThisMac() {
+    claiming = true;
+    claimProblem = null;
+    const res = await fetch('/api/cloud/this-mac', { method: 'POST' }).catch(() => null);
+    const data = res ? await res.json().catch(() => null) : null;
+    claiming = false;
+    if (!res?.ok) { claimProblem = res?.status === 502 || !res ? 'Can’t reach Booth Cloud.' : (data?.error ?? 'Something went wrong.'); return; }
+    recoveryCodes = data.codes;
+    await refresh();
+  }
+
   async function disconnect() {
     disconnecting = false;
     await fetch('/api/cloud/connect', { method: 'DELETE' }).catch(() => null);
@@ -183,6 +199,14 @@
         <button class="link" onclick={() => (disconnecting = false)}>cancel</button></div>
     {/if}
     <div class="line"><span class="name" data-testid="cloud-url">{status.url}</span></div>
+    {#if status.detached}
+      <p class="warn" data-testid="cloud-detached">This Mac was restored from Booth Cloud and isn’t syncing yet.</p>
+      <div class="row">
+        <button class="button secondary" disabled={claiming} onclick={claimThisMac}>{claiming ? 'Confirming…' : 'This is my Mac now'}</button>
+        <span class="muted inline">Your other Mac will be signed out of Booth Cloud.</span>
+      </div>
+      {#if claimProblem}<p class="problem">{claimProblem}</p>{/if}
+    {:else}
     <div class="muted" data-testid="cloud-sync">
       {status.lastOkAt ? `Last synced ${agoText(status.lastOkAt, now)}.` : 'Not synced yet.'}
       {#if status.outbox}{plural(status.outbox, 'edit', 'edits')} waiting to send.{/if}
@@ -190,6 +214,7 @@
     </div>
     {#if status.recovery}<div class="muted" data-testid="cloud-recovery">{plural(status.recovery.left, 'recovery code', 'recovery codes')} left.</div>{/if}
     {#if problemText}<p class="warn" data-testid="cloud-problem" title={status.lastError ?? ''}>{problemText}</p>{/if}
+    {/if}
 
     <div class="sub-label">devices</div>
     {#if devices}

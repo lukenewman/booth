@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { runMigrations } from '$lib/server/db/migrate';
+import { cloudConfig } from '$lib/server/cloud/config';
 import { CloudBackupError } from '$lib/server/cloudBackup/client';
 import { keystore, liveClient, resetCloudBackupState } from '$lib/server/cloudBackup/live';
 import { disableCloudBackup, enableCloudBackup } from '$lib/server/cloudBackup/setup';
@@ -22,7 +23,7 @@ export const POST: RequestHandler = async ({ request }) => {
   const body = (await request.json().catch(() => ({}))) as { code?: unknown };
   const code = typeof body.code === 'string' && body.code.trim() ? body.code.trim() : undefined;
   try {
-    const r = await enableCloudBackup(db, { client: live.client, keystore: keystore(), account: live.account, cloudUrl: live.url }, { code });
+    const r = await enableCloudBackup(db, { client: live.client, keystore: keystore(), account: live.account, cloudUrl: live.url, detached: cloudConfig()?.detached }, { code });
     resetCloudBackupState();
     if (r.ok) return json({ codes: r.codes });
     if ('needsCode' in r) return json({ error: 'needs_code' }, { status: 409 });

@@ -23,7 +23,11 @@ export type EnableResult = { ok: true; codes: string[] | null } | { ok: false; n
 
 type Deps = { client: CloudBackupClient; keystore: KeyStore; account: string };
 
-export async function enableCloudBackup(db: Database, deps: Deps & { cloudUrl: string }, opts: { code?: string } = {}): Promise<EnableResult> {
+export const DETACHED_ERROR = 'This Mac was restored from Booth Cloud and isn’t syncing yet.';
+
+export async function enableCloudBackup(db: Database, deps: Deps & { cloudUrl: string; detached?: boolean }, opts: { code?: string } = {}): Promise<EnableResult> {
+  // A restored Mac touches neither the key copies nor the codes until it's confirmed.
+  if (deps.detached) return { ok: false, error: DETACHED_ERROR };
   const { client, keystore, account } = deps;
   const st = await client.state();
 

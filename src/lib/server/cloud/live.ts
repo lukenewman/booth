@@ -100,6 +100,12 @@ export function restartCloudSync(): void {
   stopCloudSync();
   const config = cloudConfig();
   if (!config) return;
+  // A Mac restored from the cloud only reads until "This is my Mac now": syncing would push its
+  // snapshot over the phone's copy and take the phone's edits away from the real Mac.
+  if (config.detached) {
+    console.log('[cloud] this Mac was restored from Booth Cloud and isn’t syncing until it’s confirmed');
+    return;
+  }
   const sync = createCloudSync(liveCloudDeps(config));
   state.sync = sync;
   state.lastTickAt = 0;

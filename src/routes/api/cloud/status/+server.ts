@@ -5,7 +5,7 @@ import { cloudSyncStatus } from '$lib/server/cloud/live';
 import { latestMigration } from '$lib/server/db/migrate';
 
 /**
- * GET → { configured, url, running, lastOkAt, lastError, outbox, cloud,
+ * GET → { configured, url, detached, running, lastOkAt, lastError, outbox, cloud,
  * desktopMigration, cloudMigration }: this Mac's side of the sync and the
  * cloud's own /status (null when it can't be reached or nothing is
  * configured), plus the database version each side runs, so a mismatch can
@@ -38,5 +38,5 @@ export const GET: RequestHandler = async () => {
       /* unreachable: recovery stays null */
     }
   }
-  return json({ configured: config !== null, url: config?.url ?? null, ...cloudSyncStatus(), cloud, desktopMigration: latestMigration(), cloudMigration, recovery });
+  return json({ configured: config !== null, url: config?.url ?? null, detached: config?.detached ?? false, ...cloudSyncStatus(), cloud, desktopMigration: latestMigration(), cloudMigration, recovery });
 };
