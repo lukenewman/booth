@@ -22,6 +22,8 @@ import { CloudBackupError, createBackupClient, type CloudBackupClient } from './
 import type { LibraryKeys } from './keys';
 import { keyAccount, keychainKeyStore, type KeyStore } from './keystore';
 import type { CloudBackupDeps } from './run';
+import type { RestoreDeps } from './restore';
+import { audioFingerprint } from '../library/fingerprint';
 import { loadKeys } from './setup';
 
 export const PAUSED_MESSAGE = 'Enter a recovery code to keep backing up.';
@@ -103,4 +105,21 @@ export async function liveCloudBackupDeps(db: Database): Promise<CloudBackupDeps
     extraRoots: { artwork: resolvedArtworkRoot(), analysis: analysisDir() },
     places: backupPlaces(db),
   };
+}
+
+/**
+ * What a restore needs: the client and the key. Unlike a backup run it doesn't need the sync loop
+ * to have answered lately, and a detached Mac may restore (downloading is reading).
+ */
+export async function liveRestoreDeps(): Promise<RestoreDeps | 'needs_code' | 'offline'> {
+  const live = liveClient();
+  if (!live) return 'offline';
+  try {
+    const k = await loadKeys({ client: live.client, keystore: keystore(), account: live.account });
+    if (k === 'needs_code') return k;
+    return { client: live.client, keys: k, fingerprint: audioFingerprint };
+  } catch (e) {
+    if (!(e instanceof CloudBackupError)) console.warn(`[cloud-backup] could not load the backup key: ${e instanceof Error ? e.message : String(e)}`);
+    return 'offline';
+  }
 }

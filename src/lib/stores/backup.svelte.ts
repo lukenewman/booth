@@ -23,6 +23,11 @@ export interface BackupStatus {
   running: boolean;
   /** Whether this Mac is connected to a Booth Cloud, and the cloud backup's state. */
   cloud?: { connected: boolean; online: boolean; needsCode: boolean; problem: string | null };
+  /** Missing files Booth Cloud could bring back, and the last restore of them. */
+  restore?: {
+    missing: { files: number; releases: number; bytes: number };
+    last: { state: string; finishedAt: string | null; filesTotal: number; filesDone: number; bytesTotal: number; bytesDone: number; restored: number; failed: number; error: string | null } | null;
+  };
 }
 
 const post = (url: string, body?: unknown) =>
@@ -71,6 +76,17 @@ class BackupStore {
     if (data.error === 'unreachable') return { error: 'Booth Cloud can’t be reached.' };
     if (data.error === 'not_connected') return { error: 'Connect to Booth Cloud first.' };
     return { error: typeof data.error === 'string' ? data.error : 'Something went wrong.' };
+  }
+
+  /** Get missing files back from Booth Cloud. An error message, or null when it started. */
+  async restoreMissing(): Promise<string | null> {
+    const res = await post('/api/restore/missing');
+    await this.load();
+    if (res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    if (data.error === 'busy') return 'A backup is running; try again when it’s done.';
+    if (data.error === 'detached') return 'This Mac was restored from Booth Cloud and isn’t syncing yet.';
+    return 'Something went wrong.';
   }
 
   async disableCloud(): Promise<string | null> {

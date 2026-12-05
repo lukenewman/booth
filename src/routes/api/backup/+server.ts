@@ -6,11 +6,13 @@ import { addDestination, backupStatus, BackupError } from '$lib/server/backup/li
 import { libraryRoots, recoverOnce } from '$lib/server/backup/runner';
 import { cloudBackupState, refreshCloudBackupState } from '$lib/server/cloudBackup/live';
 import { cloudConfig } from '$lib/server/cloud/config';
+import { lastRestoreRun, missingInCloud } from '$lib/server/cloudBackup/restore';
 import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 
 /**
  * GET → the backup status: each destination's last backup, what's not in it, a run in progress;
- * and `cloud`: whether this Mac is connected to a Booth Cloud it could back up to.
+ * `cloud`: whether this Mac is connected to a Booth Cloud it could back up to; and `restore`:
+ * missing files Booth Cloud could bring back, and the last restore of them.
  */
 export const GET: RequestHandler = async () => {
   const db = getDb();
@@ -20,7 +22,9 @@ export const GET: RequestHandler = async () => {
   await refreshCloudBackupState(db);
   const cloud = cloudBackupState();
   const s = backupStatus(db, { libraryRoots: libraryRoots(db), cloud });
-  return json({ ...s, cloud: { connected: cloudConfig() !== null, ...cloud }, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: d.destination.kind === 'folder' ? tildePath(d.destination.path) : d.destination.path } })) });
+  const m = missingInCloud(db);
+  const restore = { missing: { files: m.files, releases: m.releases, bytes: m.bytes }, last: lastRestoreRun(db, 'missing') };
+  return json({ ...s, running: s.running || restore.last?.state === 'running', restore, cloud: { connected: cloudConfig() !== null, ...cloud }, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: d.destination.kind === 'folder' ? tildePath(d.destination.path) : d.destination.path } })) });
 };
 
 /** POST { path } → add that folder as a destination. 400 { error } when it won't do. */

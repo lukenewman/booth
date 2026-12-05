@@ -509,4 +509,5 @@ export function recordFailedRun(db: Database, destinationId: string, error: stri
 /** A run interrupted by a restart can't still be running. */
 export function markInterruptedRuns(db: Database): void {
   db.prepare(`UPDATE backup_run SET state = 'stopped', finished_at = COALESCE(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE state = 'running'`).run();
+  db.prepare(`UPDATE restore_run SET state = 'stopped', finished_at = COALESCE(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE state = 'running'`).run();
 }

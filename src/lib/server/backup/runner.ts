@@ -7,7 +7,8 @@ import { listFolderSources } from '../library/folders';
 import { resolvedInboxRoot, resolvedKeptRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
 import { backupStatus, getDestination, listDestinations, markInterruptedRuns, MUSIC_APP_PLACE, namePlaces, recordFailedRun, runLibraryBackup, type BackupDeps, type BackupResult, type CloudDestinationState, type Place } from './library';
 import { runCloudBackup } from '../cloudBackup/run';
-import { cloudBackupState, liveCloudBackupDeps, PAUSED_MESSAGE, UNREACHABLE_MESSAGE } from '../cloudBackup/live';
+import { cloudBackupState, liveCloudBackupDeps, liveRestoreDeps, PAUSED_MESSAGE, UNREACHABLE_MESSAGE } from '../cloudBackup/live';
+import { missingInCloud, restoreFiles, type RestoreDeps, type RestoreResult } from '../cloudBackup/restore';
 
 /**
  * The server's backups, one destination at a time, in the background, with
@@ -133,6 +134,43 @@ export function maybeCloudBackup(
   const last = db.prepare(`SELECT started_at FROM backup_run WHERE destination_id = ? ORDER BY started_at DESC LIMIT 1`).get(dest.destination.id) as { started_at: string } | null;
   if (last && now.getTime() - Date.parse(last.started_at) < CLOUD_EVERY_MS) return false;
   return (deps.start ?? ((d, ids) => startBackup(d, { destinationIds: ids })))(db, [dest.destination.id]);
+}
+
+/**
+ * Restore from Booth Cloud in the background, in the same one-at-a-time slot
+ * as backups (a backup and a restore never run together; Stop stops either).
+ * `fileIds` defaults to every missing file the cloud holds. False when
+ * something is already running. `onDone` sees the result (a new-Mac restore
+ * marks itself finished there).
+ */
+export function startRestore(
+  db: Database,
+  opts: { kind: 'missing' | 'new_mac'; fileIds?: string[]; onDone?: (r: RestoreResult) => void },
+  deps: { restoreDeps?: () => Promise<RestoreDeps | 'needs_code' | 'offline'> } = {},
+): boolean {
+  recoverOnce(db);
+  if (state.running) return false;
+  state.stopRequested = false;
+  state.running = (async (): Promise<BackupResult> => {
+    const empty: BackupResult = { state: 'failed', filesCopied: 0, filesSkipped: 0, filesMoved: 0, filesChecked: 0, bytesCopied: 0, failed: [] };
+    const rdeps = await (deps.restoreDeps ?? liveRestoreDeps)();
+    if (rdeps === 'needs_code' || rdeps === 'offline') {
+      const error = rdeps === 'needs_code' ? PAUSED_MESSAGE : UNREACHABLE_MESSAGE;
+      console.log(`[restore] not started: ${error}`);
+      return { ...empty, error };
+    }
+    const r = await restoreFiles(db, rdeps, { kind: opts.kind, fileIds: opts.fileIds ?? missingInCloud(db).fileIds, shouldStop: () => state.stopRequested });
+    console.log(`[restore] ${opts.kind} ${r.state}: ${r.restored} restored, ${r.skipped} already there, ${r.failed.length} failed${r.error ? ` — ${r.error}` : ''}`);
+    opts.onDone?.(r);
+    return { ...empty, state: r.state, filesCopied: r.restored, filesSkipped: r.skipped, bytesCopied: r.bytes, failed: r.failed.map((f) => ({ path: f.path, error: f.error })), error: r.error };
+  })()
+    .catch((e) => {
+      console.warn('[restore] failed:', e);
+      throw e;
+    })
+    .finally(() => { state.running = null; });
+  state.running.catch(() => {});
+  return true;
 }
 
 export function stopBackup(): void {

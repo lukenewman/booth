@@ -253,3 +253,48 @@ export async function restoreFiles(
   );
   return result;
 }
+
+/** Files the library knows but can't find that Booth Cloud holds (excluded files aren't offered). */
+export function missingInCloud(db: Database): { fileIds: string[]; files: number; releases: number; bytes: number } {
+  const rows = db.prepare(
+    `SELECT f.id, c.size, (SELECT t.release_id FROM source_link sl JOIN track t ON t.id = sl.entity_id
+                            WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id LIMIT 1) AS release_id
+       FROM audio_file f JOIN cloud_file c ON c.file_id = f.id
+      WHERE f.present = 0 AND f.excluded = 0
+      ORDER BY f.path`,
+  ).all() as { id: string; size: number; release_id: string | null }[];
+  return {
+    fileIds: rows.map((r) => r.id),
+    files: rows.length,
+    releases: new Set(rows.map((r) => r.release_id).filter(Boolean)).size,
+    bytes: rows.reduce((n, r) => n + r.size, 0),
+  };
+}
+
+export interface RestoreRunStatus {
+  kind: 'missing' | 'new_mac';
+  state: string;
+  startedAt: string;
+  finishedAt: string | null;
+  filesTotal: number;
+  filesDone: number;
+  bytesTotal: number;
+  bytesDone: number;
+  restored: number;
+  failed: number;
+  error: string | null;
+}
+
+/** The newest restore run, for the panel and the restore screen. */
+export function lastRestoreRun(db: Database, kind?: 'missing' | 'new_mac'): RestoreRunStatus | null {
+  const r = db.prepare(
+    `SELECT kind, state, started_at, finished_at, files_total, files_done, bytes_total, bytes_done, restored, failed, error
+       FROM restore_run ${kind ? 'WHERE kind = ?' : ''} ORDER BY started_at DESC, id DESC LIMIT 1`,
+  ).get(...(kind ? [kind] : [])) as Record<string, string | number | null> | null;
+  if (!r) return null;
+  return {
+    kind: r.kind as RestoreRunStatus['kind'], state: r.state as string, startedAt: r.started_at as string, finishedAt: r.finished_at as string | null,
+    filesTotal: r.files_total as number, filesDone: r.files_done as number, bytesTotal: r.bytes_total as number, bytesDone: r.bytes_done as number,
+    restored: r.restored as number, failed: r.failed ? (JSON.parse(r.failed as string) as { count: number }).count : 0, error: r.error as string | null,
+  };
+}

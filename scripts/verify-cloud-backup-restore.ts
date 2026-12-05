@@ -21,7 +21,8 @@ import { runMigrations } from '../src/lib/server/db/migrate';
 import { addCloudDestination } from '../src/lib/server/backup/library';
 import { createBackupClient } from '../src/lib/server/cloudBackup/client';
 import { deriveKeys } from '../src/lib/server/cloudBackup/keys';
-import { ALREADY_THERE, restoreFiles, type RestoreDeps } from '../src/lib/server/cloudBackup/restore';
+import { ALREADY_THERE, missingInCloud, restoreFiles, type RestoreDeps } from '../src/lib/server/cloudBackup/restore';
+import { isBackupRunning, startRestore } from '../src/lib/server/backup/runner';
 import { runCloudBackup, type CloudBackupDeps } from '../src/lib/server/cloudBackup/run';
 import { collate } from '../src/lib/server/library/collate';
 import { audioFingerprint } from '../src/lib/server/library/fingerprint';
@@ -199,6 +200,24 @@ const partsLeft = (dir: string): string[] => readdirSync(dir, { withFileTypes: t
     const rc = await restoreFiles(db, rdeps, { kind: 'missing', fileIds: [id('tone-c.mp3'), id('Sub/tone-b.mp3')] });
     assert(rc.state === 'done' && rc.skipped === 1 && rc.restored === 1 && back('Sub/tone-b.mp3'), `carried on: ${JSON.stringify(rc)}`);
     assert(getsFor(tc, cName) === cGets, 'the finished file was not downloaded again');
+
+    // What's offered: missing, backed up, not excluded.
+    assert(missingInCloud(db).files === 0, 'nothing missing now');
+    lose('tone-c.mp3', 'short.wav', 'tone-a.mp3');
+    db.prepare(`UPDATE audio_file SET excluded = 1 WHERE id = ?`).run(id('short.wav'));
+    db.prepare(`DELETE FROM cloud_file WHERE file_id = ?`).run(id('tone-a.mp3'));
+    const m = missingInCloud(db);
+    assert(m.files === 1 && m.fileIds[0] === id('tone-c.mp3') && m.releases === 1 && m.bytes > 0, `only the backed-up, included missing file is offered: ${JSON.stringify(m)}`);
+
+    // The runner's one slot: a second start while one runs is refused; the default is every missing file.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let done: Awaited<ReturnType<typeof restoreFiles>> | null = null;
+    assert(startRestore(db, { kind: 'missing', onDone: (r) => { done = r; } }, { restoreDeps: async () => { await gate; return rdeps; } }), 'restore starts');
+    assert(isBackupRunning() && !startRestore(db, { kind: 'missing' }, { restoreDeps: async () => rdeps }), 'a second start is refused while one runs');
+    release();
+    while (isBackupRunning()) await Bun.sleep(20);
+    assert(done !== null && (done as { restored: number }).restored === 1 && back('tone-c.mp3'), `the runner restored the missing file: ${JSON.stringify(done)}`);
   } finally {
     tc.stop();
   }

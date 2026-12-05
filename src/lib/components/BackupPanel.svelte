@@ -43,6 +43,12 @@
     code = '';
     if (r.codes) cloudCodes = r.codes;
   }
+  let restoreBusy = $state(false);
+  async function restoreMissing() {
+    restoreBusy = true;
+    cloudProblem = await backup.restoreMissing();
+    restoreBusy = false;
+  }
   async function disableCloud() {
     removing = null;
     cloudProblem = await backup.disableCloud();
@@ -181,6 +187,23 @@
           <p class="warn">{d.lastRun.state === 'stopped' ? 'The last backup was stopped part-way; backing up again carries on from there.' : d.lastRun.error ?? 'The last backup failed.'}</p>
         {:else if d.lastRun?.failed}
           <p class="warn">{n(d.lastRun.failed)} file{d.lastRun.failed === 1 ? '' : 's'} couldn’t be copied last time; they’ll be tried again.</p>
+        {/if}
+      {/if}
+      {#if d.destination.kind === 'cloud' && s?.restore}
+        {@const rs = s.restore}
+        {#if rs.last?.state === 'running'}
+          <div class="muted" data-testid="restore-running"><span class="spinner" aria-hidden="true"></span>Getting files back from Booth Cloud… <span class="sub">({n(rs.last.filesDone)} of {n(rs.last.filesTotal)} files · {formatBytes(rs.last.bytesDone)} of {formatBytes(rs.last.bytesTotal)})</span></div>
+          <progress max={rs.last.bytesTotal || 1} value={rs.last.bytesDone}></progress>
+        {:else}
+          {#if rs.last?.finishedAt && Date.now() - Date.parse(rs.last.finishedAt) < 86_400_000}
+            <div class="muted" data-testid="restore-result">{rs.last.state === 'stopped' ? 'Getting files back was stopped part-way; starting again carries on.' : rs.last.error ? rs.last.error : `Got ${n(rs.last.restored)} file${rs.last.restored === 1 ? '' : 's'} back from Booth Cloud.`}{#if rs.last.failed} {n(rs.last.failed)} couldn’t be restored.{/if}</div>
+          {/if}
+          {#if rs.missing.files && !s.running}
+            <div class="row" data-testid="restore-missing">
+              <span class="warn">{n(rs.missing.files)} file{rs.missing.files === 1 ? ' is' : 's are'} missing ({formatBytes(rs.missing.bytes)}).</span>
+              <button class="button secondary" disabled={restoreBusy} onclick={restoreMissing}>Get them back from Booth Cloud</button>
+            </div>
+          {/if}
         {/if}
       {/if}
       {#if removing === d.destination.id && d.destination.kind === 'cloud'}
