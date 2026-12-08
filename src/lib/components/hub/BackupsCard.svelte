@@ -37,12 +37,15 @@
     if (d.running) {
       if (!d.running.filesTotal) return 'Looking at what needs copying…';
       const p = backupProgress(samples[runKey(d)] ?? [{ at: Date.now(), bytes: d.running.bytesDone }], d.running.bytesTotal);
-      return `Backing up · ${p.percent}% of ${formatBytes(d.running.bytesTotal)}${p.remainingMs !== null ? ` · ${formatRemaining(p.remainingMs)}` : ''}`;
+      const left = p.remainingMs !== null ? ` · ${formatRemaining(p.remainingMs)}` : '';
+      // Quitting marks the run stopped; the next sync an hour on starts it again, and nothing finished is sent twice.
+      const resumes = d.destination.kind === 'cloud' ? '. Fine to quit Booth or close the lid: it carries on where it left off.' : '';
+      return `Backing up · ${p.percent}% of ${formatBytes(d.running.bytesTotal)}${left}${resumes}`;
     }
     if (d.destination.kind === 'cloud' && d.destination.needsCode) return 'Paused: needs a recovery code (⚙ Backups settings)';
     if (!d.destination.online) return `${backedUpLabel(d.daysSince)} · ${d.destination.kind === 'cloud' ? 'can’t be reached' : 'drive not connected'}`;
     if (d.lastRun && d.lastRun.state === 'stopped') return `${backedUpLabel(d.daysSince)} · stopped part-way, carries on next time`;
-    if (d.lastRun && d.lastRun.state === 'failed') return `${backedUpLabel(d.daysSince)} · last backup failed`;
+    if (d.lastRun && d.lastRun.state === 'failed') return `${backedUpLabel(d.daysSince)} · ${d.destination.kind === 'cloud' ? 'interrupted, carries on by itself' : 'last backup failed'}`;
     const behind = d.releasesNotBackedUp ? ` · ${d.releasesNotBackedUp.toLocaleString()} release${d.releasesNotBackedUp === 1 ? '' : 's'} to ${d.destination.kind === 'cloud' ? 'upload' : 'copy'}` : '';
     return `${backedUpLabel(d.daysSince)}${behind}`;
   }
