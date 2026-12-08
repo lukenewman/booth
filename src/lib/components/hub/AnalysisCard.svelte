@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import HubCard from './HubCard.svelte';
   import HubRow from './HubRow.svelte';
+  import HubToggle from './HubToggle.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { analysisDurationLabel, analysisEtaMinutes } from '$lib/hub';
 
@@ -102,17 +103,27 @@
         <i style:width="{Math.min(100, (status.done / Math.max(1, status.total)) * 100)}%"></i>
       </div>
     {/if}
-    {#if status.library > 0 && (notYet > 0 || status.scope === 'library')}
-      <label class="fast">
-        <input type="checkbox" checked={status.scope === 'library'} disabled={busy} onchange={(e) => void save({ scope: e.currentTarget.checked ? 'library' : 'requested' })} />
-        <span>Analyze the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.{going ? '' : ' Once it starts, you can speed it up.'}</small></span>
-      </label>
-    {/if}
-    {#if going}
-      <label class="fast">
-        <input type="checkbox" checked={status.mode === 'fast'} disabled={busy} onchange={(e) => void save({ mode: e.currentTarget.checked ? 'fast' : 'normal' })} />
-        <span>Analyze faster <small>{status.mode === 'normal' && status.fastWorkers > 1 ? `Done in ${analysisDurationLabel(Math.ceil((status.total - status.done) / status.fastWorkers))} with it on. ` : ''}Uses more power: fans may spin up and the battery drains faster.</small></span>
-      </label>
+    {#if (status.library > 0 && (notYet > 0 || status.scope === 'library')) || going}
+      <ul class="opts">
+        {#if status.library > 0 && (notYet > 0 || status.scope === 'library')}
+          <HubToggle
+            text="Analyze the whole library"
+            small="{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.{going ? '' : ' Once it starts, you can speed it up.'}"
+            on={status.scope === 'library'}
+            disabled={busy}
+            onChange={(on) => void save({ scope: on ? 'library' : 'requested' })}
+          />
+        {/if}
+        {#if going}
+          <HubToggle
+            text="Analyze faster"
+            small="{status.mode === 'normal' && status.fastWorkers > 1 ? `Done in ${analysisDurationLabel(Math.ceil((status.total - status.done) / status.fastWorkers))} with it on. ` : ''}Uses more power: fans may spin up and the battery drains faster."
+            on={status.mode === 'fast'}
+            disabled={busy}
+            onChange={(on) => void save({ mode: on ? 'fast' : 'normal' })}
+          />
+        {/if}
+      </ul>
     {/if}
   {/if}
 </HubCard>
@@ -122,7 +133,5 @@
   .muted { color: var(--text-subtle); font-size: 12px; }
   .bar { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin: 4px 0 10px; }
   .bar i { display: block; height: 100%; background: #4fb3a9; }
-  .fast { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; margin-top: 6px; }
-  .fast input { margin-top: 3px; }
-  .fast small { display: block; color: var(--text-subtle); font-size: 12px; }
+  .opts { margin: 0; padding: 0; }
 </style>
