@@ -3,7 +3,7 @@
 
 export interface CopyNote {
   id: string;
-  /** Shown on the marker and in the margin; never reused. */
+  /** Shown on the marker and in the margin: one more than the highest so far. */
   n: number;
   /** The wording's key (see galleryText), so the note follows it into every state that shows it. */
   key: string;

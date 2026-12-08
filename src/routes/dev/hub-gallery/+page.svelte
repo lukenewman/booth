@@ -12,14 +12,13 @@
   let width = $state(1120);
   let heights = $state<Record<string, number>>({});
   let texts = $state<Record<string, string[]>>({});
-  let markerOrder = $state<Record<string, string[]>>({});
   let mode = $state<HighlightMode>('first');
   let noteMode = $state(true);
   let preview = $state(false);
   let notes = $state<CopyNote[]>([]);
   let notesFile = $state('');
   let loaded = $state(false);
-  const frames: Record<string, HTMLIFrameElement> = {};
+  const frames = $state<Record<string, HTMLIFrameElement>>({});
 
   const order = HUB_STATES.map((s) => s.id);
   const titleOf = Object.fromEntries(HUB_STATES.map((s) => [s.id, s.title]));
@@ -33,11 +32,8 @@
   });
   const allReported = $derived(order.every((id) => texts[id]));
   const orphans = $derived(allReported ? notes.filter((n) => home[n.id] === null) : []);
-  function marginNotes(id: string): CopyNote[] {
-    const pos = markerOrder[id] ?? [];
-    const rank = (k: string) => { const i = pos.indexOf(k); return i < 0 ? Infinity : i; };
-    return notes.filter((n) => home[n.id] === id).sort((a, b) => rank(a.key) - rank(b.key) || a.n - b.n);
-  }
+  // In the order they were made, matching their numbers: a card that moved while you typed in it would lose focus.
+  const marginNotes = (id: string): CopyNote[] => notes.filter((n) => home[n.id] === id).sort((a, b) => a.n - b.n);
   const open = $derived(notes.filter((n) => !n.done).length);
 
   // Each frame gets its highlights, the markers for the notes whose wording it shows, and the preview.
@@ -111,7 +107,6 @@
       if (e.origin !== location.origin || !d?.hubGallery) return;
       if (d.height !== undefined) heights[d.hubGallery] = d.height;
       if (d.texts) texts[d.hubGallery] = d.texts;
-      if (d.markerOrder) markerOrder[d.hubGallery] = d.markerOrder;
       if (d.noteAt) void addNote(d.hubGallery, d.noteAt);
     };
     addEventListener('message', onMessage);

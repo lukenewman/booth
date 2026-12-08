@@ -66,17 +66,15 @@
     CSS.highlights.set('gallery-note', new Highlight(...nodes.filter((t) => byKey.get(t.key)?.done === false).map((t) => range(t.node))));
     // One marker after each noted piece of wording, placed against the root.
     const base = root.getBoundingClientRect();
-    const placed: { key: string; n: number; done: boolean; x: number; y: number }[] = [];
+    const placed: { n: number; done: boolean; x: number; y: number }[] = [];
     for (const { node, key } of nodes) {
       const m = byKey.get(key);
       if (!m) continue;
       const rects = range(node).getClientRects();
       const last = rects[rects.length - 1];
-      if (last) placed.push({ key, n: m.n, done: m.done, x: last.right - base.left + 2, y: last.top - base.top - 6 });
+      if (last) placed.push({ n: m.n, done: m.done, x: last.right - base.left + 2, y: last.top - base.top - 6 });
     }
     markers = placed;
-    // The margin lists notes in the order their wording appears.
-    parent.postMessage({ hubGallery: fixture.id, markerOrder: [...new Set(placed.map((p) => p.key))] }, location.origin);
   }
 
   /** In note mode a click on wording asks the gallery for a note on it, and does nothing else. */
