@@ -6,6 +6,7 @@ import { addDestination, backupStatus, BackupError } from '$lib/server/backup/li
 import { libraryRoots, recoverOnce } from '$lib/server/backup/runner';
 import { cloudBackupState, refreshCloudBackupState } from '$lib/server/cloudBackup/live';
 import { cloudConfig } from '$lib/server/cloud/config';
+import { CLOUD_FEATURE } from '$lib/cloudFeature';
 import { lastRestoreRun, missingInCloud } from '$lib/server/cloudBackup/restore';
 import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 
@@ -22,7 +23,9 @@ export const GET: RequestHandler = async () => {
   await refreshCloudBackupState(db);
   const cloud = cloudBackupState();
   const s = backupStatus(db, { libraryRoots: libraryRoots(db), cloud });
-  const m = missingInCloud(db);
+  // A build without Booth Cloud (BOO-238) shows only folders, even where a cloud backup was set up.
+  if (!CLOUD_FEATURE) s.destinations = s.destinations.filter((d) => d.destination.kind !== 'cloud');
+  const m = CLOUD_FEATURE ? missingInCloud(db) : { files: 0, releases: 0, bytes: 0 };
   const restore = { missing: { files: m.files, releases: m.releases, bytes: m.bytes }, last: lastRestoreRun(db, 'missing') };
   return json({ ...s, running: s.running || restore.last?.state === 'running', restore, cloud: { connected: cloudConfig() !== null, ...cloud }, destinations: s.destinations.map((d) => ({ ...d, destination: { ...d.destination, path: d.destination.kind === 'folder' ? tildePath(d.destination.path) : d.destination.path } })) });
 };

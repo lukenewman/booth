@@ -17,7 +17,7 @@
   import TakeoverPanel from '../TakeoverPanel.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
   // Same guard as SyncRunHistory: only a literal the build folds keeps the panel out of the cloud bundle.
-  const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' ? null : import('../CloudPanel.svelte');
+  const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' || !(import.meta.env.DEV || import.meta.env.VITE_BOOTH_CLOUD_FEATURE === '1') ? null : import('../CloudPanel.svelte');
 
   const TITLES: Record<HubSourceKey, string> = {
     'apple-music': 'iTunes',

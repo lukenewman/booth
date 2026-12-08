@@ -1,0 +1,63 @@
+/**
+ * Booth Cloud behind a build flag (BOO-238). Load-bearing:
+ *  - a desktop build with VITE_BOOTH_CLOUD_FEATURE=0 (what the release workflow
+ *    makes) carries no Booth Cloud panel in its client chunks, and its server
+ *    refuses the cloud routes (the flag folded in, not read at run time);
+ *  - the same build with the flag at 1 (what desktop/build.sh makes off CI)
+ *    carries the panel and serves the routes, the positive control;
+ *  - desktop/build.sh and packaging/build-mac.sh pick 1 off CI and 0 on it,
+ *    and the release workflow passes 0 explicitly.
+ *
+ * Builds into build/ twice; doesn't start a server (builds don't touch the
+ * library, see verify-build-inert).
+ *
+ * Run: bun verify scripts/verify-cloud-feature.ts
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
+function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
+
+const root = process.cwd();
+const files = (dir: string, ext: string) => {
+  const out: string[] = [];
+  (function walk(d: string) { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(ext) && out.push(join(d, e.name)); })(dir);
+  return out.map((f) => readFileSync(f, 'utf8'));
+};
+
+function buildWith(flag: '0' | '1') {
+  const r = Bun.spawnSync(['bun', 'run', 'build'], { cwd: root, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, BOOTH_BUILD: '', VITE_BOOTH_CLOUD_FEATURE: flag } });
+  assert(r.exitCode === 0, `build with the flag at ${flag} failed: ${r.stderr.toString().slice(-800)}`);
+  return { client: files(join(root, 'build/client/_app'), '.js'), server: files(join(root, 'build/server'), '.js') };
+}
+
+// The panel's own markers: its test id and the pairing endpoint only it calls.
+const panel = (js: string[]) => js.some((s) => s.includes('data-testid="cloud-panel"') || s.includes('/api/cloud/pair'));
+
+const off = buildWith('0');
+assert(!panel(off.client), 'the release build still ships the Booth Cloud panel');
+assert(!off.client.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')) && !off.server.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')), 'the flag was left as a run-time lookup');
+
+// The server's 404 for the cloud routes is live only when the flag is off (folded away when on).
+const gate = (js: string[]) => js.some((s) => s.includes('(cloud|restore|backup\\/cloud)'));
+assert(gate(off.server), 'the release build\'s server doesn\'t refuse the cloud routes');
+
+const on = buildWith('1');
+assert(panel(on.client), 'a local build lost the Booth Cloud panel');
+assert(!gate(on.server), 'a local build\'s server still refuses the cloud routes');
+
+// The scripts' choice, read back from a shell with and without CI.
+const pick = (ci: string) => {
+  const line = readFileSync(join(root, 'desktop/build.sh'), 'utf8').split('\n').find((l) => l.startsWith('export VITE_BOOTH_CLOUD_FEATURE='));
+  assert(line, 'desktop/build.sh no longer sets the flag');
+  const r = Bun.spawnSync(['bash', '-c', `${line}; echo $VITE_BOOTH_CLOUD_FEATURE`], { env: { PATH: process.env.PATH ?? '', ...(ci ? { CI: ci } : {}) } });
+  return r.stdout.toString().trim();
+};
+assert(pick('') === '1', `off CI the flag is ${pick('')}, expected 1`);
+assert(pick('true') === '0', `on CI the flag is ${pick('true')}, expected 0`);
+assert(readFileSync(join(root, 'packaging/build-mac.sh'), 'utf8').includes('export VITE_BOOTH_CLOUD_FEATURE="${VITE_BOOTH_CLOUD_FEATURE:-$([ -n "${CI:-}" ] && echo 0 || echo 1)}"'), 'the Intel zip script lost the flag');
+const wf = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
+assert((wf.match(/VITE_BOOTH_CLOUD_FEATURE: '0'/g) ?? []).length === 2, 'the release workflow must pass the flag at 0 to both builds');
+
+console.log('OK: release builds leave Booth Cloud out; local builds keep it');

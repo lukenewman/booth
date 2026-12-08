@@ -13,6 +13,7 @@ import { resumeOnce } from '$lib/server/takeover/runner';
 import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
+import { CLOUD_FEATURE } from '$lib/cloudFeature';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
 import { carryOnNewMacRestore } from '$lib/server/cloudBackup/newMacLive';
 import { setAnalysisScope, setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
@@ -152,6 +153,8 @@ let restoreCarriedOn = false;
 export const handle: Handle = async ({ event, resolve }) => {
   // Prerendering the cloud build's fallback page lands here; just render it.
   if (building) return resolve(event);
+  // A build without Booth Cloud (BOO-238) has none of its routes: connecting, pairing, cloud backup, restoring.
+  if (!CLOUD_FEATURE && /^\/api\/(cloud|restore|backup\/cloud)(\/|$)/.test(event.url.pathname)) return new Response('Not found', { status: 404 });
   if (!syncDisabled) {
     autoSyncAll();
     startScheduledSync();
@@ -175,7 +178,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     startAnalysisQueue(getDb());
   }
   // A new-Mac restore from Booth Cloud carries on bringing files back once the restored library is open.
-  if (!restoreCarriedOn) {
+  if (!restoreCarriedOn && CLOUD_FEATURE) {
     restoreCarriedOn = true;
     try { carryOnNewMacRestore(getDb()); } catch (e) { console.warn('[restore] could not carry on:', e); }
   }

@@ -9,7 +9,7 @@
   // The Mac's Booth Cloud panel; the phone app has none. The flag is spelled out (not CLOUD from
   // $lib/cloudMode): only a literal the build folds keeps the panel, and the QR-code library it
   // loads, out of the cloud bundle.
-  const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' ? null : import('./CloudPanel.svelte');
+  const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' || !(import.meta.env.DEV || import.meta.env.VITE_BOOTH_CLOUD_FEATURE === '1') ? null : import('./CloudPanel.svelte');
   import SyncRunList from './SyncRunList.svelte';
   /**
    * Right-pane surface shown when a Sources rail item is selected with no

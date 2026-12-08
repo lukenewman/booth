@@ -42,6 +42,7 @@ jobs:
           echo "BOOTH_SIGNING_P12=$RUNNER_TEMP/booth.p12" >> "$GITHUB_ENV"
       - run: desktop/build.sh
         env:
+          VITE_BOOTH_CLOUD_FEATURE: '0'
           BOOTH_VERSION: ${{ github.ref_name }}
           BOOTH_SIGNING_PASSWORD: ${{ secrets.BOOTH_SIGNING_PASSWORD }}
       - name: Name the installer for people
@@ -62,6 +63,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: packaging/build-mac.sh x64
         env:
+          VITE_BOOTH_CLOUD_FEATURE: '0'
           BOOTH_VERSION: ${{ github.ref_name }}
       - run: mv dist/booth-*-mac-x64.zip "dist/booth-${GITHUB_REF_NAME}-intel.zip"
       - uses: actions/upload-artifact@v4

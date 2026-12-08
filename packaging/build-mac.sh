@@ -11,6 +11,9 @@ VERSION="${BOOTH_VERSION:-$(git describe --tags --always --dirty)}"
 BUN_VERSION="$(bun --version)"
 ARCHES=("$@"); [ ${#ARCHES[@]} -eq 0 ] && ARCHES=(arm64 x64)
 
+# Booth Cloud is on in builds made here and off in release builds until billing is in (BOO-238).
+# GitHub Actions sets CI; the release workflow also passes VITE_BOOTH_CLOUD_FEATURE=0 itself.
+export VITE_BOOTH_CLOUD_FEATURE="${VITE_BOOTH_CLOUD_FEATURE:-$([ -n "${CI:-}" ] && echo 0 || echo 1)}"
 bun run build
 
 # Arch-independent part, staged once: built server, its runtime deps, migrations.

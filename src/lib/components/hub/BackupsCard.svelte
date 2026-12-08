@@ -13,6 +13,7 @@
   import { backup, destinationLabel, formatBytes, type DestinationStatus } from '$lib/stores/backup.svelte';
   import { backedUpLabel, backupNeedsYou } from '$lib/hub';
   import { backupProgress, formatRemaining, type ProgressSample } from '$lib/backupEta';
+  import { CLOUD_FEATURE } from '$lib/cloudFeature';
 
   const status = $derived(backup.status);
   const flag = $derived(status !== null && hub.summary !== null && backupNeedsYou({ destinations: status.destinations.length, daysSince: status.daysSince, lastBackupAt: status.lastBackupAt }, hub.summary.files.managed));
@@ -78,7 +79,7 @@
 <HubCard
   tone="backups"
   title="Backups"
-  why="Booth backs up your library to another drive or to Booth Cloud, and nudges you when the backup falls behind."
+  why={CLOUD_FEATURE ? 'Booth backs up your library to another drive or to Booth Cloud, and nudges you when the backup falls behind.' : 'Booth backs up your library to another drive and nudges you when the backup falls behind.'}
   badge={flag ? '!' : null}
   onGear={() => hub.open('backup')}
   gearLabel="Backup settings"
@@ -100,15 +101,15 @@
           {#snippet action()}{@render backUpNow(d)}{/snippet}
         </HubRow>
       {/each}
-      {#if cloudDest}
+      {#if CLOUD_FEATURE && cloudDest}
         <HubRow mark={mark(cloudDest)} text="Booth Cloud" small={line(cloudDest)} progress={bar(cloudDest)} note={note(cloudDest)}>
           {#snippet action()}{@render backUpNow(cloudDest)}<button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
         </HubRow>
-      {:else if cloudConnected}
+      {:else if CLOUD_FEATURE && cloudConnected}
         <HubRow mark="later" text="Booth Cloud" small={cloudProblem ?? 'Syncing with your phone. Can also keep an encrypted copy of your whole library.'}>
           {#snippet action()}<button class="hub-btn" disabled={turningOn} onclick={turnOnCloud}>{turningOn ? 'Turning on…' : 'Turn on backup'}</button><button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
         </HubRow>
-      {:else}
+      {:else if CLOUD_FEATURE}
         <HubRow mark="later" text="Booth Cloud" small="Your library on your phone, even with your Mac closed, and an encrypted backup.">
           {#snippet action()}<button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
         </HubRow>

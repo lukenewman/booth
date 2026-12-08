@@ -10,6 +10,9 @@ ENV="${1:-stable}"
 DESKTOP="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$DESKTOP")"
 
+# Booth Cloud is on in builds made here and off in release builds until billing is in (BOO-238).
+# GitHub Actions sets CI; the release workflow also passes VITE_BOOTH_CLOUD_FEATURE=0 itself.
+export VITE_BOOTH_CLOUD_FEATURE="${VITE_BOOTH_CLOUD_FEATURE:-$([ -n "${CI:-}" ] && echo 0 || echo 1)}"
 # 1. Booth's production server, with only its runtime dependencies.
 (cd "$ROOT" && bun run build)
 STAGE="$DESKTOP/booth"
