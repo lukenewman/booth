@@ -59,7 +59,8 @@ async function checkSettings(cfg: StorageConfig): Promise<void> {
   if (!auth.ok) throw new Error(`authorize answered ${auth.status}`);
   const a = await auth.json() as any;
   const storage = a.apiInfo?.storageApi ?? a;
-  const allowed = storage.allowed ?? {};
+  // v3 puts capabilities and bucketName on storageApi itself; v2 nests them under `allowed`.
+  const allowed = storage.allowed ?? storage;
   const caps: string[] = allowed.capabilities ?? [];
   const missing = NEEDED.filter((c) => !caps.includes(c));
   if (missing.length) throw new Error(`the key lacks ${missing.join(', ')}`);
