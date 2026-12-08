@@ -62,7 +62,7 @@ export async function verifyCloudBackup(
         await fetchAndCheck(db, deps, r.file_id, out);
         result.filesChecked++;
       } catch (e) {
-        if (e instanceof CloudBackupError && e.code === 'offline') throw e;
+        if (e instanceof CloudBackupError && (e.code === 'offline' || e.code === 'allowance')) throw e;
         result.failed.push({ path: r.path, error: message(e) });
       } finally {
         rmSync(out, { force: true });
@@ -88,7 +88,7 @@ export async function verifyCloudBackup(
             check.close();
           }
         } catch (e) {
-          if (e instanceof CloudBackupError && e.code === 'offline') throw e;
+          if (e instanceof CloudBackupError && (e.code === 'offline' || e.code === 'allowance')) throw e;
           result.state = 'failed';
           result.error = SNAPSHOT_FAILED;
         }

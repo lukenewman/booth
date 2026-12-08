@@ -25,7 +25,7 @@ import { decodeTime } from 'ulid';
 import { copyPathFor, type Place } from '../backup/library';
 import { runMigrations } from '../db/migrate';
 import { holdsLibrary, pendingPath } from '../db/pendingSwap';
-import type { CloudBackupClient } from './client';
+import { CloudBackupError, type CloudBackupClient } from './client';
 import { decryptBytes } from './format';
 import type { LibraryKeys } from './keys';
 
@@ -195,8 +195,9 @@ export async function restoreExtras(
       await utimes(tmp, new Date(), new Date(r.mtime_ms));
       await rename(tmp, target);
       restored++;
-    } catch {
+    } catch (e) {
       await rm(tmp, { force: true });
+      if (e instanceof CloudBackupError && e.code === 'allowance') throw e;
       failed++;
     }
   }

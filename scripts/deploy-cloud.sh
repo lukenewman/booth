@@ -61,6 +61,10 @@ run bun verify scripts/verify-cloud-e2e.ts
 run bun verify scripts/verify-cloud-panel.ts
 run bun verify scripts/verify-cloud-build.ts
 run bun verify scripts/verify-cloud-ui.ts
+run bun verify scripts/verify-cloud-storage.ts
+run bun verify scripts/verify-cloud-backup-store.ts
+run bun verify scripts/verify-cloud-backup-routes.ts
+run bun verify scripts/verify-cloud-backup-allowance.ts
 
 echo "All cloud checks passed for $(git rev-parse --short HEAD)."
 echo

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS backup_object (name TEXT PRIMARY KEY, size INTEGER NO
 CREATE TABLE IF NOT EXISTS backup_upload (upload_id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, started_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS backup_used_list (list_id TEXT PRIMARY KEY, started_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS backup_used (list_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (list_id, name));
+CREATE TABLE IF NOT EXISTS backup_download (day TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
 `;
 
 /** Columns added after the first release, added to an existing cloud.db on open. */
@@ -218,6 +219,40 @@ export function openStore(path: string) {
     heldObjects(names: string[]): string[] {
       if (names.length === 0) return [];
       return (db.prepare(`SELECT name FROM backup_object WHERE name IN (SELECT value FROM json_each(?))`).all(JSON.stringify(names)) as { name: string }[]).map((r) => r.name);
+    },
+
+    /** Held names with their sizes; names not held are left out. */
+    heldSizes(names: string[]): { name: string; size: number }[] {
+      if (names.length === 0) return [];
+      return db.prepare(`SELECT name, size FROM backup_object WHERE name IN (SELECT value FROM json_each(?))`).all(JSON.stringify(names)) as { name: string; size: number }[];
+    },
+
+    /**
+     * Charge `bytes` of download links to today, if the last `windowDays` days (today included)
+     * stay within `max(floor, multiple × bytes held)`. Checked and charged in one transaction.
+     * Refused: `until` is the first day it would fit, or null if it never would.
+     */
+    chargeDownload(bytes: number, now: Date, a: { windowDays: number; multiple: number; floor: number }): { ok: true } | { ok: false; until: string | null } {
+      const day = (d: Date) => iso(d).slice(0, 10);
+      const today = day(now);
+      const first = day(new Date(now.getTime() - (a.windowDays - 1) * 86_400_000));
+      return db.transaction(() => {
+        db.prepare(`DELETE FROM backup_download WHERE day < ?`).run(first);
+        const held = (db.prepare(`SELECT COALESCE(SUM(size), 0) AS n FROM backup_object`).get() as { n: number }).n;
+        const allowance = Math.max(a.floor, a.multiple * held);
+        const days = db.prepare(`SELECT day, bytes FROM backup_download ORDER BY day`).all() as { day: string; bytes: number }[];
+        let used = days.reduce((n, r) => n + r.bytes, 0);
+        if (used + bytes <= allowance) {
+          db.prepare(`INSERT INTO backup_download (day, bytes) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET bytes = bytes + excluded.bytes`).run(today, bytes);
+          return { ok: true as const };
+        }
+        if (bytes > allowance) return { ok: false as const, until: null };
+        for (const r of days) {
+          used -= r.bytes;
+          if (used + bytes <= allowance) return { ok: false as const, until: day(new Date(Date.parse(`${r.day}T00:00:00Z`) + a.windowDays * 86_400_000)) };
+        }
+        return { ok: false as const, until: null };
+      })();
     },
 
     /** Record (or re-record) a completed upload; it's in use again. */

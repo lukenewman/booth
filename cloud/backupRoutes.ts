@@ -10,7 +10,8 @@ import type { Device, Store } from './store';
  * Only a complete makes a record, and only when the object that landed is the
  * size the Mac declared. Snapshots keep the newest 10 (with their logs); other
  * objects are kept while the Mac's used-list names them, and deleted by the
- * daily housekeeping 90 days after it stops.
+ * daily housekeeping 90 days after it stops. Download links are charged
+ * against a 30-day allowance before they're signed (see DOWNLOAD_MULTIPLE).
  *
  * Desktop only. The detached guard (a recovered Mac reads only) sits in the
  * server, before these. Never log a link: it carries a signature.
@@ -22,6 +23,16 @@ export const SINGLE_PUT_MAX = 16 * 1024 * 1024;
 /** Encrypted bytes in every part but the last; part 1 also carries the header. */
 export const PART_SIZE = PART_PIECES * (PIECE_SIZE + TAG_SIZE);
 export const KEEP_SNAPSHOTS = 10;
+/**
+ * The download allowance: in any 30 days a cloud may sign download links for at most 2.5× the
+ * bytes it holds, or 5 GiB if that's more. B2 downloads are free up to 3× what an account stores
+ * each month, so restoring over and over can't run up a bill even if every cloud spends all of it,
+ * while a full restore, a "check everything" and a month of weekly samples still fit. A signed link
+ * can be fetched more than once in its 15 minutes; B2's account caps bound that.
+ */
+export const DOWNLOAD_WINDOW_DAYS = 30;
+export const DOWNLOAD_MULTIPLE = 2.5;
+export const DOWNLOAD_FLOOR = 5 * 1024 ** 3;
 export const UNUSED_DAYS = 90;
 const MAX_NAMES = 1000;
 const MAX_USED_NAMES = 5000;
@@ -190,8 +201,14 @@ export function backupRoutes(deps: {
       }
       case '/backup/download': {
         if (!isNames(b.names, MAX_NAMES)) return bad('names: up to 1,000 object names');
+        const held = store.heldSizes(b.names);
+        const bytes = held.reduce((n, o) => n + o.size, 0);
+        if (bytes > 0) {
+          const charged = store.chargeDownload(bytes, now(), { windowDays: DOWNLOAD_WINDOW_DAYS, multiple: DOWNLOAD_MULTIPLE, floor: DOWNLOAD_FLOOR });
+          if (!charged.ok) return json(429, { error: 'download_allowance', until: charged.until });
+        }
         const urls: Record<string, string> = {};
-        for (const n of store.heldObjects(b.names)) urls[n] = await s.presignGet(n, LINK_TTL_SEC);
+        for (const o of held) urls[o.name] = await s.presignGet(o.name, LINK_TTL_SEC);
         return json(200, { urls, expiresAt: expiresAt() });
       }
       case '/backup/used/start': return json(200, { listId: store.startUsedList(now()) });

@@ -196,6 +196,7 @@ export async function restoreFiles(
         break;
       } catch (e) {
         lastError = e;
+        if (e instanceof CloudBackupError && e.code === 'allowance') { fatal = e; return; }
         if (e instanceof CloudBackupError && e.code === 'offline' && attempt === 1) fatal = e;
       }
     }

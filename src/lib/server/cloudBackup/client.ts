@@ -12,13 +12,15 @@
  * should do: `offline` (try later), `detached` (this Mac only reads until it's
  * confirmed as the Mac), `no_storage` and `storage_empty` (the cloud's
  * storage isn't there or looks wiped: stop, upload nothing), `refused` (the
- * cloud said no; `reason` has its error), `stopped` (asked to stop).
+ * cloud said no; `reason` has its error), `stopped` (asked to stop),
+ * `allowance` (the cloud's monthly download allowance is spent: stop the run,
+ * the message says when it frees up).
  */
 import { HEADER_SIZE, PART_PIECES, PIECE_SIZE, TAG_SIZE } from '../../cloudBackupProtocol';
 
 export class CloudBackupError extends Error {
   constructor(
-    readonly code: 'offline' | 'detached' | 'no_storage' | 'storage_empty' | 'refused' | 'stopped',
+    readonly code: 'offline' | 'detached' | 'no_storage' | 'storage_empty' | 'refused' | 'stopped' | 'allowance',
     message: string,
     /** The cloud's own error, when it gave one (e.g. `unknown_upload`, `other_key`). */
     readonly reason?: string,
@@ -80,10 +82,19 @@ async function collect(it: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
   return new Uint8Array(Buffer.concat(parts));
 }
 
+function allowanceMessage(until: unknown): string {
+  const d = typeof until === 'string' ? new Date(`${until}T00:00:00Z`) : null;
+  const when = d && !Number.isNaN(d.getTime())
+    ? ` Downloads can carry on from ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}.`
+    : '';
+  return `Booth Cloud’s download allowance for the last 30 days is used up.${when}`;
+}
+
 /** A cloud answer as an error, or null when it's fine. */
-function errorFor(status: number, body: { error?: string } | null): CloudBackupError | null {
+function errorFor(status: number, body: { error?: string; until?: unknown } | null): CloudBackupError | null {
   if (status >= 200 && status < 300) return null;
   const reason = typeof body?.error === 'string' ? body.error : undefined;
+  if (status === 429 && reason === 'download_allowance') return new CloudBackupError('allowance', allowanceMessage(body?.until), reason);
   if (status === 503 && reason === 'no_storage') return new CloudBackupError('no_storage', 'Booth Cloud has no storage set up for backups.', reason);
   if (status === 503 && reason === 'storage_empty') return new CloudBackupError('storage_empty', 'Booth Cloud’s storage looks empty; nothing was uploaded.', reason);
   if (status >= 500) return new CloudBackupError('offline', `Booth Cloud answered ${status}.`, reason);

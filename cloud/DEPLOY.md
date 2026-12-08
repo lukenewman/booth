@@ -162,6 +162,16 @@ In the B2 web UI (or with the `b2` command-line tool):
    download, a two-part upload, an abandoned one aborted), and stops at the
    first failing step. It never prints the key or a link. `--fake` runs the
    round trip against the local stand-in instead.
+6. **Set caps and alerts on the B2 account** (Caps & Alerts in the web UI).
+   Each cloud limits its own downloads: in any 30 days it signs download
+   links for at most 2.5× what it holds (or 5 GiB if that's more), and
+   answers "allowance used up" past that, so restoring again and again
+   can't run up a bill. A signed link can still be fetched more than once
+   in its 15 minutes, which the cloud can't see, so cap the account too:
+   a daily download-bandwidth cap of a few times the largest library's
+   size, a daily class B transaction cap, and email alerts at 75%. B2
+   downloads are free up to three times the data stored each month; the
+   caps keep a misbehaving client from going past that.
 
 ## Updating
 

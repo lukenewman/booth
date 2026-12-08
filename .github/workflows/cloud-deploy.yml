@@ -43,7 +43,7 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
           set -e
-          for s in safe-imports main store library server passkeys discogs outbox sync e2e panel build ui; do
+          for s in safe-imports main store library server passkeys discogs outbox sync e2e panel build ui storage backup-store backup-routes backup-allowance; do
             echo "==> verify-cloud-$s"
             bun verify "scripts/verify-cloud-$s.ts"
           done
