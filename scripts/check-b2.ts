@@ -16,9 +16,8 @@
  * first failing step. Never prints the key or a link.
  */
 import { randomBytes } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { createStorage, storageConfigFromEnv, type ObjectStorage, type StorageConfig } from '../cloud/storage';
+import { readEnvFile } from './b2-env';
 import { startFakeS3 } from './fake-s3';
 
 const NEEDED = ['listBuckets', 'listFiles', 'readFiles', 'writeFiles', 'deleteFiles'];
@@ -37,19 +36,6 @@ function clean(e: unknown, secrets: string[]): string {
   let s = e instanceof Error ? e.message : String(e);
   for (const x of secrets) if (x) s = s.split(x).join('<redacted>');
   return s.replace(/https?:\/\/\S+/g, '<link>');
-}
-
-function readEnvFile(arg: string): Record<string, string> {
-  const path = arg.replace(/^~(?=\/)/, homedir());
-  let mode: number;
-  try { mode = statSync(path).mode; } catch { die(`no env file at ${arg}`); }
-  if (mode & 0o077) die(`${arg} is readable by others; run chmod 600 ${arg}`);
-  const env: Record<string, string> = {};
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    const m = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (m) env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
-  }
-  return env;
 }
 
 /** The bucket's settings and the key's reach, from B2's native API. */
@@ -173,7 +159,7 @@ if (args.includes('--fake')) {
 } else {
   const i = args.indexOf('--env');
   if (i < 0 || !args[i + 1]) die('usage: bun scripts/check-b2.ts --env <file> | --fake');
-  const c = storageConfigFromEnv(readEnvFile(args[i + 1]));
+  const c = storageConfigFromEnv(readEnvFile(args[i + 1], die));
   if (!c) die('the env file needs all five BOOTH_CLOUD_B2_* variables');
   cfg = c;
 }
