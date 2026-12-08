@@ -9,11 +9,21 @@
   export type RowMark = 'done' | 'needs' | 'current' | 'later' | 'add';
   const GLYPH: Record<RowMark, string> = { done: '✓', needs: '!', current: '→', later: '○', add: '+' };
 
+  /** What kind of place the row is, drawn before its sentence (backup locations). */
+  export type RowPlace = 'folder' | 'drive' | 'cloud';
+  const PLACE: Record<RowPlace, string[]> = {
+    folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
+    drive: ['M22 12H2', 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z', 'M6 16h.01', 'M10 16h.01'],
+    cloud: ['M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z'],
+  };
+
   let {
     mark,
     text,
     when = null,
     small = null,
+    place = null,
+    tip = null,
     dim = false,
     highlight = false,
     progress = null,
@@ -26,6 +36,9 @@
     /** Small grey text beside the sentence ("synced 16:05"). */
     when?: string | null;
     small?: string | null;
+    place?: RowPlace | null;
+    /** Hover text for the sentence (a backup's full path). */
+    tip?: string | null;
     dim?: boolean;
     highlight?: boolean;
     /** A thin bar under the text (Your files' managed releases). */
@@ -41,7 +54,7 @@
 {#snippet content()}
   <span class="mark {mark}" aria-hidden="true">{GLYPH[mark]}</span>
   <span class="t">
-    <span class="sentence">{text}{#if when}<span class="when">{when}</span>{/if}</span>
+    <span class="sentence" title={tip}>{#if place}<svg class="place" viewBox="0 0 24 24" aria-hidden="true">{#each PLACE[place] as d (d)}<path {d} />{/each}</svg>{/if}{text}{#if when}<span class="when">{when}</span>{/if}</span>
     {#if small}<small>{small}</small>{/if}
     {#if progress}
       <span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={progress.max} aria-valuenow={progress.value}>
@@ -94,6 +107,7 @@
   .mark.current { color: var(--accent); }
   .mark.later, .mark.add { color: var(--text-subtle); }
   .t { flex: 1; min-width: 0; }
+  .place { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; fill: none; stroke: var(--text-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .t small { display: block; color: var(--text-subtle); font-size: 12px; }
   .t small.note { margin-top: 4px; }
   .bar { display: block; height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin-top: 6px; }
@@ -133,5 +147,7 @@
     font-size: 15px;
     cursor: pointer;
   }
-  .acts :global(.hub-gear:hover) { background: var(--bg-raised); color: var(--text); }
+  .acts :global(.hub-gear:hover:not(:disabled)) { background: var(--bg-raised); color: var(--text); }
+  .acts :global(.hub-gear:disabled) { opacity: 0.45; cursor: default; }
+  .acts :global(.hub-gear svg) { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
