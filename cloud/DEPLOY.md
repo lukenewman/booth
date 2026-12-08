@@ -76,8 +76,8 @@ snapshots until the two match.
 
    Cloud backup's bucket is five more secrets, all or none. Leave them out
    until there's a bucket: without them backup routes answer `no_storage`
-   and everything else works. With a private Backblaze B2 bucket and an
-   application key limited to it:
+   and everything else works. Make the bucket and its key first and check
+   them (see "The backup bucket" below), then:
 
    ```bash
    fly secrets set \
@@ -88,7 +88,6 @@ snapshots until the two match.
      BOOTH_CLOUD_B2_APP_KEY=<application key>
    ```
 
-   The key needs to list, read, write and delete files in that bucket only.
    The startup log says "no backup storage configured" when they're missing.
    Backup's daily cleanup (deleting what's gone unused for 90 days) runs
    only while the machine is awake. The Mac's sync wakes it whenever the
@@ -121,6 +120,48 @@ snapshots until the two match.
 
 10. **Add a phone.** In the same Booth Cloud panel, add a phone and scan the
    code with it. On the phone, save a passkey when it offers.
+
+## The backup bucket (Backblaze B2)
+
+One private bucket per cloud, and an application key that can reach only it.
+In the B2 web UI (or with the `b2` command-line tool):
+
+1. **Create the bucket**: private, default encryption **on** (SSE-B2; it costs
+   nothing and is independent of Booth's own encryption), object lock off.
+   Note its region from the endpoint shown (`s3.<region>.backblazeb2.com`).
+2. **Lifecycle: "Keep only the last version of the file"** (in the API,
+   `daysFromHidingToDeleting: 1` on the whole bucket). B2 keeps every version
+   by default and bills for hidden ones, so without this the cloud's deletes
+   would free nothing.
+3. **No CORS rules.** Only the Mac's Booth and the cloud use the bucket, never
+   a browser page.
+4. **Create an application key** limited to this bucket with exactly
+   `listBuckets, listFiles, readFiles, writeFiles, deleteFiles` (the S3 API
+   needs `listBuckets`). With the `b2` tool:
+
+   ```bash
+   b2 key create --bucket <bucket> booth-cloud listBuckets,listFiles,readFiles,writeFiles,deleteFiles
+   ```
+
+   B2 shows the application key once.
+5. **Check it from the Mac** before it goes into Fly. Put the five variables in
+   a file outside the repo that only you can read:
+
+   ```bash
+   touch ~/.booth/b2-check.env && chmod 600 ~/.booth/b2-check.env
+   # BOOTH_CLOUD_B2_ENDPOINT=https://s3.<region>.backblazeb2.com
+   # BOOTH_CLOUD_B2_REGION=<region>
+   # BOOTH_CLOUD_B2_BUCKET=<bucket>
+   # BOOTH_CLOUD_B2_KEY_ID=<key id>
+   # BOOTH_CLOUD_B2_APP_KEY=<application key>
+   bun scripts/check-b2.ts --env ~/.booth/b2-check.env
+   ```
+
+   It checks the settings above through B2's own API, then a round trip
+   through presigned links under `check/` (a single upload, a ranged
+   download, a two-part upload, an abandoned one aborted), and stops at the
+   first failing step. It never prints the key or a link. `--fake` runs the
+   round trip against the local stand-in instead.
 
 ## Updating
 
