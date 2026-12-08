@@ -113,13 +113,6 @@ export function hubLocks(s: Pick<HubSummary, 'hasLibrary' | 'files'>, hasBackup:
   };
 }
 
-/** The card holding the next first-run step, drawn as current: Sources until a sync, then Backups until one is set up; after that none. */
-export function hubNextCard(s: Pick<HubSummary, 'hasLibrary' | 'files'>, hasBackup: boolean): HubCardKey | null {
-  if (!s.hasLibrary) return 'sources';
-  if (!hasBackup && s.files.managed === 0) return 'backups';
-  return null;
-}
-
 /** Hidden once every release is managed and handed over (when there's a player to hand over to) and no originals wait to be cleared. */
 export const filesHidden = (f: FilesState, hasPlayer: boolean): boolean =>
   f.releases > 0 && f.managed === f.releases && (!hasPlayer || f.handedOver === f.managed) && f.keptOriginals === 0;

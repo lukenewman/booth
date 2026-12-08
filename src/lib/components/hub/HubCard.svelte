@@ -1,12 +1,12 @@
 <script lang="ts">
   /**
    * One hub card: coloured title with its icon, an optional badge and gear, the quiet "why" callout, then its rows.
-   * On a first run it may be locked (dimmed, at its full size, saying what opens it) or hold the next step (BOO-245).
+   * On a first run it may be locked (dimmed, at its full size, saying what opens it) (BOO-245).
    */
   import type { Snippet } from 'svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
-  import { hubLocks, hubNextCard, type HubCardKey } from '$lib/hub';
+  import { hubLocks, type HubCardKey } from '$lib/hub';
 
   export type CardTone = HubCardKey;
   const ICONS: Record<CardTone, string[]> = {
@@ -43,10 +43,9 @@
   // Decided only once both the summary and the backup status are in, so a set-up library never flashes locked.
   const hasBackup = $derived(backup.status ? backup.status.destinations.length > 0 : null);
   const lock = $derived(hub.summary && hasBackup !== null ? hubLocks(hub.summary, hasBackup)[tone] : null);
-  const current = $derived(!!hub.summary && hasBackup !== null && hubNextCard(hub.summary, hasBackup) === tone);
 </script>
 
-<section class="card {tone}" class:locked={!!lock} class:current aria-labelledby="hub-{tone}" inert={!!lock}>
+<section class="card {tone}" class:locked={!!lock} aria-labelledby="hub-{tone}" inert={!!lock}>
   <header>
     <span class="icon" aria-hidden="true">
       <svg viewBox="0 0 24 24">{#each ICONS[tone] as d (d)}<path {d} />{/each}</svg>
@@ -75,7 +74,6 @@
     padding: 16px 18px;
     min-width: 0;
   }
-  .card.current { border-color: var(--accent-border); box-shadow: 0 0 0 1px var(--accent-border); }
   .card.locked > :global(:not(header)), .card.locked header > :not(.lock) { opacity: 0.4; }
   .lock {
     margin-left: auto;
