@@ -21,6 +21,8 @@ export interface HubSummary {
   };
   attention: AttentionRow[];
   files: FilesState;
+  /** A sync has brought something in: any release or track, from any source. */
+  hasLibrary: boolean;
 }
 
 /** Hand-over opens once Booth manages this share of the library's releases. A starting value (spec). */
@@ -87,6 +89,35 @@ export function filesSteps(f: FilesState, hasBackup: boolean, hasPlayer: boolean
     }
     return { ...s, mark: 'later' as const };
   });
+}
+
+export type HubCardKey = 'sources' | 'attention' | 'backups' | 'cloud' | 'analysis' | 'files';
+
+/**
+ * First run (BOO-245): cards that can't show anything useful yet are locked,
+ * with the one line that says what opens them; null is open. Sources is always
+ * open, and so is Booth Cloud, whose card is where a new Mac restores from.
+ * The rest open after the first sync brings anything in; Your files after a
+ * backup is set up, or once Booth already manages files (an older install).
+ */
+export function hubLocks(s: Pick<HubSummary, 'hasLibrary' | 'files'>, hasBackup: boolean): Record<HubCardKey, string | null> {
+  const sync = s.hasLibrary ? null : 'After your first sync';
+  const started = s.files.managed > 0 || s.files.handedOver > 0 || s.files.keptOriginals > 0;
+  return {
+    sources: null,
+    cloud: null,
+    attention: sync,
+    analysis: sync,
+    backups: sync,
+    files: sync ?? (hasBackup || started ? null : 'After you set up a backup'),
+  };
+}
+
+/** The card holding the next first-run step, drawn as current: Sources until a sync, then Backups until one is set up; after that none. */
+export function hubNextCard(s: Pick<HubSummary, 'hasLibrary' | 'files'>, hasBackup: boolean): HubCardKey | null {
+  if (!s.hasLibrary) return 'sources';
+  if (!hasBackup && s.files.managed === 0) return 'backups';
+  return null;
 }
 
 /** Hidden once every release is managed and handed over (when there's a player to hand over to) and no originals wait to be cleared. */

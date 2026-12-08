@@ -52,5 +52,6 @@ export function libraryHub(
     },
     attention,
     files,
+    hasLibrary: count(db, `SELECT (EXISTS (SELECT 1 FROM release) OR EXISTS (SELECT 1 FROM track)) AS n`) > 0,
   };
 }

@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { libraryHub } from '../src/lib/server/library/hub';
-import { syncedLabel, importedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt, playersName } from '../src/lib/hub';
+import { syncedLabel, importedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt, playersName, hubLocks, hubNextCard } from '../src/lib/hub';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -142,6 +142,22 @@ assert(
 );
 // Fixture: 3 releases with local tracks, 1 with a copy_of row, 1 complete hand-over unit, 2 kept originals, 1 loose managed track.
 assert(JSON.stringify(s.files) === JSON.stringify({ releases: 3, managed: 1, handedOver: 1, keptOriginals: 2 }), 'files state; loose track not counted');
+assert(s.hasLibrary === true, 'hasLibrary once releases exist');
+assert(empty.hasLibrary === false, 'no hasLibrary on an empty database');
+
+// First-run locks (BOO-245)
+const none0 = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
+const day1 = hubLocks({ hasLibrary: false, files: none0 }, false);
+assert(day1.sources === null && day1.cloud === null, 'Sources and Booth Cloud open on day one');
+assert(day1.attention === 'After your first sync' && day1.analysis === 'After your first sync' && day1.backups === 'After your first sync' && day1.files === 'After your first sync', 'the rest wait for the first sync');
+const synced = hubLocks({ hasLibrary: true, files: { ...none0, releases: 40 } }, false);
+assert(synced.attention === null && synced.analysis === null && synced.backups === null, 'first sync opens attention, analysis, backups');
+assert(synced.files === 'After you set up a backup', 'Your files waits for a backup');
+assert(Object.values(hubLocks({ hasLibrary: true, files: { ...none0, releases: 40 } }, true)).every((l) => l === null), 'nothing locked once backed up');
+assert(hubLocks({ hasLibrary: true, files: { releases: 40, managed: 3, handedOver: 0, keptOriginals: 0 } }, false).files === null, 'older install already managing files: Your files open without a backup');
+assert(hubNextCard({ hasLibrary: false, files: none0 }, false) === 'sources', 'next: Sources before a sync');
+assert(hubNextCard({ hasLibrary: true, files: { ...none0, releases: 40 } }, false) === 'backups', 'next: Backups after the sync');
+assert(hubNextCard({ hasLibrary: true, files: { ...none0, releases: 40 } }, true) === null, 'next: none once backed up');
 
 if (failures) {
 	console.error(`${failures} failed`);

@@ -22,6 +22,15 @@
     void hub.load();
     void backup.load();
   });
+
+  // A source is connected but its first sync runs in the background (a big folder): look again until it brings
+  // something in, so the cards it unlocks open on their own (BOO-245).
+  const waitingForFirstSync = $derived(!!hub.summary && hub.summary.sources.anyConnected && !hub.summary.hasLibrary);
+  $effect(() => {
+    if (!waitingForFirstSync) return;
+    const t = setInterval(() => void hub.load(), 5000);
+    return () => clearInterval(t);
+  });
 </script>
 
 <div class="hub">
