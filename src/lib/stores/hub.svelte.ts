@@ -9,6 +9,11 @@ import { toast } from './toast.svelte';
 
 export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'backup' | 'cloud' | 'analysis' | 'takeover';
 
+const WHY_KEY = 'booth.hub.whyClosed';
+function readWhyClosed(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(WHY_KEY) ?? '{}') ?? {}; } catch { return {}; }
+}
+
 class HubStore {
   summary = $state<HubSummary | null>(null);
   discogsProblem = $state<'invalid_token' | null>(null);
@@ -20,10 +25,19 @@ class HubStore {
    * connecting flips the summary mid-import, and the step must stay to show how the import went.
    */
   appleMusicConnect = $state(false);
+  /** Cards whose "why" callout was closed (BOO-233), per browser; reopened from the card's ⓘ. */
+  whyClosed = $state<Record<string, boolean>>(readWhyClosed());
+  /** The dev gallery shows every callout whatever this browser closed. */
+  showAllWhy = false;
   /** Bumped when a modal closes, so cards that read their own endpoints refresh. */
   closedCount = $state(0);
   /** Set by the shell: what the rest of the app reloads after a sync or a newly connected source (counts, list, genres, collection). */
   afterSync: (() => void) | null = null;
+
+  setWhyClosed(tone: string, closed: boolean) {
+    this.whyClosed = { ...this.whyClosed, [tone]: closed };
+    try { localStorage.setItem(WHY_KEY, JSON.stringify(this.whyClosed)); } catch { /* per-browser nicety only */ }
+  }
 
   async load() {
     try {

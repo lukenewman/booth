@@ -1,6 +1,7 @@
 <script lang="ts">
   /** One hub card: coloured title with its icon, an optional badge and gear, the quiet "why" callout, then its rows. */
   import type { Snippet } from 'svelte';
+  import { hub } from '$lib/stores/hub.svelte';
 
   export type CardTone = 'sources' | 'attention' | 'backups' | 'analysis' | 'files';
   const ICONS: Record<CardTone, string[]> = {
@@ -29,6 +30,9 @@
     gearLabel?: string;
     children: Snippet;
   } = $props();
+
+  // Closed for good in this browser (BOO-233); the ⓘ by the title brings it back.
+  const showWhy = $derived(hub.showAllWhy || !hub.whyClosed[tone]);
 </script>
 
 <section class="card {tone}" aria-labelledby="hub-{tone}">
@@ -38,9 +42,12 @@
     </span>
     <h2 id="hub-{tone}">{title}</h2>
     {#if badge}<span class="badge" aria-label={badge === '!' ? 'Needs you' : `${badge} to look at`}>{badge}</span>{/if}
+    {#if !showWhy}<button class="info" aria-label="Why {title}?" title="Why {title}?" onclick={() => hub.setWhyClosed(tone, false)}>i</button>{/if}
     {#if onGear}<button class="gear" aria-label={gearLabel ?? `${title} settings`} onclick={onGear}>⚙</button>{/if}
   </header>
-  <p class="why">{why}</p>
+  {#if showWhy}
+    <p class="why">{why}<button class="close" aria-label="Close" title="Close" onclick={() => hub.setWhyClosed(tone, true)}>×</button></p>
+  {/if}
   {@render children()}
 </section>
 
@@ -84,6 +91,20 @@
     min-width: 17px;
     text-align: center;
   }
+  .info {
+    margin-left: auto;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    border: 1px solid var(--text-subtle);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-subtle);
+    font: 600 10px/13px var(--font);
+    cursor: pointer;
+  }
+  .info:hover { border-color: var(--text-muted); color: var(--text); }
+  .info + .gear { margin-left: 4px; }
   .gear {
     margin-left: auto;
     width: 26px;
@@ -99,7 +120,7 @@
   .why {
     background: var(--bg-raised);
     border-radius: 4px;
-    padding: 8px 10px 8px 30px;
+    padding: 8px 28px 8px 30px;
     margin: 0 0 12px;
     color: var(--text-muted);
     font-size: 12.5px;
@@ -119,4 +140,20 @@
     text-align: center;
     color: var(--text-subtle);
   }
+  .close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-subtle);
+    font-size: 15px;
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .close:hover { background: var(--bg); color: var(--text); }
 </style>

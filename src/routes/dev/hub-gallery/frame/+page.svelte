@@ -28,6 +28,7 @@
   }) as typeof fetch;
 
   hub.summary = null;
+  hub.showAllWhy = true;
   hub.discogsProblem = fixture.discogsProblem ? 'invalid_token' : null;
   hub.syncing = fixture.syncing ?? null;
 
