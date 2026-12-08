@@ -7,6 +7,7 @@ import { ImportError, importPlaylists, importState } from '$lib/server/library/p
 import { trackIdsByPath } from '$lib/server/library/rekordbox';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
 import { readRekordboxPlaylists } from '$lib/server/library/rekordboxPlaylists';
+import { syncSettled } from '$lib/server/library/sync_run';
 
 function read() {
   const path = rekordboxXmlPath();
@@ -27,6 +28,8 @@ export const POST: RequestHandler = async ({ request }) => {
   const body = await request.json().catch(() => ({}));
   const pick = Array.isArray(body.pick) ? body.pick.filter((x: unknown): x is string => typeof x === 'string') : [];
   if (!pick.length) throw error(400, 'Pick at least one playlist.');
+  // A library sync still running can unhook tracks until it ends: import after it (BOO-246).
+  await syncSettled('local');
   const db = getDb();
   const byPath = trackIdsByPath(db);
   try {

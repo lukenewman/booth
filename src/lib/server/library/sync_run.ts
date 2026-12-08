@@ -369,3 +369,12 @@ export async function joinThenRun<T>(running: Promise<unknown> | undefined, star
 export function runFreshSync(db: Database, sourceId: string): Promise<SyncRunRow> {
   return joinThenRun(inFlight.get(sourceId), () => runSync(db, sourceId));
 }
+
+/**
+ * Resolves once the source's sync in progress (if any) has finished, however
+ * it ends. A playlist import waits on this: mid-run, the first iTunes import
+ * can still unhook tracks it re-attaches at the end (BOO-246).
+ */
+export async function syncSettled(sourceId: string): Promise<void> {
+  await inFlight.get(sourceId)?.catch(() => {});
+}

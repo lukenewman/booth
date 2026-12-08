@@ -904,6 +904,8 @@ export function createExplorerController() {
     await loadSourcesAndCounts();
     await loadList(true);
     void genresStore.load(true);
+    // A sync re-attaches playlist entries whose tracks moved: counts and covers change (BOO-246).
+    void playlists.loadList();
     syncRunsReloadKey++;
   }
 

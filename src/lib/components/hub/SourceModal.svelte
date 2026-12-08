@@ -15,6 +15,7 @@
   import AnalysisPanel from '../AnalysisPanel.svelte';
   import TakeoverPanel from '../TakeoverPanel.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
+  import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
 
   const TITLES: Record<HubSourceKey, string> = {
     'apple-music': 'iTunes',
@@ -61,7 +62,7 @@
         <SyncRunList sourceId={key === 'discogs' ? 'discogs' : 'local'} syncing={hub.syncing === (key === 'discogs' ? 'discogs' : 'local')} {reloadKey} />
       {:else if key === 'apple-music'}
         {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={({ failed }) => { bump(); if (!failed) offerPlaylists = true; }} />{/if}
-        <PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} offer={offerPlaylists} />
+        {#if !musicLibrary.busy}<PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} offer={offerPlaylists} />{/if}
       {:else if key === 'rekordbox'}
         <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />
         <PlaylistImportPanel source="rekordbox" app="rekordbox" offer={offerPlaylists} />

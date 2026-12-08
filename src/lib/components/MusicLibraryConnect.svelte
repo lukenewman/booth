@@ -13,14 +13,7 @@
     onConnected?: (r: { failed: boolean }) => void;
   } = $props();
 
-  type Phase =
-    | { kind: 'idle' }
-    | { kind: 'checking' }
-    | { kind: 'problem'; problem: 'missing' | 'no_permission' | 'not_a_library' | 'unreachable'; path?: string }
-    | { kind: 'importing'; trackCount: number }
-    | { kind: 'done'; trackCount: number; modifiedAt: string; failed: boolean };
-
-  let phase = $state<Phase>({ kind: 'idle' });
+  const phase = $derived(musicLibrary.phase);
   let typing = $state(false);
   let typedPath = $state('');
 
@@ -28,54 +21,14 @@
   // untouched for weeks usually means sharing was switched off.
   const STALE_DAYS = 14;
 
-  async function connect(path?: string) {
-    if (phase.kind === 'checking' || phase.kind === 'importing') return;
-    phase = { kind: 'checking' };
-    let data: any;
-    try {
-      const res = await fetch('/api/setup/music', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(path ? { path } : {}),
-      });
-      data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        phase = { kind: 'problem', problem: data?.problem ?? 'unreachable', path: data?.path };
-        return;
-      }
-    } catch {
-      phase = { kind: 'problem', problem: 'unreachable' };
-      return;
-    }
-
-    musicLibrary.connected = true;
-    phase = { kind: 'importing', trackCount: data.trackCount };
-    let failed = false;
-    try {
-      const res = await fetch('/api/sources/local/sync', { method: 'POST' });
-      failed = !res.ok;
-    } catch {
-      failed = true;
-    }
-    phase = { kind: 'done', trackCount: data.trackCount, modifiedAt: data.modifiedAt, failed };
-    onConnected?.({ failed });
-  }
-
-  async function choose() {
-    try {
-      const res = await fetch('/api/setup/music/choose', { method: 'POST' });
-      const data = await res.json();
-      if (data?.path) await connect(data.path);
-    } catch {
-      phase = { kind: 'problem', problem: 'unreachable' };
-    }
-  }
+  const connect = (path?: string) => musicLibrary.connect(path, onConnected);
+  const choose = () => musicLibrary.choose(onConnected);
 
   function isStale(iso: string): boolean {
     return Date.now() - new Date(iso).getTime() > STALE_DAYS * 86_400_000;
   }
 
-  const busy = $derived(phase.kind === 'checking' || phase.kind === 'importing');
+  const busy = $derived(musicLibrary.busy);
   const fmt = new Intl.NumberFormat();
 </script>
 
