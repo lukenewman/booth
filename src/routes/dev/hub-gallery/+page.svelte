@@ -121,7 +121,7 @@
     <div class="top">
       <span class="n">{note.n}</span>
       <span class="where">{note.card} · {CARD_TICKET[note.card] ?? 'BOO-205'}{showWhere ? ` · from ${titleOf[note.state] ?? note.state}` : ''}</span>
-      <label class="tick" title="Done: the edit is in the code"><input type="checkbox" bind:checked={note.done} onchange={save} /> done</label>
+      <label class="tick" title="Ticked by whoever makes the edit in the code. Your notes save as you type."><input type="checkbox" bind:checked={note.done} onchange={save} /> applied</label>
       <button class="x" aria-label="Delete note {note.n}" onclick={() => remove(note.id)}>×</button>
     </div>
     <p class="orig">“{note.text}”</p>
@@ -151,7 +151,7 @@
       <button class:on={noteMode} onclick={() => (noteMode = !noteMode)} title="On: click any wording to note it. Off: clicks reach the page's buttons">Click wording to note it</button>
       <button class:on={preview} onclick={() => (preview = !preview)} title="Show suggested wording in place of the real wording">Preview suggestions</button>
       <small>
-        {open} open, {notes.length - open} done{#if notesFile} · saved to <code>{notesFile}</code>, outside the repo: delete it when the edits are in{/if}
+        {open} open, {notes.length - open} applied{#if notesFile} · saved to <code>{notesFile}</code>, outside the repo: delete it when the edits are in{/if}
         {#if saveError}<b class="err">{saveError}</b>{/if}
       </small>
     </div>
@@ -162,7 +162,7 @@
 
   {#if orphans.length}
     <section class="orphans">
-      <h2>Wording changed <span class="sub">These notes' wording no longer shows in any state: the edit is likely in. Tick them done or delete them.</span></h2>
+      <h2>Wording changed <span class="sub">These notes' wording no longer shows in any state: the edit is likely in. Tick them applied or delete them.</span></h2>
       <div class="orphan-list">{#each orphans as note (note.id)}{@render noteCard(note, true)}{/each}</div>
     </section>
   {/if}
