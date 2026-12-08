@@ -68,7 +68,7 @@ export function filesSteps(f: FilesState, hasBackup: boolean, hasPlayer: boolean
     key: 'manage',
     locked: false,
     done: allManaged,
-    note: f.managed === 0 ? 'Not started. Your files stay where they are until you choose.' : `${f.managed} ${f.managed === 1 ? 'release' : 'releases'} so far`,
+    note: f.managed === 0 ? 'Start with a few releases, or pick specific ones from their pages' : `${f.managed} ${f.managed === 1 ? 'release' : 'releases'} so far`,
   });
   const handoverLocked = f.managed < opensAt;
   if (hasPlayer) draft.push({
@@ -77,7 +77,7 @@ export function filesSteps(f: FilesState, hasBackup: boolean, hasPlayer: boolean
     done: f.releases > 0 && f.handedOver >= f.releases,
     note: handoverLocked ? `Opens once Booth manages half your library (${f.managed} of ${opensAt} so far)` : 'One release at a time from its details',
   });
-  draft.push({ key: 'clear', locked: true, done: false, note: 'Comes later' });
+  draft.push({ key: 'clear', locked: true, done: false, note: 'After a holding period, once your backup is checked. Coming later.' });
   let current = false;
   return draft.map(({ done, ...s }) => {
     if (done) return { ...s, mark: 'done' as const };

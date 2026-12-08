@@ -12,7 +12,7 @@
 <HubCard
   tone="backups"
   title="Backups"
-  why="Your stars, notes and playlists live in Booth. A copy on another drive keeps them safe if this Mac doesn't make it."
+  why="Booth keeps a copy of your library on another drive"
   badge={flag ? '!' : null}
   onGear={() => hub.open('backup')}
   gearLabel="Backup settings"
@@ -40,7 +40,7 @@
         </HubRow>
       {/each}
     {/if}
-    <HubRow mark="later" text="Booth Cloud: your phone, and a copy of your database">
+    <HubRow mark="later" text="Booth Cloud" small="Your library on your phone, even with your Mac closed">
       {#snippet action()}<button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
     </HubRow>
   </ul>

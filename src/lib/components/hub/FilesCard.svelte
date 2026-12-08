@@ -16,9 +16,9 @@
     clear: 'Delete the old copies',
   });
   const why = $derived(
-    'Booth keeps its own tidy, tagged copies of your files, so your names, stars and dates travel with the music. '
+    'Booth can manage your files directly, keeping notes, stars and other metadata in the files themselves. '
       + (players ? `${players} can then play those copies. ` : '')
-      + 'One release at a time, with undo.',
+      + 'It works on its own copies, so you can move over at your own pace.',
   );
   const n = (x: number) => x.toLocaleString();
 </script>

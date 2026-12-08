@@ -80,7 +80,7 @@
       notes.push(note);
     }
     await tick();
-    const el = document.querySelector<HTMLTextAreaElement>(`[data-note="${note.id}"] textarea`);
+    const el = document.querySelector<HTMLTextAreaElement>(`[data-note="${note.id}"] textarea:not(.suggest)`);
     el?.focus();
     el?.closest('[data-note]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -125,7 +125,7 @@
       <button class="x" aria-label="Delete note {note.n}" onclick={() => remove(note.id)}>×</button>
     </div>
     <p class="orig">“{note.text}”</p>
-    <input class="suggest" placeholder="Suggested wording (optional)" bind:value={note.suggestion} oninput={save} />
+    <textarea class="suggest" rows="2" placeholder="Suggested wording (optional)" bind:value={note.suggestion} oninput={save}></textarea>
     <textarea rows="2" placeholder="Note" bind:value={note.comment} oninput={save}></textarea>
   </div>
 {/snippet}

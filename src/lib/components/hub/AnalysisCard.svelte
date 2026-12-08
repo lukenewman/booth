@@ -67,7 +67,7 @@
 <HubCard
   tone="analysis"
   title="Analysis"
-  why="Booth works out BPM, beat grids and waveforms itself, for the tracks you choose and everything headed to a stick."
+  why="Booth analyzes BPM, beat grids and waveforms. In our testing it’s been more accurate than rekordbox."
   onGear={() => hub.open('analysis')}
   gearLabel="Analysis settings"
 >
