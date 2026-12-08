@@ -93,6 +93,7 @@
     margin: 4px -13px;
   }
   .acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .acts :global(.hub-when) { color: var(--text-subtle); font-size: 12px; margin-right: 6px; white-space: nowrap; }
   .acts :global(.hub-btn) {
     border: 1px solid var(--border);
     border-radius: 4px;

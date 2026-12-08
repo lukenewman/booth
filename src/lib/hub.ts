@@ -33,9 +33,9 @@ export const ATTENTION_ORDER: AttentionKind[] = ['duplicate', 'missing', 'unsupp
 export function attentionSentence({ kind, count }: AttentionRow): string {
   const one = count === 1;
   switch (kind) {
-    case 'duplicate': return `${count} ${one ? 'song is' : 'songs are'} in more than one place`;
-    case 'missing': return `${count} ${one ? 'track isn’t' : 'tracks aren’t'} on disk`;
-    case 'unsupported': return `${count} ${one ? 'file' : 'files'} Booth can’t read`;
+    case 'duplicate': return `${count} ${one ? 'track has duplicate files' : 'tracks have duplicate files'}`;
+    case 'missing': return `${count} ${one ? 'track has a missing file' : 'tracks have missing files'}`;
+    case 'unsupported': return `${count} ${one ? 'track has a file' : 'tracks have files'} Booth can’t read`;
     case 'takeover': return `${count} ${one ? 'release' : 'releases'} couldn’t be copied`;
   }
 }
@@ -123,7 +123,7 @@ export function analysisDurationLabel(files: number): string {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** "synced 16:05" today, "synced 28 Nov" before, in the viewer's time zone. */
+/** "last synced 16:05" today, "last synced 28 Nov" before, in the viewer's time zone. */
 function whenLabel(verb: string, iso: string, now: Date): string {
   const d = new Date(iso);
   const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
@@ -131,11 +131,11 @@ function whenLabel(verb: string, iso: string, now: Date): string {
 }
 
 export function syncedLabel(iso: string | null, now = new Date()): string {
-  return iso ? whenLabel('synced', iso, now) : 'not synced yet';
+  return iso ? whenLabel('last synced', iso, now) : 'not synced yet';
 }
 
 export function importedLabel(iso: string | null, now = new Date()): string {
-  return iso ? whenLabel('imported', iso, now) : 'not imported yet';
+  return iso ? whenLabel('last imported', iso, now) : 'not imported yet';
 }
 
 export function backedUpLabel(daysSince: number | null): string {

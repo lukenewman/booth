@@ -17,8 +17,8 @@
   });
   const why = $derived(
     'Booth can manage your files directly, keeping notes, stars and other metadata in the files themselves. '
-      + (players ? `${players} can then play those copies. ` : '')
-      + 'It works on its own copies, so you can move over at your own pace.',
+      + 'It works on its own copies, so you can move over at your own pace.'
+      + (players ? ' Your other music apps can then be pointed at those copies.' : ''),
   );
   const n = (x: number) => x.toLocaleString();
 </script>

@@ -105,7 +105,7 @@
     {#if status.library > 0 && (notYet > 0 || status.scope === 'library')}
       <label class="fast">
         <input type="checkbox" checked={status.scope === 'library'} disabled={busy} onchange={(e) => void save({ scope: e.currentTarget.checked ? 'library' : 'requested' })} />
-        <span>Analyze the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.</small></span>
+        <span>Analyze the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery. Once it starts, Fast mode can speed it up.</small></span>
       </label>
     {/if}
     {#if going}

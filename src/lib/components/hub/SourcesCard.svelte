@@ -9,7 +9,8 @@
   const folderName = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 </script>
 
-{#snippet connectedActions(key: HubSourceKey, which: 'local' | 'discogs', name: string)}
+{#snippet connectedActions(key: HubSourceKey, which: 'local' | 'discogs', name: string, lastSyncedAt: string | null)}
+  <span class="hub-when">{hub.syncing === which ? 'syncing…' : syncedLabel(lastSyncedAt)}</span>
   <button class="hub-btn" disabled={localBusy} onclick={() => void hub.sync(which)}>{hub.syncing === which ? 'Syncing…' : 'Sync now'}</button>
   <button class="hub-gear" aria-label="{name} settings" onclick={() => hub.open(key)}>⚙</button>
 {/snippet}
@@ -22,12 +23,12 @@
   <button class="hub-btn primary" onclick={() => hub.open('discogs')}>Reconnect</button>
 {/snippet}
 
-<HubCard tone="sources" title="Sources" why="Booth reads your music where it already lives. Nothing is moved or changed.">
+<HubCard tone="sources" title="Sources" why="Your library comes from multiple places. Connect them here to bring them into Booth.">
   {#if s}
     <ul>
       {#if s.appleMusic}
-        <HubRow mark="done" text="iTunes" when={hub.syncing === 'local' ? 'syncing…' : syncedLabel(s.localLastSyncedAt)}>
-          {#snippet action()}{@render connectedActions('apple-music', 'local', 'iTunes')}{/snippet}
+        <HubRow mark="done" text="iTunes">
+          {#snippet action()}{@render connectedActions('apple-music', 'local', 'iTunes', s.localLastSyncedAt)}{/snippet}
         </HubRow>
       {:else}
         <HubRow mark="add" dim text="iTunes" small="your songs and playlists">
@@ -37,8 +38,9 @@
 
       {#if s.rekordbox}
         <!-- Read only when you import, never by a sync (BOO-146). -->
-        <HubRow mark="done" text="rekordbox" when={importedLabel(s.rekordboxImportedAt)}>
+        <HubRow mark="done" text="rekordbox">
           {#snippet action()}
+            <span class="hub-when">{importedLabel(s.rekordboxImportedAt)}</span>
             <button class="hub-btn" onclick={() => hub.open('rekordbox')}>Import</button>
             <button class="hub-gear" aria-label="rekordbox settings" onclick={() => hub.open('rekordbox')}>⚙</button>
           {/snippet}
@@ -50,12 +52,12 @@
       {/if}
 
       {#if hub.discogsProblem}
-        <HubRow mark="needs" text="Discogs stopped accepting Booth’s key">
+        <HubRow mark="needs" text="Discogs" small="needs reconnecting">
           {#snippet action()}{@render reconnect()}{/snippet}
         </HubRow>
       {:else if s.discogs.connected}
-        <HubRow mark="done" text="Discogs" when={hub.syncing === 'discogs' ? 'syncing…' : syncedLabel(s.discogs.lastSyncedAt)}>
-          {#snippet action()}{@render connectedActions('discogs', 'discogs', 'Discogs')}{/snippet}
+        <HubRow mark="done" text="Discogs">
+          {#snippet action()}{@render connectedActions('discogs', 'discogs', 'Discogs', s.discogs.lastSyncedAt)}{/snippet}
         </HubRow>
       {:else}
         <HubRow mark="add" dim text="Discogs" small="your record collection">
@@ -64,11 +66,11 @@
       {/if}
 
       {#if s.bandcamp}
-        <HubRow mark="done" text="Bandcamp" when={hub.syncing === 'local' ? 'syncing…' : syncedLabel(s.localLastSyncedAt)}>
-          {#snippet action()}{@render connectedActions('bandcamp', 'local', 'Bandcamp')}{/snippet}
+        <HubRow mark="done" text="Bandcamp">
+          {#snippet action()}{@render connectedActions('bandcamp', 'local', 'Bandcamp', s.localLastSyncedAt)}{/snippet}
         </HubRow>
       {:else}
-        <HubRow mark="add" dim text="Bandcamp" small="purchases and downloads">
+        <HubRow mark="add" dim text="Bandcamp" small="genres and styles from your purchases">
           {#snippet action()}{@render connect('bandcamp')}{/snippet}
         </HubRow>
       {/if}
@@ -77,10 +79,9 @@
         <HubRow
           mark="done"
           text={folderName(f.path)}
-          when={hub.syncing === 'local' ? 'syncing…' : syncedLabel(s.localLastSyncedAt)}
           small={f.online === false ? 'not connected right now' : null}
         >
-          {#snippet action()}{@render connectedActions('folders', 'local', folderName(f.path))}{/snippet}
+          {#snippet action()}{@render connectedActions('folders', 'local', folderName(f.path), s.localLastSyncedAt)}{/snippet}
         </HubRow>
       {/each}
 

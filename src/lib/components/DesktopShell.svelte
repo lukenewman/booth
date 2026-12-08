@@ -211,7 +211,7 @@ import RecordingPill from './RecordingPill.svelte';
     {:else if addNeedsDiscogs}
       <!-- Search, barcode scan and adding all live in this view, so one gate covers them. -->
       <EmptyState
-        title={hub.discogsProblem ? 'Discogs stopped accepting Booth’s key. Reconnect to search for records and add them to your collection.' : 'Connect Discogs to search for records and add them to your collection.'}
+        title={hub.discogsProblem ? 'Discogs needs reconnecting. Reconnect to search for records and add them to your collection.' : 'Connect Discogs to search for records and add them to your collection.'}
         cta={hub.discogsProblem ? 'Reconnect' : 'Connect Discogs'}
         onCta={() => hub.open('discogs')}
       />

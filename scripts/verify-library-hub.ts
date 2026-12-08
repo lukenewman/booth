@@ -9,19 +9,19 @@ let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
 
 // Pure rules
-assert(attentionSentence({ kind: 'duplicate', count: 203 }) === '203 songs are in more than one place', 'duplicate sentence');
-assert(attentionSentence({ kind: 'missing', count: 1 }) === '1 track isn’t on disk', 'singular');
-assert(attentionSentence({ kind: 'missing', count: 9 }) === '9 tracks aren’t on disk', 'missing plural');
-assert(attentionSentence({ kind: 'unsupported', count: 2 }) === '2 files Booth can’t read', 'unsupported plural');
+assert(attentionSentence({ kind: 'duplicate', count: 203 }) === '203 tracks have duplicate files', 'duplicate sentence');
+assert(attentionSentence({ kind: 'missing', count: 1 }) === '1 track has a missing file', 'singular');
+assert(attentionSentence({ kind: 'missing', count: 9 }) === '9 tracks have missing files', 'missing plural');
+assert(attentionSentence({ kind: 'unsupported', count: 2 }) === '2 tracks have files Booth can’t read', 'unsupported plural');
 assert(attentionSentence({ kind: 'takeover', count: 1 }) === '1 release couldn’t be copied', 'takeover singular');
-assert(attentionSentence({ kind: 'duplicate', count: 1 }) === '1 song is in more than one place', 'duplicate singular');
+assert(attentionSentence({ kind: 'duplicate', count: 1 }) === '1 track has duplicate files', 'duplicate singular');
 assert(attentionTotal([{ kind: 'duplicate', count: 2 }, { kind: 'missing', count: 9 }]) === 11, 'badge sums rows');
 
 const none = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
 assert(filesSteps(none, false, true)[0].key === 'backup' && filesSteps(none, false, true)[0].mark === 'current', 'back up first while no backup');
 assert(filesSteps(none, true, true).every((s) => s.key !== 'backup'), 'backup step gone once one exists');
 assert(filesSteps(none, true, true)[0].key === 'manage' && filesSteps(none, true, true)[0].mark === 'current', 'manage is current with nothing managed');
-assert(filesSteps(none, true, true)[0].note === 'Not started. Your files stay where they are until you choose.', 'not started note');
+assert(filesSteps(none, true, true)[0].note === 'Start with a few releases, or pick specific ones from their pages', 'not started note');
 assert(!filesSteps(none, true, true).some((s) => /NaN|undefined/.test(s.note)), 'no NaN with 0 releases');
 const some = { releases: 1515, managed: 17, handedOver: 0, keptOriginals: 0 };
 assert(filesSteps(some, true, true)[0].note === '17 releases so far', 'manage note counts');
@@ -33,7 +33,7 @@ const open = filesSteps({ ...some, managed: 758 }, true, true).find((s) => s.key
 assert(!open.locked && open.note === 'One release at a time from its details', 'opens at half');
 assert(filesSteps({ ...some, managed: 758 }, true, true).find((s) => s.key === 'manage')!.mark === 'current', 'manage stays current while not all managed');
 assert(filesSteps(some, true, true).find((s) => s.key === 'clear')!.locked, 'clear-out always locked (BOO-165)');
-assert(filesSteps(some, true, true).find((s) => s.key === 'clear')!.note === 'Comes later', 'clear note');
+assert(filesSteps(some, true, true).find((s) => s.key === 'clear')!.note === 'After a holding period, once your backup is checked. Coming later.', 'clear note');
 assert(filesSteps(some, false, true).filter((s) => s.mark === 'current').length === 1, 'exactly one current step');
 assert(filesSteps(some, false, true).find((s) => s.key === 'manage')!.mark === 'later', 'manage waits behind backup');
 assert(handoverOpensAt({ ...none, releases: 1 }) === 1, 'one release opens at one');
@@ -64,9 +64,9 @@ assert(analysisEtaMinutes({ at: 0, done: 0 }, { at: 60_000, done: 7, total: 100 
 assert(analysisEtaMinutes({ at: 0, done: 5 }, { at: 120_000, done: 5, total: 100 }) === null, 'no progress → no ETA');
 
 const now = new Date(2026, 11, 1, 18, 30);
-assert(syncedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'synced 16:05', 'today shows the time');
-assert(syncedLabel(new Date(2026, 10, 28, 9, 0).toISOString(), now) === 'synced 28 Nov', 'earlier shows the day');
-assert(importedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'imported 16:05' && importedLabel(null, now) === 'not imported yet', 'rekordbox says when it was imported');
+assert(syncedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'last synced 16:05', 'today shows the time');
+assert(syncedLabel(new Date(2026, 10, 28, 9, 0).toISOString(), now) === 'last synced 28 Nov', 'earlier shows the day');
+assert(importedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'last imported 16:05' && importedLabel(null, now) === 'not imported yet', 'rekordbox says when it was imported');
 assert(syncedLabel(null, now) === 'not synced yet', 'never synced');
 assert(backedUpLabel(0) === 'backed up today' && backedUpLabel(1) === 'backed up yesterday' && backedUpLabel(2) === 'backed up 2 days ago', 'backup age');
 assert(backedUpLabel(null) === 'never backed up', 'never backed up');
