@@ -1,4 +1,10 @@
 import type { Database } from 'bun:sqlite';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { env } from '$lib/server/env';
+import { restoreInProgress } from '../cloudBackup/newMac';
+
+const dataDir = () => dirname(env.BOOTH_DB_PATH ?? join(homedir(), '.booth', 'booth.db'));
 import { ulid } from 'ulid';
 import { runMigrations } from '../db/migrate';
 import { withLibraryLock } from './lock';
@@ -108,7 +114,16 @@ const inFlight = (g.__boothSyncInFlight ??= new Map<string, Promise<SyncRunRow>>
  * start runs independently, and connecting the Music library set off two at
  * once (the setup screen's import, plus the boot sync the path newly allowed).
  */
+export class SyncPausedError extends Error {
+  constructor() {
+    super('Restoring from Booth Cloud; syncing resumes when it’s done.');
+    this.name = 'SyncPausedError';
+  }
+}
+
 export function runSync(db: Database, sourceId: string): Promise<SyncRunRow> {
+  // While a new-Mac restore brings files back, a sync would find them all gone (BOO-126).
+  if (restoreInProgress(dataDir())) return Promise.reject(new SyncPausedError());
   const running = inFlight.get(sourceId);
   if (running) return running;
   // A local sync and a takeover's switch take turns (see library/lock.ts).

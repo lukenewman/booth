@@ -31,6 +31,12 @@ import { writeTags } from '../src/lib/server/library/tag_writer';
 import { buildLocalResult } from '../src/lib/server/sources/local/localResult';
 import { releaseIdForTags } from '../src/lib/server/sources/local/sync';
 import { startTestCloud, type TestCloud } from './cloud-backup-fixture';
+import { applyPendingSwap, pendingPath } from '../src/lib/server/db/pendingSwap';
+import { recoverOnThisMac } from '../src/lib/server/cloudBackup/detached';
+import { keyAccount, memoryKeyStore } from '../src/lib/server/cloudBackup/keystore';
+import { mapPlaces, prepareRestore, readRestoreState, restoreExtras, stagePendingSwap, stagingPath } from '../src/lib/server/cloudBackup/newMac';
+import { newMacFileIds } from '../src/lib/server/cloudBackup/newMacLive';
+import { enableCloudBackup } from '../src/lib/server/cloudBackup/setup';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -218,6 +224,133 @@ const partsLeft = (dir: string): string[] => readdirSync(dir, { withFileTypes: t
     release();
     while (isBackupRunning()) await Bun.sleep(20);
     assert(done !== null && (done as { restored: number }).restored === 1 && back('tone-c.mp3'), `the runner restored the missing file: ${JSON.stringify(done)}`);
+  } finally {
+    tc.stop();
+  }
+}
+
+// --- behaviour 5: a whole library onto a new Mac --------------------------------------------------
+{
+  const tc = await startTestCloud();
+  try {
+    // The old Mac: a file database, stars, notes, a playlist, analysis, a cover and a waveform.
+    const oldRoot = join(tmp, 'old-mac');
+    const { lib, f, files } = await buildFixture(oldRoot);
+    const oldDbPath = join(oldRoot, 'booth.db');
+    const db = new Database(oldDbPath);
+    db.exec('PRAGMA foreign_keys = ON');
+    runMigrations(db);
+    await syncLibrary(db, f, files);
+    const tracks = db.prepare(`SELECT id FROM track ORDER BY id`).all() as { id: string }[];
+    db.prepare(`UPDATE track SET starred_at = '2026-01-02T03:04:05Z', note = 'warm-up' WHERE id = ?`).run(tracks[0].id);
+    db.prepare(`UPDATE track SET note = 'closer' WHERE id = ?`).run(tracks[1].id);
+    db.prepare(`INSERT INTO playlist (id, name) VALUES ('pl1', 'Sunday')`).run();
+    db.prepare(`INSERT INTO playlist_section (id, playlist_id, name, position, is_unsorted) VALUES ('sec1', 'pl1', '', 0, 1)`).run();
+    tracks.slice(0, 3).forEach((t, i) => db.prepare(`INSERT INTO playlist_track (id, playlist_id, section_id, track_id, position) VALUES (?, 'pl1', 'sec1', ?, ?)`).run(`pt${i}`, t.id, i));
+    const fid = (n: string) => (db.prepare(`SELECT id FROM audio_file WHERE path = ?`).get(f(n)) as { id: string }).id;
+    for (const n of files) {
+      const st = statSync(f(n));
+      db.prepare(`INSERT INTO file_analysis (file_id, version, status, file_size, file_mtime_ms) VALUES (?, 1, 'ok', ?, ?)`).run(fid(n), st.size, Math.round(st.mtimeMs));
+    }
+    const bdeps = backupDeps(tc, db, oldRoot, lib);
+    bdeps.places = [{ name: 'Booth', path: lib }];
+    writeFileSync(join(oldRoot, 'artwork', 'cover-1.jpg'), Uint8Array.from({ length: 3000 }, (_, i) => (i * 7) & 255));
+    mkdirSync(join(oldRoot, 'analysis', 'ab'), { recursive: true });
+    writeFileSync(join(oldRoot, 'analysis', 'ab', 'wave.bin'), Uint8Array.from({ length: 5000 }, (_, i) => (i * 11) & 255));
+    writeFileSync(bdeps.logs.annotations, '{"kind":"star"}\n');
+
+    // Backup on, through the real setup (codes made on the Mac), then a backup run.
+    const oldKs = memoryKeyStore();
+    const on = await enableCloudBackup(db, { client: bdeps.client, keystore: oldKs, account: keyAccount(tc.url, oldRoot), cloudUrl: tc.url });
+    assert(on.ok && on.codes, 'backup on');
+    bdeps.keys = deriveKeys((await oldKs.get(keyAccount(tc.url, oldRoot)))!);
+    const destId = (db.prepare(`SELECT id FROM backup_destination WHERE kind = 'cloud'`).get() as { id: string }).id;
+    const b = await runCloudBackup(db, bdeps, { destinationId: destId });
+    assert(b.state === 'done' && b.failed.length === 0, `old Mac backed up: ${b.error ?? ''}`);
+    const dump = (d: Database, sql: string) => JSON.stringify(d.prepare(sql).all());
+    const facts = (d: Database) => [
+      dump(d, `SELECT id, title, starred_at, note FROM track ORDER BY id`),
+      dump(d, `SELECT id, title FROM release ORDER BY id`),
+      dump(d, `SELECT id, playlist_id, section_id, track_id, position FROM playlist_track ORDER BY id`),
+    ].join('\n');
+    const oldFacts = facts(db);
+    const oldFiles = Object.fromEntries((db.prepare(`SELECT id, path FROM audio_file`).all() as { id: string; path: string }[]).map((r) => [r.id, { sha: sha256File(r.path), mtime: Math.floor(statSync(r.path).mtimeMs), rel: r.path.slice(lib.length + 1) }]));
+
+    // The new Mac: the key through a recovery code, an empty library.
+    const newRoot = join(tmp, 'new-mac');
+    mkdirSync(newRoot, { recursive: true });
+    const newKs = memoryKeyStore();
+    let saved: Record<string, string> = {};
+    const rec = await recoverOnThisMac({ url: tc.url, code: on.codes![0], deviceName: 'New Mac', keystore: newKs, dataDir: newRoot, fetch: tc.fetch, save: (x) => { saved = { ...saved, ...x }; } });
+    assert(rec.ok, 'recovered on the new Mac');
+    const keysNew = deriveKeys((await newKs.get(keyAccount(tc.url, newRoot)))!);
+    const detached = createBackupClient({ url: tc.url, token: saved.BOOTH_CLOUD_TOKEN, fetch: tc.fetch });
+    const newDbPath = join(newRoot, 'booth.db');
+    { const e = new Database(newDbPath); runMigrations(e); e.close(); }
+
+    // What the cloud holds, to prove a restore that's never confirmed changes none of it.
+    const cloudState = () => {
+      const c = new Database(join(tc.dataDir, 'cloud.db'), { readonly: true });
+      try {
+        return [dump(c, `SELECT * FROM backup_object ORDER BY name`), dump(c, `SELECT * FROM recovery_code ORDER BY code_hash`),
+          dump(c, `SELECT COUNT(*) AS n FROM edit_log`), dump(c, `SELECT * FROM state ORDER BY key`), [...tc.fake.objects.keys()].sort().join(',')].join('\n');
+      } finally { c.close(); }
+    };
+    const cloudBefore = cloudState();
+
+    const dir = join(newRoot, 'restore');
+    const newest = (await detached.snapshots())[0].name;
+    const prep = await prepareRestore({ client: detached, keys: keysNew, dir }, newest);
+    assert(prep.tracks === tracks.length && prep.playlists === 1 && prep.places.length === 1 && prep.places[0].name === 'Booth' && prep.places[0].oldPath === lib && prep.places[0].files === files.length,
+      `snapshot summary: ${JSON.stringify(prep)}`);
+    assert(readRestoreState(dir)?.phase === 'prepared' && existsSync(join(dir, 'annotations.log')), 'prepared, with its logs');
+    let refused = '';
+    try { mapPlaces(stagingPath(dir), { Booth: 'relative/path' }); } catch (e) { refused = String(e); }
+    assert(refused, 'a relative target is refused');
+    const { settings } = mapPlaces(stagingPath(dir), { Booth: join(newRoot, 'Booth') });
+    assert(settings.BOOTH_LIBRARY_PATH === join(newRoot, 'Booth'), 'Booth’s folder moves with its place');
+    stagePendingSwap(stagingPath(dir), newDbPath);
+    assert(applyPendingSwap(newDbPath) === 'swapped' && !existsSync(pendingPath(newDbPath)), 'swapped in at start');
+
+    const ndb = new Database(newDbPath);
+    ndb.exec('PRAGMA foreign_keys = ON');
+    runMigrations(ndb);
+    const roots = { artwork: join(newRoot, 'artwork'), analysis: join(newRoot, 'analysis') };
+    const x = await restoreExtras(ndb, { client: detached, keys: keysNew, roots });
+    assert(x.restored === 2 && x.failed === 0, `Booth-made files back: ${JSON.stringify(x)}`);
+    assert(sha256File(join(roots.artwork, 'cover-1.jpg')) === sha256File(join(oldRoot, 'artwork', 'cover-1.jpg'))
+      && sha256File(join(roots.analysis, 'ab', 'wave.bin')) === sha256File(join(oldRoot, 'analysis', 'ab', 'wave.bin')), 'cover and waveform byte-identical');
+    const ids = newMacFileIds(ndb);
+    assert(ids.length === files.length, `every file to restore: ${ids.length}`);
+    const r = await restoreFiles(ndb, restoreDeps(detached, { keys: keysNew }), { kind: 'new_mac', fileIds: ids });
+    assert(r.state === 'done' && r.failed.length === 0 && r.restored === files.length, `every file restored: ${JSON.stringify(r)}`);
+
+    assert(facts(ndb) === oldFacts, 'the same library: tracks, stars, notes, releases, playlist entries');
+    for (const row of ndb.prepare(`SELECT id, path, present FROM audio_file`).all() as { id: string; path: string; present: number }[]) {
+      const o = oldFiles[row.id];
+      assert(row.path === join(newRoot, 'Booth', o.rel) && row.present === 1, `${o.rel} under the new folder, present`);
+      assert(sha256File(row.path) === o.sha && Math.floor(statSync(row.path).mtimeMs) === o.mtime, `${o.rel} byte-identical with its modified time`);
+      const a = ndb.prepare(`SELECT file_size, file_mtime_ms FROM file_analysis WHERE file_id = ?`).get(row.id) as { file_size: number; file_mtime_ms: number };
+      const st = statSync(row.path);
+      assert(a.file_size === st.size && a.file_mtime_ms === Math.round(st.mtimeMs), `${o.rel} needs no analysis`);
+      const fl = ndb.prepare(`SELECT size, mtime_ms FROM audio_file WHERE id = ?`).get(row.id) as { size: number; mtime_ms: number };
+      assert(fl.size === st.size && fl.mtime_ms === Math.floor(st.mtimeMs), `${o.rel} unchanged to the file list`);
+    }
+    assert(cloudState() === cloudBefore, 'the cloud is exactly as before: objects, clocks, codes, edit log, state');
+
+    // A restored library waiting while this Mac has one: refused, nothing touched.
+    stagePendingSwap(stagingPath(dir), join(newRoot, 'empty.db'));
+    copyFileSync(pendingPath(join(newRoot, 'empty.db')), pendingPath(newDbPath));
+    const tracksNow = (ndb.prepare(`SELECT COUNT(*) AS n FROM track`).get() as { n: number }).n;
+    ndb.close();
+    assert(applyPendingSwap(newDbPath) === 'refused' && existsSync(pendingPath(newDbPath)), 'a swap over a library is refused');
+    const again = new Database(newDbPath, { readonly: true });
+    assert((again.prepare(`SELECT COUNT(*) AS n FROM track`).get() as { n: number }).n === tracksNow, 'and the library is untouched');
+    again.close();
+    let threw = false;
+    try { stagePendingSwap(stagingPath(dir), newDbPath); } catch { threw = true; }
+    assert(threw, 'staging a swap over a library is refused');
+    db.close();
   } finally {
     tc.stop();
   }

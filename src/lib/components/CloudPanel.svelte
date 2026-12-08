@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import { agoText, countdownText, syncProblem } from '$lib/cloudPanel';
   import RecoveryCodes from './RecoveryCodes.svelte';
+  import RestoreFlow from './RestoreFlow.svelte';
 
   interface Status {
     configured: boolean;
@@ -139,6 +140,7 @@
     await loadDevices();
   }
 
+  let restoring = $state(false);
   let claiming = $state(false);
   let claimProblem = $state<string | null>(null);
   /** "This is my Mac now": the other Mac is signed out, new recovery codes are shown once, syncing starts. */
@@ -192,6 +194,11 @@
       <button class="button secondary" type="submit" disabled={!address.trim() || !secret || busy}>{busy ? 'Connecting…' : 'Connect'}</button>
     </form>
     {#if problem}<p class="problem">{problem}</p>{/if}
+    {#if restoring}
+      <RestoreFlow onConnected={() => void refresh()} />
+    {:else}
+      <div class="row"><button class="link" onclick={() => (restoring = true)}>Restore your library from Booth Cloud</button></div>
+    {/if}
   {:else if status?.configured}
     {#if disconnecting}
       <div class="row confirm">This Mac stops syncing with Booth Cloud. Edits waiting to send stay here for the next connection; phones keep what they last saw.
@@ -206,6 +213,7 @@
         <span class="muted inline">Your other Mac will be signed out of Booth Cloud.</span>
       </div>
       {#if claimProblem}<p class="problem">{claimProblem}</p>{/if}
+      <RestoreFlow connected />
     {:else}
     <div class="muted" data-testid="cloud-sync">
       {status.lastOkAt ? `Last synced ${agoText(status.lastOkAt, now)}.` : 'Not synced yet.'}

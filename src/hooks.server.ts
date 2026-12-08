@@ -14,6 +14,7 @@ import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
 import { cloudConfig } from '$lib/server/cloud/config';
 import { startCloudSyncOnce } from '$lib/server/cloud/live';
+import { carryOnNewMacRestore } from '$lib/server/cloudBackup/newMacLive';
 import { setAnalysisScope, setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
 import { deckPriorityFiles } from '$lib/server/deck/priority';
 import { stickPriorityFiles } from '$lib/server/stick/sticks';
@@ -146,6 +147,7 @@ function snapshotOnBoot() {
 // pull the whole Discogs collection back into the pruned copy.
 const syncDisabled = env.BOOTH_NO_SYNC === '1';
 let analysisStarted = false;
+let restoreCarriedOn = false;
 
 export const handle: Handle = async ({ event, resolve }) => {
   // Prerendering the cloud build's fallback page lands here; just render it.
@@ -171,6 +173,11 @@ export const handle: Handle = async ({ event, resolve }) => {
     // On request unless the whole library is switched on (BOO-181); read here, after the settings file.
     setAnalysisScope(env.BOOTH_ANALYSIS_SCOPE === 'library' ? 'library' : 'requested');
     startAnalysisQueue(getDb());
+  }
+  // A new-Mac restore from Booth Cloud carries on bringing files back once the restored library is open.
+  if (!restoreCarriedOn) {
+    restoreCarriedOn = true;
+    try { carryOnNewMacRestore(getDb()); } catch (e) { console.warn('[restore] could not carry on:', e); }
   }
   // With a Booth Cloud configured, keep it in step. Nothing at all runs without one.
   if (cloudConfig()) startCloudSyncOnce();

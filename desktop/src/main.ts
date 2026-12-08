@@ -97,6 +97,12 @@ let pendingUpdate: { version: string } | null = null;
 		});
 		return path || null;
 	},
+	relaunch: () => {
+		// Open this app again a moment after it has quit (one copy runs at a time).
+		const app = join(PATHS.RESOURCES_FOLDER, "..", "..");
+		Bun.spawn(["/bin/sh", "-c", `sleep 1; /usr/bin/open "$0"`, app], { stdio: ["ignore", "ignore", "ignore"] }).unref();
+		Utils.quit();
+	},
 };
 
 await import(join(boothDir, "build", "index.js"));

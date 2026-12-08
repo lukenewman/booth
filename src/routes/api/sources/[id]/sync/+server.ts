@@ -1,7 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getSource } from '$lib/server/sources/registry';
-import { artworkSettled, runSync } from '$lib/server/library/sync_run';
+import { artworkSettled, runSync, SyncPausedError } from '$lib/server/library/sync_run';
 import { getDb } from '$lib/server/db';
 import { NotImplementedError } from '$lib/server/sources/types';
 import { DiscogsError } from '$lib/server/sources/discogs/api';
@@ -14,6 +14,7 @@ export const POST: RequestHandler = async ({ params }) => {
     await artworkSettled(5_000);
     return json({ source: source.id, ...(run.summary ?? {}) });
   } catch (e) {
+    if (e instanceof SyncPausedError) return json({ error: e.message }, { status: 409 });
     if (e instanceof NotImplementedError) {
       throw error(501, e.message);
     }

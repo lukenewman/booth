@@ -23,6 +23,8 @@ declare global {
 				titlebarDoubleClick(): void;
 				/** The native Open dialog, starting in the Music folder; null if cancelled. */
 				chooseMusicLibrary(): Promise<string | null>;
+				/** Quit and open Booth again (finishing a restore from Booth Cloud). */
+				relaunch?(): void;
 		  }
 		| undefined;
 }

@@ -139,13 +139,14 @@ export function maybeCloudBackup(
 /**
  * Restore from Booth Cloud in the background, in the same one-at-a-time slot
  * as backups (a backup and a restore never run together; Stop stops either).
- * `fileIds` defaults to every missing file the cloud holds. False when
+ * `fileIds` defaults to every missing file the cloud holds; `before` runs first
+ * (a new-Mac restore brings Booth-made files back there). False when
  * something is already running. `onDone` sees the result (a new-Mac restore
  * marks itself finished there).
  */
 export function startRestore(
   db: Database,
-  opts: { kind: 'missing' | 'new_mac'; fileIds?: string[]; onDone?: (r: RestoreResult) => void },
+  opts: { kind: 'missing' | 'new_mac'; fileIds?: () => string[]; before?: (deps: RestoreDeps) => Promise<void>; onDone?: (r: RestoreResult) => void },
   deps: { restoreDeps?: () => Promise<RestoreDeps | 'needs_code' | 'offline'> } = {},
 ): boolean {
   recoverOnce(db);
@@ -159,7 +160,8 @@ export function startRestore(
       console.log(`[restore] not started: ${error}`);
       return { ...empty, error };
     }
-    const r = await restoreFiles(db, rdeps, { kind: opts.kind, fileIds: opts.fileIds ?? missingInCloud(db).fileIds, shouldStop: () => state.stopRequested });
+    await opts.before?.(rdeps);
+    const r = await restoreFiles(db, rdeps, { kind: opts.kind, fileIds: opts.fileIds?.() ?? missingInCloud(db).fileIds, shouldStop: () => state.stopRequested });
     console.log(`[restore] ${opts.kind} ${r.state}: ${r.restored} restored, ${r.skipped} already there, ${r.failed.length} failed${r.error ? ` — ${r.error}` : ''}`);
     opts.onDone?.(r);
     return { ...empty, state: r.state, filesCopied: r.restored, filesSkipped: r.skipped, bytesCopied: r.bytes, failed: r.failed.map((f) => ({ path: f.path, error: f.error })), error: r.error };
