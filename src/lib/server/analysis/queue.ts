@@ -27,6 +27,8 @@ export interface QueueStatus {
 	done: number;
 	running: number;
 	mode: 'normal' | 'fast';
+	/** Workers fast mode would run right now (1 on battery unless allowed): the card's fast-mode estimate. */
+	fastWorkers: number;
 	/** 'requested': what was asked for, sticks, the deck, and files already analysed. 'library': everything. */
 	scope: AnalysisScope;
 	onBattery: boolean;
@@ -170,7 +172,11 @@ interface Worker {
 const workers: Worker[] = [];
 
 export function workerTarget(): number {
-	if (mode === 'normal' || (environment.onBattery && !batteryOverride)) return 1;
+	return mode === 'normal' ? 1 : fastWorkerTarget();
+}
+
+function fastWorkerTarget(): number {
+	if (environment.onBattery && !batteryOverride) return 1;
 	// Each worker holds 4.5–5 GB while it runs (measured 2026-11-25); leave 4 GB for everything else.
 	const byMemory = Math.floor((environment.memGb - 4) / 5);
 	return Math.max(1, Math.min(environment.cores - 2, byMemory));
@@ -188,6 +194,7 @@ export function analysisStatus(): QueueStatus {
 		done,
 		running: workers.filter((w) => !w.exited).length,
 		mode,
+		fastWorkers: fastWorkerTarget(),
 		scope,
 		onBattery: environment.onBattery,
 		batteryOverride,

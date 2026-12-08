@@ -63,12 +63,12 @@ export function filesSteps(f: FilesState, hasBackup: boolean, hasPlayer: boolean
   const opensAt = handoverOpensAt(f);
   const allManaged = f.releases > 0 && f.managed >= f.releases;
   const draft: (Omit<FilesStep, 'mark'> & { done: boolean })[] = [];
-  if (!hasBackup) draft.push({ key: 'backup', locked: false, done: false, note: 'Before Booth copies anything' });
+  if (!hasBackup) draft.push({ key: 'backup', locked: false, done: false, note: 'Before Booth manages anything' });
   draft.push({
     key: 'manage',
     locked: false,
     done: allManaged,
-    note: f.managed === 0 ? 'Start with a few releases, or pick specific ones from their pages' : `${f.managed} ${f.managed === 1 ? 'release' : 'releases'} so far`,
+    note: f.managed === 0 ? 'Start with a few releases, or pick specific ones from their pages' : `${f.managed.toLocaleString()} of ${f.releases.toLocaleString()} ${f.releases === 1 ? 'release' : 'releases'} so far`,
   });
   const handoverLocked = f.managed < opensAt;
   if (hasPlayer) draft.push({
@@ -139,7 +139,7 @@ export function importedLabel(iso: string | null, now = new Date()): string {
 }
 
 export function backedUpLabel(daysSince: number | null): string {
-  if (daysSince === null) return 'never backed up';
+  if (daysSince === null) return 'not backed up yet';
   if (daysSince <= 0) return 'backed up today';
   if (daysSince === 1) return 'backed up yesterday';
   return `backed up ${daysSince} days ago`;

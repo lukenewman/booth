@@ -24,7 +24,7 @@ assert(filesSteps(none, true, true)[0].key === 'manage' && filesSteps(none, true
 assert(filesSteps(none, true, true)[0].note === 'Start with a few releases, or pick specific ones from their pages', 'not started note');
 assert(!filesSteps(none, true, true).some((s) => /NaN|undefined/.test(s.note)), 'no NaN with 0 releases');
 const some = { releases: 1515, managed: 17, handedOver: 0, keptOriginals: 0 };
-assert(filesSteps(some, true, true)[0].note === '17 releases so far', 'manage note counts');
+assert(filesSteps(some, true, true)[0].note === '17 of 1,515 releases so far', 'manage note counts');
 assert(handoverOpensAt(some) === 758, 'half, rounded up');
 const ho = filesSteps(some, true, true).find((s) => s.key === 'handover')!;
 assert(ho.locked && ho.note === 'Opens once Booth manages half your library (17 of 758 so far)', 'hand-over greyed with count');
@@ -69,7 +69,7 @@ assert(syncedLabel(new Date(2026, 10, 28, 9, 0).toISOString(), now) === 'last sy
 assert(importedLabel(new Date(2026, 11, 1, 16, 5).toISOString(), now) === 'last imported 16:05' && importedLabel(null, now) === 'not imported yet', 'rekordbox says when it was imported');
 assert(syncedLabel(null, now) === 'not synced yet', 'never synced');
 assert(backedUpLabel(0) === 'backed up today' && backedUpLabel(1) === 'backed up yesterday' && backedUpLabel(2) === 'backed up 2 days ago', 'backup age');
-assert(backedUpLabel(null) === 'never backed up', 'never backed up');
+assert(backedUpLabel(null) === 'not backed up yet', 'not backed up yet');
 
 // Server summary on the fixture
 const db = new Database(':memory:');

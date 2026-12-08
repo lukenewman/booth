@@ -16,6 +16,7 @@
     small = null,
     dim = false,
     highlight = false,
+    progress = null,
     onClick,
     action,
   }: {
@@ -26,6 +27,8 @@
     small?: string | null;
     dim?: boolean;
     highlight?: boolean;
+    /** A thin bar under the text (Your files' managed releases). */
+    progress?: { value: number; max: number } | null;
     /** Makes the whole row a link. */
     onClick?: () => void;
     action?: Snippet;
@@ -37,6 +40,11 @@
   <span class="t">
     <span class="sentence">{text}{#if when}<span class="when">{when}</span>{/if}</span>
     {#if small}<small>{small}</small>{/if}
+    {#if progress}
+      <span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={progress.max} aria-valuenow={progress.value}>
+        <i style:width="{Math.min(100, (progress.value / Math.max(1, progress.max)) * 100)}%"></i>
+      </span>
+    {/if}
   </span>
 {/snippet}
 
@@ -83,6 +91,8 @@
   .mark.later, .mark.add { color: var(--text-subtle); }
   .t { flex: 1; min-width: 0; }
   .t small { display: block; color: var(--text-subtle); font-size: 12px; }
+  .bar { display: block; height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
   .when { color: var(--text-subtle); font-size: 12px; margin-left: 6px; }
   .row.dim .sentence { color: var(--text-muted); }
   .row.current {

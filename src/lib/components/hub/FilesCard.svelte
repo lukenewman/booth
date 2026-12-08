@@ -20,7 +20,6 @@
       + 'It works on its own copies, so you can move over at your own pace.'
       + (players ? ' Your other music apps can then be pointed at those copies.' : ''),
   );
-  const n = (x: number) => x.toLocaleString();
 </script>
 
 <HubCard
@@ -29,12 +28,6 @@
   {why}
 >
   {#if files}
-    {#if files.releases > 0}
-      <p class="lead">Booth manages {n(files.managed)} of your {n(files.releases)} {files.releases === 1 ? 'release' : 'releases'}</p>
-      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={files.releases} aria-valuenow={files.managed}>
-        <i style:width="{Math.min(100, (files.managed / files.releases) * 100)}%"></i>
-      </div>
-    {/if}
     <ul>
       {#each steps as s (s.key)}
         <HubRow
@@ -43,6 +36,7 @@
           small={s.note}
           dim={s.locked}
           highlight={s.mark === 'current'}
+          progress={s.key === 'manage' && files.managed > 0 ? { value: files.managed, max: files.releases } : null}
         >
           {#snippet action()}
             {#if s.key === 'backup'}
@@ -59,7 +53,4 @@
 
 <style>
   ul { margin: 0; padding: 0; }
-  .lead { color: var(--text-muted); margin: 4px 0 8px; font-size: 13.5px; }
-  .bar { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin: 2px 0 8px; }
-  .bar i { display: block; height: 100%; background: var(--accent); }
 </style>

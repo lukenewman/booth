@@ -8,6 +8,7 @@ export interface AnalysisStatus {
   done: number;
   running: number;
   mode: 'normal' | 'fast';
+  fastWorkers: number;
   scope: 'requested' | 'library';
   gridsSupported: boolean;
   model: 'ready' | 'downloading' | 'unavailable';
@@ -76,7 +77,7 @@ function backup(dests: DestinationStatus[]): BackupStatus {
 }
 
 function analysis(a: Partial<AnalysisStatus>): AnalysisStatus {
-  return { total: 0, done: 0, running: 0, mode: 'normal', scope: 'requested', gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, ...a };
+  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, scope: 'requested', gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, ...a };
 }
 
 const noFiles = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
@@ -195,14 +196,26 @@ export const HUB_STATES: HubState[] = [
   {
     id: 'mac-without-grids',
     title: 'A Mac that can’t do beat grids',
-    shows: 'Analysis warnings: the grid model failed and this Mac can’t run it. Whole-library analysis paused between syncs.',
+    shows: 'An Intel Mac: waveforms and BPM only. Whole-library analysis paused between syncs.',
     summary: {
       sources: sources({ appleMusic: true, localLastSyncedAt: today }),
       attention: [],
       files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 0 })]),
-    analysis: analysis({ library: 12400, analysed: 5000, scope: 'library', gridsSupported: false, model: 'unavailable', modelError: 'download failed' }),
+    analysis: analysis({ library: 12400, analysed: 5000, scope: 'library', gridsSupported: false, model: 'unavailable' }),
+  },
+  {
+    id: 'grid-model-failed',
+    title: 'Beat grids couldn’t be set up',
+    shows: 'An Apple silicon Mac where the beat-grid model didn’t download: analysis runs without grids for now.',
+    summary: {
+      sources: sources({ appleMusic: true, localLastSyncedAt: today }),
+      attention: [],
+      files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
+    },
+    backup: backup([dest('/Volumes/Backup Drive', { days: 0 })]),
+    analysis: analysis({ library: 12400, analysed: 5000, total: 7400, done: 0, running: 1, scope: 'library', model: 'unavailable', modelError: 'download failed' }),
   },
   {
     id: 'all-singular',

@@ -10,6 +10,7 @@
     done: number;
     running: number;
     mode: 'normal' | 'fast';
+    fastWorkers: number;
     scope: 'requested' | 'library';
     gridsSupported: boolean;
     model: 'ready' | 'downloading' | 'unavailable';
@@ -90,11 +91,10 @@
           small="Analyze a track, release or playlist from its page. Tracks headed to a stick are analyzed on their own."
         />
       {/if}
-      {#if status.model === 'unavailable' && status.modelError}
-        <HubRow mark="needs" text="Beat grids aren’t available on this Mac yet" />
-      {/if}
       {#if !status.gridsSupported}
-        <HubRow mark="needs" text="This Mac gets waveforms and BPM, not beat grids" />
+        <HubRow mark="needs" text="Beat grids need a Mac with Apple silicon" small="This Mac gets waveforms and BPM." />
+      {:else if status.model === 'unavailable' && status.modelError}
+        <HubRow mark="needs" text="Beat grids couldn’t be set up" small="Booth couldn’t download what it needs for them. It tries again next time it opens and adds grids then; until then, files get waveforms and BPM." />
       {/if}
     </ul>
     {#if going}
@@ -105,13 +105,13 @@
     {#if status.library > 0 && (notYet > 0 || status.scope === 'library')}
       <label class="fast">
         <input type="checkbox" checked={status.scope === 'library'} disabled={busy} onchange={(e) => void save({ scope: e.currentTarget.checked ? 'library' : 'requested' })} />
-        <span>Analyze the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery. Once it starts, Fast mode can speed it up.</small></span>
+        <span>Analyze the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.{going ? '' : ' Once it starts, you can speed it up.'}</small></span>
       </label>
     {/if}
     {#if going}
       <label class="fast">
         <input type="checkbox" checked={status.mode === 'fast'} disabled={busy} onchange={(e) => void save({ mode: e.currentTarget.checked ? 'fast' : 'normal' })} />
-        <span>Fast mode <small>Uses more power: fans may spin up and the battery drains faster.</small></span>
+        <span>Analyze faster <small>{status.mode === 'normal' && status.fastWorkers > 1 ? `Done in ${analysisDurationLabel(Math.ceil((status.total - status.done) / status.fastWorkers))} with it on. ` : ''}Uses more power: fans may spin up and the battery drains faster.</small></span>
       </label>
     {/if}
   {/if}
