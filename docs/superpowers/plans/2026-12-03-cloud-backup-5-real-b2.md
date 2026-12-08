@@ -99,12 +99,12 @@ git commit -m "feat(cloud-backup): a monthly download allowance so repeated rest
 
 ### Task 4: A sample run on the sandbox
 
-- [ ] **Step 1:** `bun scripts/sandbox.ts reset fixture`, build and open the sandbox, connect it to a **second, throwaway cloud** (`bun scripts/cloud-dev.ts` with the B2 variables of a second bucket made the same way as the real one), not Luke's deployed cloud, so the sandbox's test can't touch his phone's copy or his backup.
-- [ ] **Step 2:** Turn backup on, back up, retag two tracks in the sandbox, back up again. Record: objects by kind, bytes up on each run (the second must be tag objects only), time taken.
-- [ ] **Step 3:** Stop a run mid-file, quit the sandbox, reopen, back up: no finished file re-uploaded (bytes up equals the remainder).
-- [ ] **Step 4:** Restore missing files: delete two fixture files, "get them back", check they play. Verify backup: "Check everything" passes.
-- [ ] **Step 5:** Set one object's clock back by editing the throwaway cloud's `cloud.db` (`unused_since` to 91 days ago), run housekeeping, see the object gone from the bucket and, after a day, from its hidden versions.
-- [ ] **Step 6:** Write the counts and times into `docs/CONTEXT.md` under the cloud backup section; commit:
+- [x] **Step 1:** `bun scripts/sandbox.ts reset fixture`, build and open the sandbox, connect it to a **second, throwaway cloud** (`bun scripts/cloud-dev.ts` with the B2 variables of a second bucket made the same way as the real one), not Luke's deployed cloud, so the sandbox's test can't touch his phone's copy or his backup.
+- [x] **Step 2:** Turn backup on, back up, retag two tracks in the sandbox, back up again. Record: objects by kind, bytes up on each run (the second must be tag objects only), time taken.
+- [x] **Step 3:** Stop a run mid-file, quit the sandbox, reopen, back up: no finished file re-uploaded (bytes up equals the remainder).
+- [x] **Step 4:** Restore missing files: delete two fixture files, "get them back", check they play. Verify backup: "Check everything" passes.
+- [x] **Step 5:** Set one object's clock back by editing the throwaway cloud's `cloud.db` (`unused_since` to 91 days ago), run housekeeping, see the object gone from the bucket and, after a day, from its hidden versions.
+- [x] **Step 6:** Write the counts and times into `docs/CONTEXT.md` under the cloud backup section; commit:
 
 ```bash
 git add docs/CONTEXT.md
