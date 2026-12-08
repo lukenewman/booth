@@ -62,13 +62,13 @@
         Downloading the analysis model…{#if status.modelProgress?.total} {mb(status.modelProgress.bytes)} MB of {mb(status.modelProgress.total)} MB{/if}
       </div>
     {:else if status.library === 0}
-      <div class="line muted">No audio files to analyse yet.</div>
+      <div class="line muted">No audio files to analyze yet.</div>
     {:else if status.analysed >= status.library}
-      <div class="line">All {n(status.library)} tracks analysed</div>
+      <div class="line">All {n(status.library)} tracks analyzed</div>
     {:else if status.running > 0 && status.done < status.total}
-      <div class="line">Analysing {n(status.done)} of {n(status.total)} files<span class="muted"> · {n(status.analysed)} of {n(status.library)} analysed in all</span></div>
+      <div class="line">Analyzing {n(status.done)} of {n(status.total)} files<span class="muted"> · {n(status.analysed)} of {n(status.library)} analyzed in all</span></div>
     {:else}
-      <div class="line">Analysed {n(status.analysed)} of {n(status.library)} tracks</div>
+      <div class="line">Analyzed {n(status.analysed)} of {n(status.library)} tracks</div>
     {/if}
     {#if status.library > 0}
       <label class="check">
@@ -77,7 +77,7 @@
         Analyse the whole library
       </label>
       <p class="note">
-        {#if status.scope === 'library'}Every track gets analysed in the background, new ones after each sync.{:else}Off: Booth analyses the tracks, releases and playlists you ask for, and anything headed to a stick.{/if}
+        {#if status.scope === 'library'}Every track gets analyzed in the background, new ones after each sync.{:else}Off: Booth analyzes the tracks, releases and playlists you ask for, and anything headed to a stick.{/if}
         {#if status.library > status.analysed} {n(status.library - status.analysed)} files left would take {analysisDurationLabel(status.library - status.analysed)} and use battery.{/if}
       </p>
     {/if}

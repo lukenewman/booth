@@ -76,18 +76,18 @@
   {:else}
     <ul>
       {#if status.library === 0}
-        <HubRow mark="later" text="Nothing to analyse yet" />
+        <HubRow mark="later" text="Nothing to analyze yet" />
       {:else if going}
-        <HubRow mark="current" text="Analysing {n(status.done)} of {n(status.total)} files{eta !== null ? ` · about ${eta} ${eta === 1 ? 'minute' : 'minutes'} left` : ''}" />
+        <HubRow mark="current" text="Analyzing {n(status.done)} of {n(status.total)} files{eta !== null ? ` · about ${eta} ${eta === 1 ? 'minute' : 'minutes'} left` : ''}" />
       {:else if notYet === 0}
-        <HubRow mark="done" text="All {n(status.library)} files analysed" />
+        <HubRow mark="done" text="All {n(status.library)} files analyzed" />
       {:else if status.scope === 'library'}
-        <HubRow mark="later" text="Analysed {n(status.analysed)} of {n(status.library)} files" small="Carries on after the next sync" />
+        <HubRow mark="later" text="Analyzed {n(status.analysed)} of {n(status.library)} files" small="Carries on after the next sync" />
       {:else}
         <HubRow
           mark={status.analysed > 0 ? 'done' : 'later'}
-          text={status.analysed > 0 ? `${n(status.analysed)} of ${n(status.library)} files analysed` : 'Nothing analysed yet'}
-          small="Analyse a track, release or playlist from its page. Tracks headed to a stick are analysed on their own."
+          text={status.analysed > 0 ? `${n(status.analysed)} of ${n(status.library)} files analyzed` : 'Nothing analyzed yet'}
+          small="Analyze a track, release or playlist from its page. Tracks headed to a stick are analyzed on their own."
         />
       {/if}
       {#if status.model === 'unavailable' && status.modelError}
@@ -105,7 +105,7 @@
     {#if status.library > 0 && (notYet > 0 || status.scope === 'library')}
       <label class="fast">
         <input type="checkbox" checked={status.scope === 'library'} disabled={busy} onchange={(e) => void save({ scope: e.currentTarget.checked ? 'library' : 'requested' })} />
-        <span>Analyse the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.</small></span>
+        <span>Analyze the whole library <small>{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.</small></span>
       </label>
     {/if}
     {#if going}

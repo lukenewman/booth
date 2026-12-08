@@ -24,10 +24,10 @@ export async function analyse(target: AnalysisTarget): Promise<void> {
 		toast.show('Couldn’t start the analysis. Try again.', { kind: 'error' });
 		return;
 	}
-	if (!r || r.files === 0) toast.show('No audio files here to analyse.');
-	else if (r.analysed >= r.files) toast.show(r.files === 1 ? 'Already analysed.' : `All ${r.files} tracks are already analysed.`);
+	if (!r || r.files === 0) toast.show('No audio files here to analyze.');
+	else if (r.analysed >= r.files) toast.show(r.files === 1 ? 'Already analyzed.' : `All ${r.files} tracks are already analyzed.`);
 	else {
 		const left = r.files - r.analysed;
-		toast.show(left === 1 ? 'Analysing 1 track…' : `Analysing ${left} tracks…`, { kind: 'success' });
+		toast.show(left === 1 ? 'Analyzing 1 track…' : `Analyzing ${left} tracks…`, { kind: 'success' });
 	}
 }

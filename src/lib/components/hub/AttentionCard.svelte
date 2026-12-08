@@ -13,7 +13,7 @@
 <HubCard
   tone="attention"
   title="Needs attention"
-  why="Things Booth noticed but won't decide for you, like the same song in two places. Nothing is deleted without you."
+  why="Things that need your attention, like duplicates or missing files"
   badge={total > 0 ? total.toLocaleString() : null}
 >
   {#if !hub.summary}
@@ -26,7 +26,7 @@
     </ul>
   {:else}
     <ul><HubRow mark="done" text="Nothing right now" /></ul>
-    <button class="link" onclick={openView}>See what’s been settled</button>
+    <button class="link" onclick={openView}>History</button>
   {/if}
 </HubCard>
 

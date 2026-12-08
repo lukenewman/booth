@@ -13,7 +13,7 @@
     backup: 'Back up first',
     manage: 'Let Booth manage your files',
     handover: `Point ${players} at Booth’s copies`,
-    clear: 'Clear out the old copies',
+    clear: 'Delete the old copies',
   });
   const why = $derived(
     'Booth keeps its own tidy, tagged copies of your files, so your names, stars and dates travel with the music. '
