@@ -2,7 +2,7 @@
   /**
    * The library hub's modals: each source's Settings (the panel that lived
    * under Sources → Local, unchanged) and History (its sync runs), plus the
-   * backup, Booth Cloud, analysis and takeover panels. Mounted once in the shell.
+   * analysis and takeover panels. Backups and Booth Cloud live in their cards. Mounted once in the shell.
    */
   import Modal from '../Modal.svelte';
   import SyncRunList from '../SyncRunList.svelte';
@@ -12,12 +12,9 @@
   import RekordboxPanel from '../RekordboxPanel.svelte';
   import BandcampPanel from '../BandcampPanel.svelte';
   import FolderSourcesPanel from '../FolderSourcesPanel.svelte';
-  import BackupPanel from '../BackupPanel.svelte';
   import AnalysisPanel from '../AnalysisPanel.svelte';
   import TakeoverPanel from '../TakeoverPanel.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
-  // Same guard as SyncRunHistory: only a literal the build folds keeps the panel out of the cloud bundle.
-  const cloudPanel = import.meta.env.VITE_BOOTH_CLOUD === '1' || !(import.meta.env.DEV || import.meta.env.VITE_BOOTH_CLOUD_FEATURE === '1') ? null : import('../CloudPanel.svelte');
 
   const TITLES: Record<HubSourceKey, string> = {
     'apple-music': 'iTunes',
@@ -25,8 +22,6 @@
     discogs: 'Discogs',
     bandcamp: 'Bandcamp',
     folders: 'Folders',
-    backup: 'Backups',
-    cloud: 'Booth Cloud',
     analysis: 'Analysis',
     takeover: 'Your files',
   };
@@ -84,10 +79,6 @@
         <BandcampPanel />
       {:else if key === 'folders'}
         <FolderSourcesPanel onChanged={bump} />
-      {:else if key === 'backup'}
-        <BackupPanel />
-      {:else if key === 'cloud'}
-        {#await cloudPanel then m}{#if m}<m.default />{/if}{:catch}<p class="failed" role="alert">The Booth Cloud panel didn’t load. Reload the page to try again.</p>{/await}
       {:else if key === 'analysis'}
         <AnalysisPanel />
       {:else if key === 'takeover'}
@@ -101,5 +92,4 @@
   .connected { color: var(--text); margin: 4px 0 8px; font-size: 13px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent-strong); cursor: pointer; font: inherit; }
   .link:hover { text-decoration: underline; }
-  .failed { color: var(--text-muted); font-size: 12px; margin: 12px 0; }
 </style>

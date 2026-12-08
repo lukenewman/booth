@@ -1,7 +1,10 @@
 /**
- * Backup status, shared by the backup panel, the Backups card in Your library and the nudge above
- * the library. Polls while a run is going.
+ * Backup status, shared by the backup panel, the Backups and Booth Cloud cards in Your library and
+ * the nudge above the library. Polls while a run is going, sampling bytes for time left.
  */
+import { backupProgress, type ProgressSample } from '$lib/backupEta';
+import { chooseFolder } from '$lib/pickFolder';
+
 export interface DestinationStatus {
   /** A folder, or Booth Cloud (`path` is its address; `needsCode`/`problem` say why it's not online). */
   destination: { id: string; kind: 'folder' | 'cloud'; path: string; sameDisk: boolean; online: boolean; needsCode?: boolean; problem?: string | null };
@@ -36,14 +39,46 @@ const post = (url: string, body?: unknown) =>
 class BackupStore {
   status = $state<BackupStatus | null>(null);
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Bytes copied at each poll of a run, the last two minutes, keyed by destination and run. */
+  private samples: Record<string, ProgressSample[]> = {};
+  /** Adding a backup folder, from the Backups card or Your files: the chooser, or a typed path when it can't open. */
+  adding = $state<{ busy: boolean; typing: boolean; problem: string | null }>({ busy: false, typing: false, problem: null });
 
   async load() {
     try {
       this.status = await fetch('/api/backup').then((r) => r.json());
     } catch { /* keep the last status */ }
+    const now = Date.now();
+    for (const d of this.status?.destinations ?? []) {
+      if (!d.running?.filesTotal) continue;
+      const key = `${d.destination.id}:${d.running.startedAt}`;
+      this.samples[key] = [...(this.samples[key] ?? []).filter((x) => x.at > now - 120_000), { at: now, bytes: d.running.bytesDone }];
+    }
     if (this.timer) clearTimeout(this.timer);
     // A queued "back up all" has gaps between destinations, so keep polling a moment after.
     if (this.status?.running) this.timer = setTimeout(() => void this.load(), 2000);
+  }
+
+  /** How far a running backup is, and roughly how long is left (null until there's a minute's speed to go on). */
+  progress(d: DestinationStatus): { percent: number; remainingMs: number | null } {
+    if (!d.running) return { percent: 0, remainingMs: null };
+    const s = this.samples[`${d.destination.id}:${d.running.startedAt}`] ?? [{ at: Date.now(), bytes: d.running.bytesDone }];
+    return backupProgress(s, d.running.bytesTotal);
+  }
+
+  /** Open the Mac's folder chooser and add what's picked; falls back to typing a path when the chooser can't open. */
+  async chooseAndAdd() {
+    this.adding = { busy: true, typing: false, problem: null };
+    const r = await chooseFolder('Choose a folder for a Booth backup', '/Volumes');
+    if (r.error) { this.adding = { busy: false, typing: true, problem: r.error }; return; }
+    if (!r.path) { this.adding = { busy: false, typing: false, problem: null }; return; }
+    await this.addTyped(r.path);
+  }
+
+  async addTyped(path: string) {
+    this.adding = { ...this.adding, busy: true, problem: null };
+    const problem = await this.addDestination(path);
+    this.adding = { busy: false, typing: !!problem && this.adding.typing, problem };
   }
 
   async addDestination(path: string): Promise<string | null> {

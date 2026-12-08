@@ -3,11 +3,12 @@
   import type { Snippet } from 'svelte';
   import { hub } from '$lib/stores/hub.svelte';
 
-  export type CardTone = 'sources' | 'attention' | 'backups' | 'analysis' | 'files';
+  export type CardTone = 'sources' | 'attention' | 'backups' | 'cloud' | 'analysis' | 'files';
   const ICONS: Record<CardTone, string[]> = {
     sources: ['M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z', 'M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6', 'M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'],
     attention: ['M12 3 2 20h20L12 3z', 'M12 10v4', 'M12 17h.01'],
     backups: ['M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z', 'm9 12 2 2 4-4'],
+    cloud: ['M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5H7z'],
     analysis: ['M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0'],
     files: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'],
   };
@@ -64,6 +65,7 @@
   .sources { --tone: #6f9fd8; }
   .attention { --tone: #d69a2c; }
   .backups { --tone: #6fbf73; }
+  .cloud { --tone: #e08fa3; }
   .analysis { --tone: #4fb3a9; }
   .files { --tone: #a58cf0; }
   header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }

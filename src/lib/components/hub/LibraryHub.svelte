@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * Your library: where someone stands with Booth, in five cards. Each card
-   * says why it exists and opens today's panels in a modal.
+   * Your library: where someone stands with Booth, in five cards (six with
+   * Booth Cloud). Each card says why it exists; sources, analysis and Your
+   * files open their panels in a modal.
    */
   import { onMount } from 'svelte';
   import SourcesCard from './SourcesCard.svelte';
@@ -12,6 +13,8 @@
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
   import { filesHidden, playersName } from '$lib/hub';
+  // Booth Cloud's card only in builds that have it (BOO-238); the literal folds, so release builds don't carry it.
+  const cloudCard = import.meta.env.VITE_BOOTH_CLOUD !== '1' && (import.meta.env.DEV || import.meta.env.VITE_BOOTH_CLOUD_FEATURE === '1') ? import('./BoothCloudCard.svelte') : null;
 
   const showFiles = $derived(!!hub.summary && !filesHidden(hub.summary.files, !!playersName(hub.summary.sources)));
 
@@ -27,6 +30,7 @@
     <div class="col">
       <SourcesCard />
       <BackupsCard />
+      {#if cloudCard}{#await cloudCard then m}<m.default />{/await}{/if}
     </div>
     <div class="col">
       <AttentionCard />

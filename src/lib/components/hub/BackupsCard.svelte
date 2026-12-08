@@ -1,118 +1,108 @@
 <script lang="ts">
   /**
-   * One row per backup: where, how current, Back up now, and a bar while it
-   * runs. Booth Cloud is one row: its backup offer, then a backup like the
-   * others; its gear opens the connection's settings. Verifying, removing and
-   * adding folders stay in the gear's panel.
+   * Every backup folder as a row: where, how current, Back up now (Stop while
+   * running) and a bar. ⋯ opens the row: what the last run did, Verify and
+   * Remove. Adding a folder is the last row. Booth Cloud is one line that
+   * points at its own card (BOO-236, BOO-237).
    */
-  import { untrack } from 'svelte';
   import HubCard from './HubCard.svelte';
   import HubRow from './HubRow.svelte';
-  import RecoveryCodes from '../RecoveryCodes.svelte';
   import { hub } from '$lib/stores/hub.svelte';
-  import { backup, destinationLabel, formatBytes, type DestinationStatus } from '$lib/stores/backup.svelte';
-  import { backedUpLabel, backupNeedsYou } from '$lib/hub';
-  import { backupProgress, formatRemaining, type ProgressSample } from '$lib/backupEta';
+  import { backup, destinationLabel, type DestinationStatus } from '$lib/stores/backup.svelte';
+  import { backupNeedsYou } from '$lib/hub';
+  import { backupDetails, backupLine, backupMark } from '$lib/backupRow';
   import { CLOUD_FEATURE } from '$lib/cloudFeature';
 
   const status = $derived(backup.status);
   const flag = $derived(status !== null && hub.summary !== null && backupNeedsYou({ destinations: status.destinations.length, daysSince: status.daysSince, lastBackupAt: status.lastBackupAt }, hub.summary.files.managed));
   const folders = $derived(status?.destinations.filter((d) => d.destination.kind === 'folder') ?? []);
-  const cloudDest = $derived(status?.destinations.find((d) => d.destination.kind === 'cloud') ?? null);
-  const cloudConnected = $derived(!!status?.cloud?.connected);
+  const cloudDest = $derived(CLOUD_FEATURE ? (status?.destinations.find((d) => d.destination.kind === 'cloud') ?? null) : null);
+  const adding = $derived(backup.adding);
 
-  // Bytes sampled at each poll while a backup runs, for time left (same rule as the panel).
-  let samples = $state<Record<string, ProgressSample[]>>({});
-  const runKey = (d: DestinationStatus) => `${d.destination.id}:${d.running?.startedAt}`;
-  $effect(() => {
-    const now = Date.now();
-    for (const d of status?.destinations ?? []) {
-      if (!d.running?.filesTotal) continue;
-      const key = runKey(d);
-      const bytes = d.running.bytesDone;
-      untrack(() => { samples[key] = [...(samples[key] ?? []).filter((x) => x.at > now - 120_000), { at: now, bytes }]; });
-    }
-  });
+  let open = $state<string | null>(null);
+  let removing = $state<string | null>(null);
+  let problem = $state<string | null>(null);
+  let path = $state('');
 
-  function line(d: DestinationStatus): string {
-    if (d.running) {
-      if (!d.running.filesTotal) return 'Looking at what needs copying…';
-      const p = backupProgress(samples[runKey(d)] ?? [{ at: Date.now(), bytes: d.running.bytesDone }], d.running.bytesTotal);
-      const left = p.remainingMs !== null ? ` · ${formatRemaining(p.remainingMs)}` : '';
-      return `Backing up · ${p.percent}% of ${formatBytes(d.running.bytesTotal)}${left}`;
-    }
-    if (d.destination.kind === 'cloud' && d.destination.needsCode) return 'Paused: needs a recovery code (⚙ Backups settings)';
-    if (!d.destination.online) return `${backedUpLabel(d.daysSince)} · ${d.destination.kind === 'cloud' ? 'can’t be reached' : 'drive not connected'}`;
-    if (d.lastRun && d.lastRun.state === 'stopped') return `${backedUpLabel(d.daysSince)} · stopped part-way, carries on next time`;
-    if (d.lastRun && d.lastRun.state === 'failed') return `${backedUpLabel(d.daysSince)} · ${d.destination.kind === 'cloud' ? 'interrupted, carries on by itself' : 'last backup failed'}`;
-    const behind = d.releasesNotBackedUp ? ` · ${d.releasesNotBackedUp.toLocaleString()} release${d.releasesNotBackedUp === 1 ? '' : 's'} to ${d.destination.kind === 'cloud' ? 'upload' : 'copy'}` : '';
-    return `${backedUpLabel(d.daysSince)}${behind}`;
-  }
-  const mark = (d: DestinationStatus) => (d.running ? 'current' : d.lastBackupAt && !d.releasesNotBackedUp ? 'done' : 'needs');
-  // Under the bar. Quitting marks the run stopped; the next sync an hour on starts it again, and nothing finished is sent twice.
-  const note = (d: DestinationStatus) => (d.running?.filesTotal && d.destination.kind === 'cloud' ? 'Fine to quit Booth or close the lid: it carries on where it left off.' : null);
   const bar = (d: DestinationStatus) => (d.running?.filesTotal ? { value: d.running.bytesDone, max: d.running.bytesTotal } : null);
+  const toCloudCard = () => document.getElementById('hub-cloud')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-  // Turning Booth Cloud's backup on shows the new codes here, once.
-  let codes = $state<string[] | null>(null);
-  let turningOn = $state(false);
-  let cloudProblem = $state<string | null>(null);
-  async function turnOnCloud() {
-    turningOn = true;
-    cloudProblem = null;
-    const r = await backup.enableCloud();
-    turningOn = false;
-    if (r.needsCode) { hub.open('backup'); return; }
-    if (r.error) { cloudProblem = r.error; return; }
-    if (r.codes) codes = r.codes;
+  async function remove(id: string) {
+    problem = await backup.removeDestination(id);
+    removing = null;
+    if (!problem) open = null;
   }
 </script>
-
-{#snippet backUpNow(d: DestinationStatus)}
-  {#if d.running}
-    <button class="hub-btn" onclick={() => backup.stop()}>Stop</button>
-  {:else}
-    <button class="hub-btn" disabled={!d.destination.online || !!status?.running} onclick={() => void backup.start({ destinationId: d.destination.id })}>Back up now</button>
-  {/if}
-{/snippet}
 
 <HubCard
   tone="backups"
   title="Backups"
   why={CLOUD_FEATURE ? 'Booth backs up your library to another drive or to Booth Cloud, and nudges you when the backup falls behind.' : 'Booth backs up your library to another drive and nudges you when the backup falls behind.'}
   badge={flag ? '!' : null}
-  onGear={() => hub.open('backup')}
-  gearLabel="Backup settings"
 >
-  {#if codes}
-    <RecoveryCodes codes={codes} note="These codes are now the only way to get your backup back if this Mac is lost. Keep them somewhere safe: Booth doesn’t keep a copy." onDone={() => (codes = null)} />
-  {/if}
   <ul>
     {#if !status}
       <li class="muted">Loading…</li>
     {:else}
       {#if folders.length === 0 && !cloudDest}
-        <HubRow mark="needs" text="No backups set up yet">
-          {#snippet action()}<button class="hub-btn primary" onclick={() => hub.open('backup')}>Set up a backup</button>{/snippet}
+        <HubRow mark="needs" text="No backups set up yet" small="Pick a folder on another drive: an external disk, a NAS, or a folder your cloud storage syncs.">
+          {#snippet action()}<button class="hub-btn primary" disabled={adding.busy} onclick={() => backup.chooseAndAdd()}>{adding.busy ? 'Choosing…' : 'Choose a folder…'}</button>{/snippet}
         </HubRow>
       {/if}
       {#each folders as d (d.destination.id)}
-        <HubRow mark={mark(d)} text={destinationLabel(d.destination.path)} small={line(d)} progress={bar(d)}>
-          {#snippet action()}{@render backUpNow(d)}{/snippet}
+        <HubRow mark={backupMark(d)} text={destinationLabel(d.destination.path)} small={backupLine(d, backup.progress(d))} progress={bar(d)}>
+          {#snippet action()}
+            {#if d.running}
+              <button class="hub-btn" onclick={() => backup.stop()}>Stop</button>
+            {:else}
+              <button class="hub-btn" disabled={!d.destination.online || !!status?.running} onclick={() => void backup.start({ destinationId: d.destination.id })}>Back up now</button>
+            {/if}
+            <button class="hub-gear" aria-label="More about {destinationLabel(d.destination.path)}" aria-expanded={open === d.destination.id} onclick={() => { open = open === d.destination.id ? null : d.destination.id; removing = null; }}>⋯</button>
+          {/snippet}
         </HubRow>
+        {#if open === d.destination.id}
+          <li class="more">
+            <div class="path" title={d.destination.path}>{d.destination.path}</div>
+            {#each backupDetails(d) as line (line)}<p>{line}</p>{/each}
+            {#if removing === d.destination.id}
+              <p>Booth stops backing up here. The backup stays in the folder; add the folder again to pick it back up.</p>
+              <div class="acts"><button class="btn" onclick={() => remove(d.destination.id)}>Remove</button><button class="link" onclick={() => (removing = null)}>cancel</button></div>
+            {:else}
+              <div class="acts">
+                {#if d.lastBackupAt && d.destination.online && !d.running}
+                  <button class="btn" disabled={!!status?.running} title="Re-read every copy and replace any that no longer match what was backed up" onclick={() => void backup.start({ destinationId: d.destination.id, verify: true })}>Verify backup</button>
+                {/if}
+                <button class="link" onclick={() => (removing = d.destination.id)}>remove</button>
+              </div>
+            {/if}
+            {#if problem}<p class="problem">{problem}</p>{/if}
+          </li>
+        {/if}
       {/each}
-      {#if CLOUD_FEATURE && cloudDest}
-        <HubRow mark={mark(cloudDest)} text="Booth Cloud" small={line(cloudDest)} progress={bar(cloudDest)} note={note(cloudDest)}>
-          {#snippet action()}{@render backUpNow(cloudDest)}<button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
+      {#if CLOUD_FEATURE}
+        {#if cloudDest}
+          <HubRow mark={backupMark(cloudDest)} text="Booth Cloud" small={backupLine(cloudDest, backup.progress(cloudDest))} progress={bar(cloudDest)} onClick={toCloudCard} />
+        {:else}
+          <HubRow mark="later" text="Booth Cloud" small="An encrypted copy of your whole library. Set it up in the Booth Cloud card." onClick={toCloudCard} />
+        {/if}
+      {/if}
+      {#if folders.length || cloudDest}
+        <HubRow mark="add" text="Add a backup folder" dim>
+          {#snippet action()}<button class="hub-btn" disabled={adding.busy} onclick={() => backup.chooseAndAdd()}>{adding.busy ? 'Choosing…' : 'Choose a folder…'}</button>{/snippet}
         </HubRow>
-      {:else if CLOUD_FEATURE && cloudConnected}
-        <HubRow mark="later" text="Booth Cloud" small={cloudProblem ?? 'Syncing with your phone. Can also keep an encrypted copy of your whole library.'}>
-          {#snippet action()}<button class="hub-btn" disabled={turningOn} onclick={turnOnCloud}>{turningOn ? 'Turning on…' : 'Turn on backup'}</button><button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
-        </HubRow>
-      {:else if CLOUD_FEATURE}
-        <HubRow mark="later" text="Booth Cloud" small="Your library on your phone, even with your Mac closed, and an encrypted backup.">
-          {#snippet action()}<button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
-        </HubRow>
+      {/if}
+      {#if adding.typing || adding.problem}
+        <li class="more">
+          {#if adding.typing}
+            <form onsubmit={(e) => { e.preventDefault(); if (path.trim()) void backup.addTyped(path.trim()).then(() => { if (!backup.adding.problem) path = ''; }); }}>
+              <label class="visually-hidden" for="backup-path">Backup folder</label>
+              <input id="backup-path" bind:value={path} placeholder="/Volumes/Backup" spellcheck="false" autocomplete="off" disabled={adding.busy} />
+              <button class="btn" type="submit" disabled={!path.trim() || adding.busy}>Add</button>
+              <button class="link" type="button" onclick={() => (backup.adding = { busy: false, typing: false, problem: null })}>cancel</button>
+            </form>
+          {/if}
+          {#if adding.problem}<p class="problem">{adding.problem}</p>{/if}
+        </li>
       {/if}
     {/if}
   </ul>
@@ -121,4 +111,24 @@
 <style>
   ul { margin: 0; padding: 0; }
   .muted { color: var(--text-subtle); font-size: 12px; list-style: none; padding: 8px 0; }
+  .more { list-style: none; padding: 0 0 10px 30px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .more p { margin: 0 0 6px; color: var(--text-muted); line-height: 1.5; }
+  .path { color: var(--text-subtle); margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acts { display: flex; gap: 12px; align-items: center; }
+  .btn {
+    border: 1px solid var(--border); border-radius: 4px; padding: 3px 9px; font: inherit; font-size: 12px;
+    color: var(--text); background: var(--bg-raised); cursor: pointer; white-space: nowrap;
+  }
+  .btn:disabled { opacity: 0.55; cursor: default; }
+  .link { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
+  .problem { color: var(--danger) !important; }
+  form { display: flex; gap: 8px; align-items: center; padding-top: 2px; }
+  input {
+    flex: 1; min-width: 0; height: 26px; padding: 0 8px;
+    background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 4px; font-size: 12px;
+  }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
 </style>

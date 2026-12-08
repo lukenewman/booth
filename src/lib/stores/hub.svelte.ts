@@ -7,7 +7,7 @@ import { backup } from './backup.svelte';
 import { musicLibrary } from './musicLibrary.svelte';
 import { toast } from './toast.svelte';
 
-export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'backup' | 'cloud' | 'analysis' | 'takeover';
+export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'analysis' | 'takeover';
 
 const WHY_KEY = 'booth.hub.whyClosed';
 function readWhyClosed(): Record<string, boolean> {

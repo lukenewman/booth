@@ -40,7 +40,7 @@
         >
           {#snippet action()}
             {#if s.key === 'backup'}
-              <button class="hub-btn primary" onclick={() => hub.open('backup')}>Set up a backup</button>
+              <button class="hub-btn primary" disabled={backup.adding.busy} onclick={() => backup.chooseAndAdd()}>{backup.adding.busy ? 'Choosing…' : 'Set up a backup'}</button>
             {:else if s.key === 'manage' && s.mark !== 'done'}
               <button class="hub-btn {s.mark === 'current' ? 'primary' : ''}" onclick={() => hub.open('takeover')}>Manage more</button>
             {/if}
