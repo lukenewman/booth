@@ -22,6 +22,19 @@ export function textNodes(root: Node, read: (node: Text) => string = (n) => n.no
   return out;
 }
 
+/** Applied notes' wording counts as reviewed: their old wording, the suggestion and what went in. */
+export function reviewedKeys(notes: { done: boolean; key: string; suggestion: string; applied?: string[] }[]): Set<string> {
+  const out = new Set<string>();
+  for (const n of notes) {
+    if (!n.done) continue;
+    for (const raw of [n.key, n.suggestion, ...(n.applied ?? [])]) {
+      const k = textKey(raw);
+      if (k) out.add(k);
+    }
+  }
+  return out;
+}
+
 export type HighlightMode = 'first' | 'only' | 'off';
 
 /**

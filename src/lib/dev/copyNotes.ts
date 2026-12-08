@@ -16,6 +16,11 @@ export interface CopyNote {
   suggestion: string;
   comment: string;
   done: boolean;
+  /**
+   * The wording written into the code, one entry per piece of text, set by whoever ticks the note
+   * applied. With the suggestion and the old wording, it stops being highlighted as new.
+   */
+  applied?: string[];
   createdAt: string;
 }
 

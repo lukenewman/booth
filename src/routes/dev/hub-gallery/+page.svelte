@@ -6,7 +6,7 @@
    */
   import { onMount, tick } from 'svelte';
   import { HUB_STATES } from '$lib/dev/hubStates';
-  import { highlights, type HighlightMode } from '$lib/dev/galleryText';
+  import { highlights, reviewedKeys, type HighlightMode } from '$lib/dev/galleryText';
   import { CARD_TICKET, type CopyNote, type NoteMarker } from '$lib/dev/copyNotes';
 
   let width = $state(1120);
@@ -22,7 +22,12 @@
 
   const order = HUB_STATES.map((s) => s.id);
   const titleOf = Object.fromEntries(HUB_STATES.map((s) => [s.id, s.title]));
-  const marked = $derived(highlights(order, texts, mode));
+  // Wording whose note is applied has been reviewed, so it isn't marked as new.
+  const reviewed = $derived(reviewedKeys(notes));
+  const marked = $derived.by(() => {
+    const all = highlights(order, texts, mode);
+    return Object.fromEntries(order.map((id) => [id, (all[id] ?? []).filter((k) => !reviewed.has(k))]));
+  });
 
   // A note lives in the margin of the first state that shows its wording; with none, its wording changed.
   const home = $derived.by(() => {
