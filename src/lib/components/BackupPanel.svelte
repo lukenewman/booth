@@ -10,6 +10,9 @@
   import { chooseFolder } from '$lib/pickFolder';
   import RecoveryCodes from './RecoveryCodes.svelte';
 
+  /** In the hub's Backups card, which has its own title and edge. */
+  let { inCard = false }: { inCard?: boolean } = $props();
+
   let path = $state('');
   let busy = $state(false);
   let problem = $state<string | null>(null);
@@ -143,11 +146,13 @@
   onMount(() => { void backup.load(); });
 </script>
 
-<section class="backup">
-  <div class="line"><span class="label">backups</span>
+<section class="backup" class:in-card={inCard}>
+  {#if !inCard || s?.running || connected.length > 1}
+  <div class="line">{#if !inCard}<span class="label">backups</span>{/if}
     {#if connected.length > 1 && !s?.running}<button class="link right" disabled={!!pending} onclick={() => run(null)}>back up all</button>{/if}
     {#if s?.running}<button class="link right" onclick={() => backup.stop()}>stop</button>{/if}
   </div>
+  {/if}
 
   {#if cloudCodes}
     <RecoveryCodes codes={cloudCodes} note="These codes are now the only way to get your backup back if this Mac is lost. Keep them somewhere safe: Booth doesn’t keep a copy." onDone={() => (cloudCodes = null)} />
@@ -273,6 +278,7 @@
 
 <style>
   .backup { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .backup.in-card { margin-bottom: 0; padding-bottom: 8px; }
   .line { line-height: 1.6; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   .label { color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; }
   .name { color: var(--text); font-weight: 600; }
