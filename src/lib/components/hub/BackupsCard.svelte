@@ -38,9 +38,7 @@
       if (!d.running.filesTotal) return 'Looking at what needs copying…';
       const p = backupProgress(samples[runKey(d)] ?? [{ at: Date.now(), bytes: d.running.bytesDone }], d.running.bytesTotal);
       const left = p.remainingMs !== null ? ` · ${formatRemaining(p.remainingMs)}` : '';
-      // Quitting marks the run stopped; the next sync an hour on starts it again, and nothing finished is sent twice.
-      const resumes = d.destination.kind === 'cloud' ? '. Fine to quit Booth or close the lid: it carries on where it left off.' : '';
-      return `Backing up · ${p.percent}% of ${formatBytes(d.running.bytesTotal)}${left}${resumes}`;
+      return `Backing up · ${p.percent}% of ${formatBytes(d.running.bytesTotal)}${left}`;
     }
     if (d.destination.kind === 'cloud' && d.destination.needsCode) return 'Paused: needs a recovery code (⚙ Backups settings)';
     if (!d.destination.online) return `${backedUpLabel(d.daysSince)} · ${d.destination.kind === 'cloud' ? 'can’t be reached' : 'drive not connected'}`;
@@ -50,6 +48,8 @@
     return `${backedUpLabel(d.daysSince)}${behind}`;
   }
   const mark = (d: DestinationStatus) => (d.running ? 'current' : d.lastBackupAt && !d.releasesNotBackedUp ? 'done' : 'needs');
+  // Under the bar. Quitting marks the run stopped; the next sync an hour on starts it again, and nothing finished is sent twice.
+  const note = (d: DestinationStatus) => (d.running?.filesTotal && d.destination.kind === 'cloud' ? 'Fine to quit Booth or close the lid: it carries on where it left off.' : null);
   const bar = (d: DestinationStatus) => (d.running?.filesTotal ? { value: d.running.bytesDone, max: d.running.bytesTotal } : null);
 
   // Turning Booth Cloud's backup on shows the new codes here, once.
@@ -101,7 +101,7 @@
         </HubRow>
       {/each}
       {#if cloudDest}
-        <HubRow mark={mark(cloudDest)} text="Booth Cloud" small={line(cloudDest)} progress={bar(cloudDest)}>
+        <HubRow mark={mark(cloudDest)} text="Booth Cloud" small={line(cloudDest)} progress={bar(cloudDest)} note={note(cloudDest)}>
           {#snippet action()}{@render backUpNow(cloudDest)}<button class="hub-gear" aria-label="Booth Cloud settings" onclick={() => hub.open('cloud')}>⚙</button>{/snippet}
         </HubRow>
       {:else if cloudConnected}

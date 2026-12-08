@@ -17,6 +17,7 @@
     dim = false,
     highlight = false,
     progress = null,
+    note = null,
     onClick,
     action,
   }: {
@@ -29,6 +30,8 @@
     highlight?: boolean;
     /** A thin bar under the text (Your files' managed releases). */
     progress?: { value: number; max: number } | null;
+    /** Small grey text under the bar ("Fine to quit Booth…"). */
+    note?: string | null;
     /** Makes the whole row a link. */
     onClick?: () => void;
     action?: Snippet;
@@ -45,6 +48,7 @@
         <i style:width="{Math.min(100, (progress.value / Math.max(1, progress.max)) * 100)}%"></i>
       </span>
     {/if}
+    {#if note}<small class="note">{note}</small>{/if}
   </span>
 {/snippet}
 
@@ -91,6 +95,7 @@
   .mark.later, .mark.add { color: var(--text-subtle); }
   .t { flex: 1; min-width: 0; }
   .t small { display: block; color: var(--text-subtle); font-size: 12px; }
+  .t small.note { margin-top: 4px; }
   .bar { display: block; height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin-top: 6px; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .when { color: var(--text-subtle); font-size: 12px; margin-left: 6px; }

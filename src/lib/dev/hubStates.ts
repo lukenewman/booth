@@ -49,10 +49,10 @@ function sources(s: Partial<Omit<Sources, 'anyConnected'>> = {}): Sources {
   return { ...full, anyConnected: full.appleMusic || full.rekordbox || full.bandcamp || full.discogs.connected || full.folders.length > 0 };
 }
 
-function dest(path: string, o: { days?: number | null; online?: boolean; running?: boolean } = {}): DestinationStatus {
+function dest(path: string, o: { days?: number | null; online?: boolean; running?: boolean; cloud?: boolean } = {}): DestinationStatus {
   const days = o.days === undefined ? 0 : o.days;
   return {
-    destination: { id: path, kind: 'folder', path, sameDisk: false, online: o.online ?? true },
+    destination: { id: path, kind: o.cloud ? 'cloud' : 'folder', path, sameDisk: false, online: o.online ?? true },
     lastBackupAt: days === null ? null : daysAgo(days),
     daysSince: days,
     releasesNotBackedUp: 0,
@@ -191,6 +191,18 @@ export const HUB_STATES: HubState[] = [
       files: { releases: 1515, managed: 1515, handedOver: 1515, keptOriginals: 0 },
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 0 }), dest('/Volumes/Travel SSD', { days: 4, running: true })]),
+    analysis: analysis({ library: 12400, analysed: 12400 }),
+  },
+  {
+    id: 'cloud-backing-up',
+    title: 'Booth Cloud backing up',
+    shows: 'Booth Cloud is part-way through a backup: under its bar, a line saying it’s fine to quit or close the lid.',
+    summary: {
+      sources: sources({ appleMusic: true, localLastSyncedAt: today }),
+      attention: [],
+      files: { releases: 1515, managed: 1515, handedOver: 1515, keptOriginals: 0 },
+    },
+    backup: backup([dest('/Volumes/Backup Drive', { days: 1 }), dest('https://cloud.example', { days: null, running: true, cloud: true })]),
     analysis: analysis({ library: 12400, analysed: 12400 }),
   },
   {
