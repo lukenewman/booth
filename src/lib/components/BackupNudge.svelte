@@ -2,10 +2,13 @@
   /**
    * The backup nudge above the library: no backup yet, the last one over a
    * week old, or releases that aren't in it. Dismissed for a day at a time.
+   * Held until a sync has brought something in, the same point Your library
+   * unlocks its Backups card (BOO-247).
    */
   import { onMount } from 'svelte';
   import { backup } from '$lib/stores/backup.svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
+  import { hub } from '$lib/stores/hub.svelte';
 
   const STALE_DAYS = 7;
   const KEY = 'booth.backupNudgeDismissedAt';
@@ -14,11 +17,12 @@
   onMount(() => {
     try { dismissedAt = Number(localStorage.getItem(KEY)) || null; } catch { dismissedAt = null; }
     void backup.load();
+    void hub.load();
   });
 
   const s = $derived(backup.status);
   const message = $derived.by(() => {
-    if (!s || s.running) return null;
+    if (!s || s.running || !hub.summary?.hasLibrary) return null;
     if (!s.destinations.length) return 'Booth isn’t backing up your music yet.';
     const stale = s.daysSince != null && s.daysSince >= STALE_DAYS;
     if (s.lastBackupAt == null) {
