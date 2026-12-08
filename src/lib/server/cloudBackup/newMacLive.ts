@@ -12,6 +12,7 @@ import { resolvedArtworkRoot } from '../library/artworkPath';
 import { pendingPath } from '../db/pendingSwap';
 import { env } from '../env';
 import { existsSync } from 'node:fs';
+import { CloudBackupError } from './client';
 import { readRestoreState, restoreDir, restoreExtras, writeRestoreState } from './newMac';
 
 export const liveDbPath = () => env.BOOTH_DB_PATH ?? join(homedir(), '.booth', 'booth.db');
@@ -35,15 +36,23 @@ export function carryOnNewMacRestore(db: Database): boolean {
   if (st?.phase !== 'files') return false;
   // The swap didn't happen (this Mac had a library): nothing to restore into.
   if (existsSync(pendingPath(liveDbPath()))) return false;
+  let extrasBlocked = false;
   return startRestore(db, {
     kind: 'new_mac',
     fileIds: () => newMacFileIds(db),
     before: async (deps) => {
-      const x = await restoreExtras(db, { client: deps.client, keys: deps.keys, roots: { artwork: resolvedArtworkRoot(), analysis: analysisDir() } });
-      if (x.restored || x.failed) console.log(`[restore] Booth-made files: ${x.restored} restored, ${x.failed} failed`);
+      try {
+        const x = await restoreExtras(db, { client: deps.client, keys: deps.keys, roots: { artwork: resolvedArtworkRoot(), analysis: analysisDir() } });
+        if (x.restored || x.failed) console.log(`[restore] Booth-made files: ${x.restored} restored, ${x.failed} failed`);
+      } catch (e) {
+        // The files' run meets the same refusal and records it where the screen shows it.
+        if (!(e instanceof CloudBackupError && e.code === 'allowance')) throw e;
+        extrasBlocked = true;
+        console.log(`[restore] Booth-made files not restored: ${e.message}`);
+      }
     },
     onDone: (r) => {
-      if (r.state === 'done' && r.failed.length === 0) writeRestoreState(dir, { ...st, phase: 'done' });
+      if (r.state === 'done' && r.failed.length === 0 && !extrasBlocked) writeRestoreState(dir, { ...st, phase: 'done' });
     },
   });
 }
