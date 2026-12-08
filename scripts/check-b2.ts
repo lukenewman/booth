@@ -53,13 +53,13 @@ function readEnvFile(arg: string): Record<string, string> {
 
 /** The bucket's settings and the key's reach, from B2's native API. */
 async function checkSettings(cfg: StorageConfig): Promise<void> {
-  const auth = await fetch('https://api.backblazeb2.com/b2api/v3/b2_authorize_account', {
+  const auth = await fetch('https://api.backblazeb2.com/b2api/v4/b2_authorize_account', {
     headers: { authorization: `Basic ${Buffer.from(`${cfg.keyId}:${cfg.appKey}`).toString('base64')}` },
   });
   if (!auth.ok) throw new Error(`authorize answered ${auth.status}`);
   const a = await auth.json() as any;
   const storage = a.apiInfo?.storageApi ?? a;
-  // v3 puts capabilities and bucketName on storageApi itself; v2 nests them under `allowed`.
+  // v4 nests capabilities and buckets under `allowed`; a v3 answer had them on storageApi itself.
   const allowed = storage.allowed ?? storage;
   const caps: string[] = allowed.capabilities ?? [];
   const missing = NEEDED.filter((c) => !caps.includes(c));
@@ -71,7 +71,7 @@ async function checkSettings(cfg: StorageConfig): Promise<void> {
   if (buckets.length !== 1 || buckets[0].name !== cfg.bucket) throw new Error('the key is not limited to this one bucket');
   ok('key is limited to this bucket');
 
-  const res = await fetch(`${storage.apiUrl}/b2api/v3/b2_list_buckets`, {
+  const res = await fetch(`${storage.apiUrl}/b2api/v4/b2_list_buckets`, {
     method: 'POST',
     headers: { authorization: a.authorizationToken, 'content-type': 'application/json' },
     body: JSON.stringify({ accountId: a.accountId, bucketName: cfg.bucket }),
