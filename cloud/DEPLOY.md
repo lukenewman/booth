@@ -85,9 +85,16 @@ snapshots until the two match.
      BOOTH_CLOUD_B2_REGION=<region> \
      BOOTH_CLOUD_B2_BUCKET=<bucket> \
      BOOTH_CLOUD_B2_KEY_ID=<key id> \
-     BOOTH_CLOUD_B2_APP_KEY=<application key>
+     BOOTH_CLOUD_B2_APP_KEY=<application key> \
+     BOOTH_CLOUD_B2_PREFIX=<folder>
    ```
 
+   The folder keeps this cloud's backup in its own corner of the bucket, so
+   one bucket can serve many clouds. Use a meaningless id (`u/` plus
+   `openssl rand -hex 4`), not a name. It's optional, but set it before the
+   first backup: moving a backup into a folder later means copying every
+   object. A folder that isn't plain letters, digits, `.`, `_` and `-`
+   stops the cloud from starting, and the startup log names the folder in use.
    The startup log says "no backup storage configured" when they're missing.
    Backup's daily cleanup (deleting what's gone unused for 90 days) runs
    only while the machine is awake. The Mac's sync wakes it whenever the
@@ -140,9 +147,14 @@ In the B2 web UI (or with the `b2` command-line tool):
    needs `listBuckets`). With the `b2` tool:
 
    ```bash
-   b2 key create --bucket <bucket> booth-cloud listBuckets,listFiles,readFiles,writeFiles,deleteFiles
+   b2 key create --bucket <bucket> --name-prefix <folder>/ booth-cloud listBuckets,listFiles,readFiles,writeFiles,deleteFiles
    ```
 
+   With a folder (below), limit the key to it with `--name-prefix` (the
+   folder with its trailing `/`), so this cloud can't reach another's. Making
+   keys needs the `b2` tool signed in with the account's master key
+   (`b2 account authorize`); the web UI's keys can't be limited this
+   narrowly, and keys made by the tool may not show on the web UI's key page.
    B2 shows the application key once.
 5. **Check it from the Mac** before it goes into Fly. Put the five variables in
    a file outside the repo that only you can read:
@@ -154,6 +166,7 @@ In the B2 web UI (or with the `b2` command-line tool):
    # BOOTH_CLOUD_B2_BUCKET=<bucket>
    # BOOTH_CLOUD_B2_KEY_ID=<key id>
    # BOOTH_CLOUD_B2_APP_KEY=<application key>
+   # BOOTH_CLOUD_B2_PREFIX=<folder>
    bun scripts/check-b2.ts --env ~/.booth/b2-check.env
    ```
 

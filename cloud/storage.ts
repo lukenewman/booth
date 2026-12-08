@@ -5,12 +5,18 @@ import { AwsClient } from 'aws4fetch';
  * S3-compatible service (Backblaze B2), spoken to path-style with SigV4.
  *
  * The Mac never gets the credentials: it gets presigned links that last
- * minutes. The cloud's own calls (head, list, delete, multipart bookkeeping)
+ * minutes. With a folder (`prefix`), every name the cloud uses is stored under
+ * it and listings see only it, so many clouds can share one bucket, each with
+ * a key limited to its own folder. The cloud's own calls (head, list, delete, multipart bookkeeping)
  * are signed here. No call retries by itself; callers decide what a failure
  * means. Never log a link: it carries a signature.
  */
 
-export interface StorageConfig { endpoint: string; region: string; bucket: string; keyId: string; appKey: string }
+export interface StorageConfig {
+  endpoint: string; region: string; bucket: string; keyId: string; appKey: string;
+  /** This cloud's folder in the bucket, ending in `/`; empty for the whole bucket. */
+  prefix?: string;
+}
 
 export interface ObjectStorage {
   presignPut(key: string, ttlSec: number): Promise<string>;
@@ -36,15 +42,28 @@ const ENV = {
   appKey: 'BOOTH_CLOUD_B2_APP_KEY',
 } as const;
 
-/** All five variables, or null: backup routes then answer `no_storage`. */
+const PREFIX_ENV = 'BOOTH_CLOUD_B2_PREFIX';
+const FOLDER_PART = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+
+/** `BOOTH_CLOUD_B2_PREFIX` as a folder ending in `/`, or '' when unset. Throws on anything odd, so a typo can't silently put a backup at the bucket's top. */
+function prefixFromEnv(raw: string | undefined): string {
+  const v = (raw ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (!v) return '';
+  if (!v.split('/').every((p) => FOLDER_PART.test(p) && p !== '.' && p !== '..')) {
+    throw new Error(`${PREFIX_ENV} must be folder names of letters, digits, '.', '_' or '-', separated by '/'`);
+  }
+  return `${v}/`;
+}
+
+/** All five variables (and the optional folder), or null: backup routes then answer `no_storage`. */
 export function storageConfigFromEnv(env: Record<string, string | undefined>): StorageConfig | null {
   const out: Partial<StorageConfig> = {};
-  for (const [k, name] of Object.entries(ENV) as [keyof StorageConfig, string][]) {
+  for (const [k, name] of Object.entries(ENV) as [keyof typeof ENV, string][]) {
     const v = env[name]?.trim();
     if (!v) return null;
     out[k] = v;
   }
-  return { ...(out as StorageConfig), endpoint: out.endpoint!.replace(/\/+$/, '') };
+  return { ...(out as StorageConfig), endpoint: out.endpoint!.replace(/\/+$/, ''), prefix: prefixFromEnv(env[PREFIX_ENV]) };
 }
 
 function unescapeXml(s: string): string {
@@ -65,8 +84,10 @@ function blocks(xml: string, name: string): string[] {
 export function createStorage(cfg: StorageConfig, fetchImpl: typeof fetch = fetch): ObjectStorage {
   const aws = new AwsClient({ accessKeyId: cfg.keyId, secretAccessKey: cfg.appKey, service: 's3', region: cfg.region });
   const base = `${cfg.endpoint.replace(/\/+$/, '')}/${cfg.bucket}`;
+  const folder = cfg.prefix ?? '';
+  /** An object's URL (its name inside the folder), or the bucket's with an empty key. */
   const url = (key: string, query: Record<string, string> = {}) => {
-    const u = new URL(key ? `${base}/${key}` : `${base}/`);
+    const u = new URL(key ? `${base}/${folder}${key}` : `${base}/`);
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
     return u;
   };
@@ -139,11 +160,15 @@ export function createStorage(cfg: StorageConfig, fetchImpl: typeof fetch = fetc
       let idMarker = '';
       for (;;) {
         const q: Record<string, string> = { uploads: '' };
+        if (folder) q.prefix = folder;
         if (keyMarker) q['key-marker'] = keyMarker;
         if (idMarker) q['upload-id-marker'] = idMarker;
         const xml = await expectOk(await call('GET', url('', q)), 'list uploads');
         for (const b of blocks(xml, 'Upload')) {
-          out.push({ key: tag(b, 'Key') ?? '', uploadId: tag(b, 'UploadId') ?? '', initiated: new Date(tag(b, 'Initiated') ?? 0) });
+          const key = tag(b, 'Key') ?? '';
+          // Never another folder's, even if the service ignored the prefix.
+          if (!key.startsWith(folder)) continue;
+          out.push({ key: key.slice(folder.length), uploadId: tag(b, 'UploadId') ?? '', initiated: new Date(tag(b, 'Initiated') ?? 0) });
         }
         if (tag(xml, 'IsTruncated') !== 'true') return out;
         keyMarker = tag(xml, 'NextKeyMarker') ?? '';
@@ -163,10 +188,13 @@ export function createStorage(cfg: StorageConfig, fetchImpl: typeof fetch = fetc
       let token = '';
       for (;;) {
         const q: Record<string, string> = { 'list-type': '2', 'max-keys': '1000' };
-        if (prefix) q.prefix = prefix;
+        if (folder + prefix) q.prefix = folder + prefix;
         if (token) q['continuation-token'] = token;
         const xml = await expectOk(await call('GET', url('', q)), 'list');
-        for (const b of blocks(xml, 'Contents')) yield { key: tag(b, 'Key') ?? '', size: Number(tag(b, 'Size')) };
+        for (const b of blocks(xml, 'Contents')) {
+          const key = tag(b, 'Key') ?? '';
+          if (key.startsWith(folder)) yield { key: key.slice(folder.length), size: Number(tag(b, 'Size')) };
+        }
         if (tag(xml, 'IsTruncated') !== 'true') return;
         token = tag(xml, 'NextContinuationToken') ?? '';
         // Stopping here would pass off part of the bucket as all of it.

@@ -9,7 +9,8 @@
  * must be readable by you alone (chmod 600). Settings, real bucket only, via
  * B2's native API: private, lifecycle keeping only the last version, no CORS
  * rules, SSE-B2 on, a key limited to this bucket with exactly the capabilities
- * the cloud needs. Round trip, under `check/`: list; a presigned 1 MiB PUT,
+ * the cloud needs, and, with BOOTH_CLOUD_B2_PREFIX, the folder it's limited to.
+ * Round trip, under `check/` (inside the folder, if there is one): list; a presigned 1 MiB PUT,
  * HEAD, ranged GET and DELETE; a two-part multipart upload completed and
  * deleted; a multipart upload started and aborted. Exits non-zero naming the
  * first failing step. Never prints the key or a link.
@@ -67,6 +68,10 @@ async function checkSettings(cfg: StorageConfig): Promise<void> {
   const extra = caps.filter((c) => !NEEDED.includes(c));
   if (extra.length) warn(`the key can also ${extra.join(', ')}; make one with only ${NEEDED.join(', ')}`);
   else ok('key capabilities are exactly what the cloud needs');
+  const keyPrefix: string | null = allowed.namePrefix ?? null;
+  if (keyPrefix && keyPrefix !== cfg.prefix) throw new Error(`the key is limited to folder ${keyPrefix} but BOOTH_CLOUD_B2_PREFIX is ${cfg.prefix || 'unset'}`);
+  if (cfg.prefix && !keyPrefix) warn(`the key reaches the whole bucket; one limited to ${cfg.prefix} keeps this cloud out of others' folders`);
+  else if (keyPrefix) ok(`key is limited to folder ${keyPrefix}`);
   const buckets: { name?: string }[] = allowed.buckets ?? (allowed.bucketName ? [{ name: allowed.bucketName }] : []);
   if (buckets.length !== 1 || buckets[0].name !== cfg.bucket) throw new Error('the key is not limited to this one bucket');
   ok('key is limited to this bucket');
@@ -180,7 +185,7 @@ try {
     try { await checkSettings(cfg); } catch (e) { die(`settings: ${clean(e, secrets)}`); }
   }
   try { await roundTrip(createStorage(cfg)); } catch (e) { die(clean(e, secrets)); }
-  console.log(`OK: bucket ${cfg.bucket} is ready for Booth Cloud`);
+  console.log(`OK: bucket ${cfg.bucket}${cfg.prefix ? `, folder ${cfg.prefix},` : ''} is ready for Booth Cloud`);
 } finally {
   stop();
 }

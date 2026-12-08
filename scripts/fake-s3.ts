@@ -97,7 +97,7 @@ export function startFakeS3(opts: { accessKeyId: string; secretAccessKey: string
       }
       if (req.method === 'GET' && q.has('uploads')) {
         return xml(`<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>` +
-          [...uploads].map(([id, up]) => `<Upload><Key>${esc(up.key)}</Key><UploadId>${id}</UploadId><Initiated>${up.startedAt.toISOString()}</Initiated></Upload>`).join('') +
+          [...uploads].filter(([, up]) => up.key.startsWith(q.get('prefix') ?? '')).map(([id, up]) => `<Upload><Key>${esc(up.key)}</Key><UploadId>${id}</UploadId><Initiated>${up.startedAt.toISOString()}</Initiated></Upload>`).join('') +
           `</ListMultipartUploadsResult>`);
       }
       return error(400, 'InvalidRequest');

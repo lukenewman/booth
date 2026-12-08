@@ -803,8 +803,15 @@ if (import.meta.main) {
     process.exit(1);
   }
   const dataDir = process.env.BOOTH_CLOUD_DATA ?? join(process.cwd(), 'cloud-data');
-  const storageCfg = storageConfigFromEnv(process.env);
+  let storageCfg: ReturnType<typeof storageConfigFromEnv>;
+  try {
+    storageCfg = storageConfigFromEnv(process.env);
+  } catch (e) {
+    console.error(`[cloud] refusing to start: ${e instanceof Error ? e.message : String(e)} (see cloud/DEPLOY.md).`);
+    process.exit(1);
+  }
   if (!storageCfg) console.log('[cloud] no backup storage configured (BOOTH_CLOUD_B2_*): cloud backup is off');
+  else console.log(`[cloud] backup storage: ${storageCfg.prefix ? `folder ${storageCfg.prefix} of the bucket` : 'the whole bucket'}`);
   const cloud = createCloud({
     dataDir,
     migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'),

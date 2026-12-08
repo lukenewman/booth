@@ -103,6 +103,37 @@ try {
   const cfg = storageConfigFromEnv(env);
   assert(cfg?.endpoint === 'https://s3.example' && cfg.bucket === 'b' && cfg.keyId === 'k' && cfg.appKey === 's' && cfg.region === 'r', 'config read from all five');
 
+  // A folder per user: everything stays under it, and nothing outside it is seen or touched.
+  assert(storageConfigFromEnv(env)?.prefix === '', 'no folder by default');
+  assert(storageConfigFromEnv({ ...env, BOOTH_CLOUD_B2_PREFIX: '/u/k3x9/' })?.prefix === 'u/k3x9/', 'folder normalised to one trailing slash');
+  let badPrefix = false;
+  try { storageConfigFromEnv({ ...env, BOOTH_CLOUD_B2_PREFIX: 'u/../x' }); } catch { badPrefix = true; }
+  assert(badPrefix, 'a folder with .. or odd characters is refused loudly, not ignored');
+  const base = { endpoint: fake.endpoint, region: creds.region, bucket: creds.bucket, keyId: creds.accessKeyId, appKey: creds.secretAccessKey };
+  const mine = createStorage({ ...base, prefix: 'u/one/' });
+  const theirs = createStorage({ ...base, prefix: 'u/two/' });
+  const k = 'a/' + 'c'.repeat(64);
+  assert((await fetch(await mine.presignPut(k, 900), { method: 'PUT', body: bytes(100) })).ok, 'PUT under a folder');
+  assert(fake.objects.has(`u/one/${k}`) && !fake.objects.has(k), 'the object lands inside the folder');
+  assert(await mine.head(k) === 100 && await theirs.head(k) === null, 'head sees only its own folder');
+  assert((await fetch(await mine.presignGet(k, 900))).status === 200, 'GET under a folder');
+  const listed: string[] = [];
+  for await (const o of mine.list()) listed.push(o.key);
+  assert(listed.join() === k, `list shows its own keys without the folder: ${listed.join()}`);
+  const none: string[] = [];
+  for await (const o of theirs.list()) none.push(o.key);
+  assert(none.length === 0, 'another folder lists nothing of it');
+  const myUp = await mine.createMultipart(k);
+  const theirUp = await theirs.createMultipart(k);
+  const ups = await mine.listMultipartUploads();
+  assert(ups.length === 1 && ups[0].uploadId === myUp && ups[0].key === k, `uploads listed are only its own, without the folder: ${JSON.stringify(ups)}`);
+  await mine.abortMultipart(k, myUp);
+  await theirs.abortMultipart(k, theirUp);
+  await theirs.delete(k);
+  assert(await mine.head(k) === 100, "deleting in another folder doesn't touch it");
+  await mine.delete(k);
+  assert(!fake.objects.has(`u/one/${k}`), 'deleted inside its folder');
+
   // Unsigned requests are refused.
   assert((await fetch(`${fake.endpoint}/${creds.bucket}/${mkey}`)).status === 403, 'unsigned request refused');
 } finally {

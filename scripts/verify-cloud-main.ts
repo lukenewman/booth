@@ -55,7 +55,15 @@ try {
     const r = await start({});
     assert(r.exitCode === null, `not behind Fly it should start without an origin; it exited ${r.exitCode}: ${r.output}`);
   }
-  console.log('OK: behind Fly the cloud refuses to start without BOOTH_CLOUD_ORIGIN, and starts with it or off Fly');
+  {
+    const b2 = { BOOTH_CLOUD_B2_ENDPOINT: 'https://s3.example.test', BOOTH_CLOUD_B2_REGION: 'r', BOOTH_CLOUD_B2_BUCKET: 'b', BOOTH_CLOUD_B2_KEY_ID: 'fake-key-id', BOOTH_CLOUD_B2_APP_KEY: 'fake-app-key' };
+    const bad = await start({ ...b2, BOOTH_CLOUD_B2_PREFIX: 'u/../x' });
+    assert(bad.exitCode !== null && bad.exitCode !== 0 && bad.output.includes('BOOTH_CLOUD_B2_PREFIX'), `a bad storage folder should refuse to start, naming it; output: ${bad.output}`);
+    assert(!bad.output.includes('fake-app-key'), 'the refusal printed the storage key');
+    const good = await start({ ...b2, BOOTH_CLOUD_B2_PREFIX: 'u/k3x9' });
+    assert(good.exitCode === null && good.output.includes('folder u/k3x9/'), `with a folder it starts and says which: ${good.exitCode} ${good.output}`);
+  }
+  console.log('OK: behind Fly the cloud refuses to start without BOOTH_CLOUD_ORIGIN, and starts with it or off Fly; a bad storage folder stops it');
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
