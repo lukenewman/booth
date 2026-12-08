@@ -16,9 +16,9 @@
   let typing = $state(false);
   let removing = $state<string | null>(null);
   /** A run just asked for: a destination id, or 'all'. Shown as working even when the run is over in a blink. */
-  let pending = $state<{ id: string; verify: boolean } | null>(null);
+  let pending = $state<{ id: string; verify: boolean | 'all' } | null>(null);
 
-  async function run(id: string | null, verify = false) {
+  async function run(id: string | null, verify: boolean | 'all' = false) {
     pending = { id: id ?? 'all', verify };
     const t0 = Date.now();
     await backup.start({ destinationId: id ?? undefined, verify });
@@ -115,6 +115,9 @@
   function lastResult(d: DestinationStatus): string | null {
     const r = d.lastRun;
     if (!r || r.state !== 'done' || !r.finishedAt) return null;
+    if (d.destination.kind === 'cloud' && r.verify) {
+      return `Check finished ${when(r.finishedAt)}: ${n(r.checked)} file${r.checked === 1 ? '' : 's'} downloaded and matched what was backed up${r.failed ? `; ${n(r.failed)} didn’t` : ''}.`;
+    }
     if (d.destination.kind === 'cloud') {
       return `Backup finished ${when(r.finishedAt)}: ${r.copied ? `uploaded ${n(r.copied)} file${r.copied === 1 ? '' : 's'} (${formatBytes(r.bytes)})` : 'nothing new to upload'}.`;
     }
@@ -221,6 +224,10 @@
           {:else if d.destination.online && !s?.running}
             <button class="button secondary" disabled={!!pending} onclick={() => run(d.destination.id)}>Back up now</button>
             {#if d.lastBackupAt && d.destination.kind === 'folder'}<button class="link" disabled={!!pending} title="Re-read every copy and replace any that no longer match what was backed up" onclick={() => run(d.destination.id, true)}>verify backup</button>{/if}
+            {#if d.lastBackupAt && d.destination.kind === 'cloud'}
+              <button class="link" disabled={!!pending} title="Download this week’s share of the backup and check each file against what was backed up; nothing is placed" onclick={() => run(d.destination.id, true)}>check a sample</button>
+              <button class="link" disabled={!!pending} title="Download every file in the backup and check it" onclick={() => run(d.destination.id, 'all')}>check everything</button>
+            {/if}
           {/if}
           <button class="link right" onclick={() => (removing = d.destination.id)}>{d.destination.kind === 'cloud' ? 'turn off' : 'remove'}</button>
         </div>

@@ -60,7 +60,7 @@ class BackupStore {
   }
 
   /** One destination, or every connected one when `destinationId` is omitted. */
-  async start(opts: { destinationId?: string; verify?: boolean } = {}) {
+  async start(opts: { destinationId?: string; verify?: boolean | 'all' } = {}) {
     await post('/api/backup/run', opts);
     await this.load();
   }

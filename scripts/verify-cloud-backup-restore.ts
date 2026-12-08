@@ -37,6 +37,7 @@ import { keyAccount, memoryKeyStore } from '../src/lib/server/cloudBackup/keysto
 import { mapPlaces, prepareRestore, readRestoreState, restoreExtras, stagePendingSwap, stagingPath } from '../src/lib/server/cloudBackup/newMac';
 import { newMacFileIds } from '../src/lib/server/cloudBackup/newMacLive';
 import { enableCloudBackup } from '../src/lib/server/cloudBackup/setup';
+import { inSample, SNAPSHOT_FAILED, verifyCloudBackup } from '../src/lib/server/cloudBackup/verify';
 
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
@@ -351,6 +352,56 @@ const partsLeft = (dir: string): string[] => readdirSync(dir, { withFileTypes: t
     try { stagePendingSwap(stagingPath(dir), newDbPath); } catch { threw = true; }
     assert(threw, 'staging a swap over a library is refused');
     db.close();
+  } finally {
+    tc.stop();
+  }
+}
+
+// --- verify backup for the cloud ---------------------------------------------------------------------
+{
+  // The sample: about a twelfth each week, every file within twelve weeks (a span inside one year).
+  const ids = Array.from({ length: 1200 }, (_, i) => `file-${i}`);
+  const weeks = Array.from({ length: 12 }, (_, w) => new Date(Date.UTC(2026, 1, 2 + 7 * w)));
+  for (const wk of weeks) {
+    const k = ids.filter((id) => inSample(id, wk)).length;
+    assert(k >= 70 && k <= 130, `a week's sample is about a twelfth: ${k}`);
+  }
+  assert(ids.every((id) => weeks.some((wk) => inSample(id, wk))), 'every file is checked within twelve weeks');
+
+  const tc = await startTestCloud();
+  try {
+    const root = join(tmp, 'verify');
+    const { lib, f, files } = await buildFixture(root);
+    const db = new Database(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    runMigrations(db);
+    await syncLibrary(db, f, files);
+    const d = addCloudDestination(db, tc.url);
+    const bdeps = backupDeps(tc, db, root, lib);
+    assert((await runCloudBackup(db, bdeps, { destinationId: d.id })).state === 'done', 'backed up');
+    const rdeps = restoreDeps(bdeps.client);
+    const libMtime = statSync(lib).mtimeMs;
+    const all = await verifyCloudBackup(db, rdeps, { destinationId: d.id, mode: 'all' });
+    assert(all.state === 'done' && all.filesChecked === files.length && all.failed.length === 0, `everything checked: ${JSON.stringify(all)}`);
+    assert(statSync(lib).mtimeMs === libMtime && partsLeft(lib).length === 0, 'nothing placed in the library');
+    const run = db.prepare(`SELECT verify, state, files_checked FROM backup_run WHERE destination_id = ? ORDER BY started_at DESC, id DESC LIMIT 1`).get(d.id) as { verify: number; state: string; files_checked: number };
+    assert(run.verify === 1 && run.state === 'done' && run.files_checked === files.length, 'recorded as a verify run');
+
+    const cName = (db.prepare(`SELECT c.audio_name FROM cloud_file c JOIN audio_file a ON a.id = c.file_id WHERE a.path = ?`).get(f('tone-c.mp3')) as { audio_name: string }).audio_name;
+    const good = tc.fake.objects.get(cName)!;
+    const bad = new Uint8Array(good); bad[bad.length >> 1] ^= 1;
+    tc.fake.objects.set(cName, bad);
+    const one = await verifyCloudBackup(db, rdeps, { destinationId: d.id, mode: 'all' });
+    assert(one.state === 'done' && one.failed.length === 1 && one.failed[0].path === f('tone-c.mp3'), `a damaged object is reported: ${JSON.stringify(one.failed)}`);
+    tc.fake.objects.set(cName, good);
+
+    const snap = (await bdeps.client.snapshots())[0].name;
+    const sgood = tc.fake.objects.get(snap)!;
+    const sbad = new Uint8Array(sgood); sbad[sbad.length >> 1] ^= 1;
+    tc.fake.objects.set(snap, sbad);
+    const s = await verifyCloudBackup(db, rdeps, { destinationId: d.id, mode: 'sample' });
+    assert(s.state === 'failed' && s.error === SNAPSHOT_FAILED, `a damaged snapshot fails the run: ${s.state} ${s.error}`);
+    tc.fake.objects.set(snap, sgood);
   } finally {
     tc.stop();
   }

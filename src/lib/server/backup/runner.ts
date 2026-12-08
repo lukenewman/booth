@@ -8,6 +8,7 @@ import { resolvedInboxRoot, resolvedKeptRoot, resolvedLibraryRoot } from '../sou
 import { backupStatus, getDestination, listDestinations, markInterruptedRuns, MUSIC_APP_PLACE, namePlaces, recordFailedRun, runLibraryBackup, type BackupDeps, type BackupResult, type CloudDestinationState, type Place } from './library';
 import { runCloudBackup } from '../cloudBackup/run';
 import { cloudBackupState, liveCloudBackupDeps, liveRestoreDeps, PAUSED_MESSAGE, UNREACHABLE_MESSAGE } from '../cloudBackup/live';
+import { verifyCloudBackup } from '../cloudBackup/verify';
 import { missingInCloud, restoreFiles, type RestoreDeps, type RestoreResult } from '../cloudBackup/restore';
 
 /**
@@ -68,7 +69,7 @@ export function isBackupRunning(): boolean {
  * unless backups are already going. Returns false when they were. Stop ends
  * the current one and skips the rest.
  */
-export function startBackup(db: Database, opts: { destinationIds?: string[]; verify?: boolean } = {}): boolean {
+export function startBackup(db: Database, opts: { destinationIds?: string[]; verify?: boolean | 'all' } = {}): boolean {
   recoverOnce(db);
   if (state.running) return false;
   state.stopRequested = false;
@@ -79,10 +80,10 @@ export function startBackup(db: Database, opts: { destinationIds?: string[]; ver
       if (state.stopRequested) break;
       try {
         if (getDestination(db, destinationId)?.kind === 'cloud') {
-          last = await cloudRun(db, destinationId);
+          last = opts.verify ? await cloudVerify(db, destinationId, opts.verify === 'all' ? 'all' : 'sample') : await cloudRun(db, destinationId);
           continue;
         }
-        last = await runLibraryBackup(db, realDeps(db), { destinationId, places: backupPlaces(db), verify: opts.verify, shouldStop: () => state.stopRequested });
+        last = await runLibraryBackup(db, realDeps(db), { destinationId, places: backupPlaces(db), verify: !!opts.verify, shouldStop: () => state.stopRequested });
       } catch (e) {
         // One destination's trouble never keeps the next from backing up.
         console.warn(`[backup] ${destinationId} failed:`, e);
@@ -111,6 +112,19 @@ async function cloudRun(db: Database, destinationId: string): Promise<BackupResu
   }
   const r = await runCloudBackup(db, deps, { destinationId, shouldStop: () => state.stopRequested });
   console.log(`[backup] Booth Cloud ${r.state}: ${r.audioUploaded} audio, ${r.tagsUploaded} tags, ${r.extrasUploaded} Booth files uploaded (${(r.bytesUploaded / 1e6).toFixed(1)} MB), ${r.filesSkipped} already there, ${r.changedWhileReading} changed while reading, ${r.failed.length} failed${r.error ? ` — ${r.error}` : ''}`);
+  return r;
+}
+
+/** Download and check a sample of what Booth Cloud holds (or all of it), placing nothing. */
+async function cloudVerify(db: Database, destinationId: string, mode: 'sample' | 'all'): Promise<BackupResult> {
+  const deps = await liveRestoreDeps();
+  if (deps === 'needs_code' || deps === 'offline') {
+    const error = deps === 'needs_code' ? PAUSED_MESSAGE : UNREACHABLE_MESSAGE;
+    recordFailedRun(db, destinationId, error);
+    return { state: 'failed', filesCopied: 0, filesSkipped: 0, filesMoved: 0, filesChecked: 0, bytesCopied: 0, failed: [], error };
+  }
+  const r = await verifyCloudBackup(db, deps, { destinationId, mode, shouldStop: () => state.stopRequested });
+  console.log(`[backup] Booth Cloud verify (${mode}) ${r.state}: ${r.filesChecked} checked, ${r.failed.length} failed${r.error ? ` — ${r.error}` : ''}`);
   return r;
 }
 
