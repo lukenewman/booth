@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
-import { listAudioFiles, runInboxIngest } from '../src/lib/server/sources/local/ingest';
+import { listAudioFiles, runInboxIngest, settleState } from '../src/lib/server/sources/local/ingest';
 import { buildLocalResult } from '../src/lib/server/sources/local/localResult';
 import { readTags } from '../src/lib/server/library/tags';
 import { releaseIdForTags } from '../src/lib/server/sources/local/sync';
@@ -52,6 +52,9 @@ function writeWav(path: string, ms = 200): void {
 }
 
 // --- Nothing in the inbox is not an error --------------------------
+// Every pass reads the clock once; make each one a full settle window after the last.
+let clock = 0;
+settleState.now = () => (clock += 3000);
 const empty = await runInboxIngest(inbox, library);
 assert(empty.ingested === 0 && empty.waiting === 0, 'an empty inbox does nothing');
 assert(existsSync(inbox), 'the inbox is created so there is somewhere to drop files');

@@ -1,4 +1,6 @@
-import { env } from '$lib/server/env';
+import { env, setEnv } from '$lib/server/env';
+import { writeSetting } from '$lib/server/settings';
+import { ingestHooks } from './ingest';
 import { defaultInboxRoot, defaultLibraryRoot } from './ingest_paths';
 import { keptRootFor } from '../../handover/paths';
 
@@ -20,3 +22,17 @@ export function resolvedLibraryRoot(): string {
 export function resolvedKeptRoot(): string {
   return env.BOOTH_KEPT_ORIGINALS_PATH || keptRootFor(resolvedLibraryRoot());
 }
+
+/**
+ * The first time files are filed into a Booth folder nobody chose (the
+ * default), save it, so a later change of default can't strand them.
+ * Returns whether it saved.
+ */
+export function rememberLibraryRoot(libraryRoot: string): boolean {
+  if (env.BOOTH_LIBRARY_PATH?.trim() || env.BOOTH_SUGGESTED_LIBRARY_PATH?.trim()) return false;
+  writeSetting('BOOTH_LIBRARY_PATH', libraryRoot);
+  setEnv('BOOTH_LIBRARY_PATH', libraryRoot);
+  console.log(`[library] first files filed into ${libraryRoot}; saved it as the Booth folder`);
+  return true;
+}
+ingestHooks.filedInto = rememberLibraryRoot;

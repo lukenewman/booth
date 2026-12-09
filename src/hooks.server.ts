@@ -1,15 +1,19 @@
 import type { Handle } from '@sveltejs/kit';
 import { building } from '$app/environment';
-import { env } from '$lib/server/env';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { env, setEnv } from '$lib/server/env';
 import { getDb } from '$lib/server/db';
 import { runSync } from '$lib/server/library/sync_run';
 import { listSources } from '$lib/server/sources/registry';
 import { listFolderSources } from '$lib/server/library/folders';
 import { dropWatcher } from '$lib/server/sources/local/drop_watcher';
+import { adoptLegacyLibrary } from '$lib/server/sources/local/legacy_library';
+import { defaultLibraryRoot } from '$lib/server/sources/local/ingest_paths';
 import { createScheduler, parseIntervalMinutes } from '$lib/server/library/scheduler';
 import { maybeSnapshot, seedPlaylistJournal } from '$lib/server/backup';
 import { maybeCloudBackup } from '$lib/server/backup/runner';
-import { loadSettingsFile } from '$lib/server/settings';
+import { loadSettingsFile, writeSetting } from '$lib/server/settings';
 import { resumeOnce } from '$lib/server/takeover/runner';
 import { resumeOwnedWritesOnce } from '$lib/server/library/ownedWritesLive';
 import { recoverHandoverOnce } from '$lib/server/handover/engine';
@@ -143,6 +147,28 @@ function startDropWatcher() {
   dropWatcher().start();
 }
 
+// Before any sync: an install that never chose a Booth folder filed its drops in
+// the data folder, and the default has moved since. Idempotent.
+let legacyLibraryChecked = false;
+function adoptLegacyLibraryOnce() {
+  if (legacyLibraryChecked) return;
+  legacyLibraryChecked = true;
+  try {
+    adoptLegacyLibrary({
+      dataDir: dirname(env.BOOTH_DB_PATH ?? join(homedir(), '.booth', 'booth.db')),
+      saved: env.BOOTH_LIBRARY_PATH || env.BOOTH_SUGGESTED_LIBRARY_PATH,
+      defaultRoot: defaultLibraryRoot(),
+      save: (path) => {
+        writeSetting('BOOTH_LIBRARY_PATH', path);
+        setEnv('BOOTH_LIBRARY_PATH', path);
+      },
+      log: (line) => console.log(line),
+    });
+  } catch (e) {
+    console.warn('[library] could not check the old library folder:', e);
+  }
+}
+
 let snapshotChecked = false;
 function snapshotOnBoot() {
   if (snapshotChecked) return;
@@ -163,6 +189,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (building) return resolve(event);
   // A build without Booth Cloud (BOO-238) has none of its routes: connecting, pairing, cloud backup, restoring.
   if (!CLOUD_FEATURE && /^\/api\/(cloud|restore|backup\/cloud)(\/|$)/.test(event.url.pathname)) return new Response('Not found', { status: 404 });
+  adoptLegacyLibraryOnce();
   if (!syncDisabled) {
     autoSyncAll();
     startScheduledSync();

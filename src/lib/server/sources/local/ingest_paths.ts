@@ -50,27 +50,58 @@ export interface IngestTags {
   trackNumber?: number;
 }
 
+/** How long a file must have held its current size before it counts as settled. */
+export const SETTLE_MIN_MS = 3000;
+
+/** A size and when it was first seen at that size. */
+export interface Seen {
+  size: number;
+  firstSeenAt: number;
+}
+
 /**
- * A file is ready when two consecutive scans saw it at the same size.
+ * A file is ready when an earlier scan saw it at the same size AND that size
+ * has held for at least `minMs`.
  *
  * The alternative — reacting the moment a file appears — imports whatever has
  * landed so far, which for a large FLAC over a network share is a truncated
- * track that then has to be noticed and re-done by hand. Waiting one scan costs
+ * track that then has to be noticed and re-done by hand. Waiting costs
  * nothing, because nobody is watching the folder for the file to vanish.
+ *
+ * The time floor matters because the checks share one memory: a drop check
+ * that just ran would otherwise let a sync started milliseconds later count as
+ * the "second look", though the file was never watched for any length of time.
  *
  * Empty files are never ready: a zero-byte file is stable in exactly the same
  * way as a finished one, and is never a track.
  */
 export function pickStable(
-  previous: ReadonlyMap<string, number>,
+  previous: ReadonlyMap<string, Seen>,
   current: ReadonlyMap<string, number>,
+  now: number,
+  minMs: number = SETTLE_MIN_MS,
 ): string[] {
   const ready: string[] = [];
   for (const [path, size] of current) {
     if (size <= 0) continue;
-    if (previous.get(path) === size) ready.push(path);
+    const seen = previous.get(path);
+    if (seen && seen.size === size && now - seen.firstSeenAt >= minMs) ready.push(path);
   }
   return ready.sort();
+}
+
+/** The settle memory after a scan: an unchanged size keeps its first-seen time, a new or changed one starts now. */
+export function updateSeen(
+  previous: ReadonlyMap<string, Seen>,
+  current: ReadonlyMap<string, number>,
+  now: number,
+): Map<string, Seen> {
+  const next = new Map<string, Seen>();
+  for (const [path, size] of current) {
+    const seen = previous.get(path);
+    next.set(path, seen && seen.size === size ? seen : { size, firstSeenAt: now });
+  }
+  return next;
 }
 
 /**

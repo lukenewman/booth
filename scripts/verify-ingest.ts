@@ -4,6 +4,8 @@ import {
   isAudioFile,
   ingestTargetPath,
   pickStable,
+  updateSeen,
+  SETTLE_MIN_MS,
   dedupePath,
 } from '../src/lib/server/sources/local/ingest_paths';
 
@@ -28,23 +30,33 @@ assert(!isAudioFile('/x/song.mp3.part'), 'partial download is not audio');
 assert(!isAudioFile('/x/song.mp3.crdownload'), 'chrome partial is not audio');
 
 // --- A file is ready only once it stops growing ---------------------
-const first = new Map([['/i/a.mp3', 100], ['/i/b.mp3', 5_000]]);
-const second = new Map([['/i/a.mp3', 100], ['/i/b.mp3', 9_000]]);
+const T0 = 1_000_000;
+const sizes1 = new Map([['/i/a.mp3', 100], ['/i/b.mp3', 5_000]]);
+const sizes2 = new Map([['/i/a.mp3', 100], ['/i/b.mp3', 9_000]]);
+const seen1 = updateSeen(new Map(), sizes1, T0);
+const later = T0 + SETTLE_MIN_MS;
 assert(
-  JSON.stringify(pickStable(first, second)) === JSON.stringify(['/i/a.mp3']),
+  JSON.stringify(pickStable(seen1, sizes2, later)) === JSON.stringify(['/i/a.mp3']),
   'only the file whose size held steady is ready',
 );
-assert(pickStable(new Map(), second).length === 0, 'nothing is ready on the first pass');
-// A file that appears and finishes between two passes still has to wait one
-// more pass — we cannot tell "finished" from "paused mid-copy".
+assert(pickStable(new Map(), sizes2, later).length === 0, 'nothing is ready on the first pass');
+// The same size twice is not enough on its own: it has to have held for the window.
+assert(pickStable(seen1, sizes1, T0 + 5).length === 0, 'seen again 5 ms later is not ready');
+assert(pickStable(seen1, sizes1, T0 + SETTLE_MIN_MS - 1).length === 0, 'one ms short of the window is not ready');
+assert(pickStable(seen1, sizes1, T0 + SETTLE_MIN_MS).length === 2, 'at the window both are ready');
+// A changed size restarts the clock.
+const seen2 = updateSeen(seen1, sizes2, later);
+assert(seen2.get('/i/a.mp3')!.firstSeenAt === T0, 'an unchanged size keeps its first-seen time');
+assert(seen2.get('/i/b.mp3')!.firstSeenAt === later, 'a changed size starts again');
 const third = new Map([['/i/b.mp3', 9_000]]);
+assert(pickStable(seen2, third, later + 10).length === 0, 'a file that just changed is not ready');
 assert(
-  JSON.stringify(pickStable(second, third)) === JSON.stringify(['/i/b.mp3']),
-  'a file that settles becomes ready on the next pass',
+  JSON.stringify(pickStable(seen2, third, later + SETTLE_MIN_MS)) === JSON.stringify(['/i/b.mp3']),
+  'a file that holds its size for the window becomes ready',
 );
 // Zero-byte files are never ready, however long they sit there.
 const emptyTwice = new Map([['/i/c.mp3', 0]]);
-assert(pickStable(emptyTwice, emptyTwice).length === 0, 'an empty file is never ready');
+assert(pickStable(updateSeen(new Map(), emptyTwice, T0), emptyTwice, T0 + 99_999).length === 0, 'an empty file is never ready');
 
 // --- Naming ---------------------------------------------------------
 assert(

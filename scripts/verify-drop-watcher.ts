@@ -7,6 +7,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { settleState } from '../src/lib/server/sources/local/ingest';
 import { checkDrop } from '../src/lib/server/sources/local/drop_check';
 import { createDropWatcher } from '../src/lib/server/sources/local/drop_watcher';
 
@@ -18,6 +19,8 @@ function check(label: string, actual: unknown, expected: unknown) {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const timing = { pollMs: 200, debounceMs: 20, settleMs: 50 };
+// Run the settle window (3 s) at 100x: it is 30 ms here, under the watcher's settleMs.
+settleState.now = () => Date.now() * 100;
 
 function scenario(opts: { syncMs?: number; failIt?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'booth-drop-'));
@@ -165,6 +168,91 @@ function scenario(opts: { syncMs?: number; failIt?: boolean } = {}) {
   console.warn = warn;
   check('a sync that always throws is retried at most once per poll period', calls <= 4 && calls >= 1, true);
   w.stop();
+  rmSync(root, { recursive: true, force: true });
+}
+
+// A sync that keeps throwing backs off: pollMs, then double, to the cap; a changed ready set or checkNow() tries at once.
+{
+  const root = mkdtempSync(join(tmpdir(), 'booth-drop-'));
+  writeFileSync(join(root, 'a.mp3'), 'aaaa');
+  const callTimes: number[] = [];
+  let fire: () => void = () => {};
+  let okNext = false;
+  const w = createDropWatcher(
+    {
+      inboxRoot: () => root,
+      legacyInboxRoot: () => null,
+      check: checkDrop,
+      watch: (_d, onEvent) => { fire = onEvent; return () => {}; },
+      sync: async () => { callTimes.push(Date.now()); if (okNext) return {}; throw new Error('persistent'); },
+    },
+    { ...timing, maxBackoffMs: 800 },
+  );
+  const warn = console.warn;
+  console.warn = () => {};
+  const t0 = Date.now();
+  w.start();
+  for (let i = 0; i < 40; i++) { fire(); await sleep(50); } // events every 50 ms for 2 s must not defeat it
+  check('events do not defeat the back-off: far fewer tries than checks', callTimes.length <= 6, true);
+  const gaps = callTimes.slice(1).map((t, i) => t - callTimes[i]!);
+  check('gaps grow (first gap ≥ one poll, a later one ≥ twice that)', gaps.length >= 3 && gaps[0]! >= 190 && gaps[1]! >= 380, true);
+  check('…and stop at the cap', gaps.every((g) => g <= 800 + 150), true);
+  const before = callTimes.length;
+  writeFileSync(join(root, 'b.mp3'), 'bbbb'); // the ready set changes
+  fire();
+  await sleep(timing.settleMs + 150);
+  check('a changed set of ready files is tried at once, not after the back-off', callTimes.length > before, true);
+  const beforeNow = callTimes.length;
+  await w.checkNow();
+  await sleep(60);
+  check('checkNow() clears the back-off', callTimes.length > beforeNow, true);
+  okNext = true;
+  await w.checkNow();
+  await sleep(100);
+  const afterOk = callTimes.length;
+  void t0;
+  console.warn = warn;
+  check('a successful sync resets: tries went through', afterOk > beforeNow, true);
+  w.stop();
+  rmSync(root, { recursive: true, force: true });
+}
+
+// A dev reload replaces the process-wide watcher: the old one is stopped, plain state carries over, and it starts only if the old one did.
+{
+  const root = mkdtempSync(join(tmpdir(), 'booth-drop-'));
+  process.env.BOOTH_INBOX_PATH = join(root, 'inbox');
+  process.env.BOOTH_LIBRARY_PATH = join(root, 'library');
+  process.env.BOOTH_DB_PATH = join(root, 'data', 'booth.db');
+  const g = globalThis as { __boothDropWatcher?: any };
+  const mkOld = (started: boolean) => {
+    const o = { stops: 0, stop() { o.stops++; }, snapshot: () => ({ started, failed: new Map([['/x.mp3', 7]]), last: { lastCheckedAt: 'then', waiting: 2, zips: 1 } }) };
+    return o;
+  };
+  const oldStarted = mkOld(true);
+  g.__boothDropWatcher = oldStarted;
+  await import('../src/lib/server/sources/local/drop_watcher.ts?reload=1');
+  const fresh1 = g.__boothDropWatcher;
+  check('the old watcher was stopped', oldStarted.stops, 1);
+  check('a new watcher replaced it', fresh1 !== oldStarted && typeof fresh1.checkNow === 'function', true);
+  const snap1 = fresh1.snapshot();
+  check('it carries the failed map and last check', [snap1.failed.get('/x.mp3'), snap1.last.lastCheckedAt, snap1.last.waiting], [7, 'then', 2]);
+  check('it is started because the old one was', snap1.started, true);
+  fresh1.stop();
+
+  const oldIdle = mkOld(false);
+  g.__boothDropWatcher = oldIdle;
+  await import('../src/lib/server/sources/local/drop_watcher.ts?reload=2');
+  const fresh2 = g.__boothDropWatcher;
+  check('an unstarted old watcher gives an unstarted new one', fresh2.snapshot().started, false);
+  check('…and was stopped too', oldIdle.stops, 1);
+
+  // An older build's watcher has no snapshot: replaced anyway, and not started.
+  const bare = { stops: 0, stop() { bare.stops++; } };
+  g.__boothDropWatcher = bare;
+  await import('../src/lib/server/sources/local/drop_watcher.ts?reload=3');
+  check('a watcher with no snapshot is stopped and replaced', [bare.stops, g.__boothDropWatcher !== bare], [1, true]);
+  g.__boothDropWatcher.stop();
+  delete g.__boothDropWatcher;
   rmSync(root, { recursive: true, force: true });
 }
 

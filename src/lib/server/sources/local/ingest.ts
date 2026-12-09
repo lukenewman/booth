@@ -7,7 +7,7 @@ import type { BoothTrackFacts } from '../../library/tag_schema';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import type { SourceRelease, SourceTrack } from '../types';
 import { isSingleReleaseKey } from './release_key';
-import { dedupePath, ingestTargetPath, isAudioFile, pickStable } from './ingest_paths';
+import { dedupePath, ingestTargetPath, isAudioFile, pickStable, updateSeen, type Seen } from './ingest_paths';
 import {
   DATE_ADDED_KEY,
   DATE_ADDED_ORIGIN_KEY,
@@ -44,6 +44,12 @@ export interface AddedItem { artist: string; album: string | null; tracks: numbe
 /** Where a drop whose audio Booth already has waits, inside the drop folder. Never filed, never deleted. */
 export const ALREADY_IN_BOOTH = 'Already in Booth';
 
+/**
+ * Set by ingest_env (which may read settings): called with Booth's folder after
+ * a pass filed something into it, so a default nobody ever chose gets saved.
+ */
+export const ingestHooks: { filedInto?: (libraryRoot: string) => void } = {};
+
 /** With these, a drop is checked against the library and tagged on arrival (BOO-77). */
 export interface IngestDeps {
   fingerprint(path: string): Promise<string>;
@@ -53,13 +59,18 @@ export interface IngestDeps {
 }
 
 /**
- * Sizes from the previous pass, for the settle check in `pickStable`.
+ * What the last pass saw: each audio file's size and when it was first seen at
+ * that size, for the settle check in `pickStable`. `now` is the clock, swappable
+ * for a verify script.
  *
  * Process-local on purpose: it is a debounce, not state worth persisting. A
  * restart costs one extra pass before a half-copied file is ingested, which is
  * the safe direction to fail.
  */
-export const settleState: { previous: Map<string, number> } = { previous: new Map() };
+export const settleState: { previous: Map<string, Seen>; now: () => number } = { previous: new Map(), now: () => Date.now() };
+
+/** Folders a browser is still filling (Safari's `name.ext.download` package holds the partial file under its real name). */
+export const isPartialDownloadDir = (name: string) => name.toLowerCase().endsWith('.download');
 
 /** Current size of every audio file under the inbox, as one ingest pass sees them. */
 /**
@@ -96,7 +107,7 @@ function* walkAudioFiles(root: string, skipPaths: string[]): Generator<string> {
       // and anything else that is not the user's music.
       if (entry.name.startsWith('.')) continue;
       // Never read a Booth backup back in as library files.
-      if (entry.isDirectory() && (entry.name === 'Booth Backup' || entry.name === ALREADY_IN_BOOTH)) continue;
+      if (entry.isDirectory() && (entry.name === 'Booth Backup' || entry.name === ALREADY_IN_BOOTH || isPartialDownloadDir(entry.name))) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         // The drop folder can sit inside Booth's folder; its files are not tracks yet.
@@ -134,7 +145,9 @@ export async function runInboxIngest(
 
   const current = inboxSizes(inboxRoot, [libraryRoot]);
 
-  const ready = new Set(pickStable(settleState.previous, current));
+  const now = settleState.now();
+  const ready = new Set(pickStable(settleState.previous, current, now));
+  const seenNow = updateSeen(settleState.previous, current, now);
   const filedThisPass = new Set<string>();
   summary.waiting = current.size - ready.size;
 
@@ -178,8 +191,17 @@ export async function runInboxIngest(
     }
   }
 
-  settleState.previous = current;
-  if (summary.ingested > 0) pruneEmptyDirs(inboxRoot);
+  // Filed and failed files drop out of the memory; the rest keep their first-seen times.
+  for (const path of [...seenNow.keys()]) if (!current.has(path)) seenNow.delete(path);
+  settleState.previous = seenNow;
+  if (summary.ingested > 0) {
+    pruneEmptyDirs(inboxRoot);
+    try {
+      ingestHooks.filedInto?.(libraryRoot);
+    } catch (e) {
+      console.warn('[ingest] could not save Booth’s folder:', e);
+    }
+  }
   return summary;
 }
 
