@@ -10,13 +10,15 @@ import type { SyncResult } from './engine';
 export interface Stick {
 	id: string;
 	name: string;
+	/** The drive it was last seen on, to recognise it if its record is deleted. */
+	volumeUuid: string | null;
 	selection: StickSelection;
 	lastSyncedAt: string | null;
 	lastPlaylistKeys: Record<string, string> | null;
 	lastResult: Omit<SyncResult, 'playlistKeys'> | null;
 }
 
-interface Row { id: string; name: string; selection: string; last_synced_at: string | null; last_playlist_keys: string | null; last_result: string | null }
+interface Row { id: string; name: string; volume_uuid: string | null; selection: string; last_synced_at: string | null; last_playlist_keys: string | null; last_result: string | null }
 
 const parse = <T>(s: string | null, fallback: T): T => {
 	try {
@@ -29,6 +31,7 @@ const parse = <T>(s: string | null, fallback: T): T => {
 const toStick = (r: Row): Stick => ({
 	id: r.id,
 	name: r.name,
+	volumeUuid: r.volume_uuid,
 	selection: parse(r.selection, { folderIds: [], playlistIds: [] }),
 	lastSyncedAt: r.last_synced_at,
 	lastPlaylistKeys: parse(r.last_playlist_keys, null),
@@ -51,6 +54,12 @@ export function createStick(db: Database, name: string, id = ulid()): Stick {
 
 export function renameStick(db: Database, id: string, name: string): void {
 	db.prepare(`UPDATE stick SET name = ? WHERE id = ?`).run(name.trim() || 'Untitled stick', id);
+}
+
+/** Remembers the drive a stick is on; a drive holds one stick, so no other keeps that drive. */
+export function rememberVolume(db: Database, id: string, uuid: string): void {
+	db.prepare(`UPDATE stick SET volume_uuid = NULL WHERE volume_uuid = ? AND id <> ?`).run(uuid, id);
+	db.prepare(`UPDATE stick SET volume_uuid = ? WHERE id = ?`).run(uuid, id);
 }
 
 export function setSelection(db: Database, id: string, sel: StickSelection): void {

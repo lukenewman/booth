@@ -15,11 +15,42 @@ import { getTracksByIds } from '../library/queries';
 import { jobFor, unanalysed } from './jobs';
 import { analysisActive } from '../analysis/queue';
 import { readRecord, writeRecord } from './record';
-import { behindBy, createStick, getStick, isVolumeIgnored, listSticks, type Stick } from './sticks';
+import { behindBy, createStick, getStick, isVolumeIgnored, listSticks, rememberVolume, type Stick } from './sticks';
 import { forgetVolumeCache, listVolumes, type Volume } from './volumes';
 
-export function sticksOverview(db: Database) {
+/** A plugged-in drive, as far as the sticks screens are concerned. */
+export type StickDrive = Volume & {
+	/** Recognised by its drive id because Booth's record on it is gone; the next sync writes everything again. */
+	recordLost?: boolean;
+};
+
+/** A drive id diskutil gave (parseDiskutilInfo falls back to the mount point when there's none). */
+const realUuid = (uuid: string) => !uuid.startsWith('/');
+
+/**
+ * The plugged-in drives, each tied to the stick it holds. A drive is a stick by
+ * the record on it; one whose record was deleted (the whole PIONEER folder
+ * thrown away, say) is still the stick last seen on that drive, rather than a
+ * new drive to set up again as a second stick of the same name.
+ */
+export function stickDrives(db: Database): StickDrive[] {
 	const volumes = listVolumes();
+	const sticks = listSticks(db);
+	const known = new Set(sticks.map((s) => s.id));
+	for (const v of volumes) {
+		const s = v.stickId && known.has(v.stickId) ? sticks.find((x) => x.id === v.stickId)! : null;
+		if (s && realUuid(v.uuid) && s.volumeUuid !== v.uuid) rememberVolume(db, s.id, v.uuid);
+	}
+	const mountedIds = new Set(volumes.map((v) => v.stickId).filter(Boolean));
+	return volumes.map((v) => {
+		if (v.stickId || !realUuid(v.uuid)) return v;
+		const s = sticks.find((x) => x.volumeUuid === v.uuid && !mountedIds.has(x.id));
+		return s ? { ...v, stickId: s.id, hasRekordboxExport: false, recordLost: true } : v;
+	});
+}
+
+export function sticksOverview(db: Database) {
+	const volumes = stickDrives(db);
 	const sticks = listSticks(db).map((s) => ({
 		id: s.id,
 		name: s.name,
@@ -32,8 +63,20 @@ export function sticksOverview(db: Database) {
 	return { sticks, volumes: volumes.filter((v) => !(v.stickId && known.has(v.stickId)) && !isVolumeIgnored(db, v.uuid)) };
 }
 
-export function mountedVolume(stickId: string): Volume | null {
-	return listVolumes().find((v) => v.stickId === stickId) ?? null;
+export function mountedVolume(db: Database, stickId: string): StickDrive | null {
+	return stickDrives(db).find((v) => v.stickId === stickId) ?? null;
+}
+
+/**
+ * Before syncing a stick recognised by its drive id: put a fresh record back
+ * with the stick's id, so the sync keeps it this stick. Its tracks start
+ * again (the old record is gone), at the same paths, so copies overwrite the
+ * files still there rather than sitting beside them.
+ */
+export function restoreRecord(v: StickDrive): void {
+	if (!v.recordLost || !v.stickId || readRecord(v.mountPoint)) return;
+	writeRecord(v.mountPoint, { version: 1, stickId: v.stickId, writtenAt: new Date().toISOString(), pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
+	forgetVolumeCache();
 }
 
 /** Turns a plugged-in drive into a stick: a record on it (so it's recognised) and a row here. */
@@ -46,7 +89,9 @@ export function setUpVolume(db: Database, uuid: string, name: string): Stick | n
 	const stickId = ulid();
 	writeRecord(v.mountPoint, { version: 1, stickId, writtenAt: new Date().toISOString(), pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
 	forgetVolumeCache();
-	return createStick(db, name || v.name, stickId);
+	const stick = createStick(db, name || v.name, stickId);
+	if (realUuid(v.uuid)) rememberVolume(db, stick.id, v.uuid);
+	return getStick(db, stick.id);
 }
 
 /**
@@ -67,7 +112,7 @@ function selectedTracks(db: Database, stickId: string, selection: Stick['selecti
 export function stickPage(db: Database, id: string) {
 	const stick = getStick(db, id);
 	if (!stick) return null;
-	const mounted = mountedVolume(id);
+	const mounted = mountedVolume(db, id);
 	const playlists = db
 		.prepare(`SELECT id, name, folder_id AS folderId, rule IS NOT NULL AS isSmart FROM playlist ORDER BY name COLLATE NOCASE`)
 		.all() as { id: string; name: string; folderId: string | null; isSmart: number }[];

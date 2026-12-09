@@ -291,6 +291,9 @@
         {#if page.stick.lastSyncedAt} · last synced {new Date(page.stick.lastSyncedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}{/if}
         {#if !page.mounted && page.stick.lastSyncedAt} · {page.behind > 0 ? `${plural(page.behind, 'playlist')} behind` : 'up to date'}{/if}
       </p>
+      {#if page.mounted?.recordLost}
+        <p class="hint">Booth’s notes on this stick were deleted. The next sync writes everything again.</p>
+      {/if}
     </header>
 
     {#if page.mounted && p && p.totalBytes > 0}

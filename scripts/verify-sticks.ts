@@ -60,6 +60,38 @@ markReady(db, { id: 'f-a', fingerprint: null });
 const after = stickPage(db, s.id)!;
 assert(after.prep.needs === nBefore - 1 && !after.prep.tracks.some((t) => t.id === id.a), 'a track marked ready leaves the list');
 
+// A stick whose record was deleted (its PIONEER folder thrown away) is still that stick, by its drive (BOO-268).
+{
+	const { setUpVolume, sticksOverview, mountedVolume, restoreRecord } = await import('../src/lib/server/stick/service');
+	const { forgetVolumeCache } = await import('../src/lib/server/stick/volumes');
+	const { readRecord } = await import('../src/lib/server/stick/record');
+	const { mkdirSync, rmSync } = await import('node:fs');
+	const drive = join(process.env.BOOTH_FAKE_VOLUMES!, 'SCHTICK');
+	mkdirSync(drive);
+	forgetVolumeCache();
+	const set = setUpVolume(db, 'fake-SCHTICK', 'SCHTICK')!;
+	assert(getStick(db, set.id)!.volumeUuid === 'fake-SCHTICK', 'setting a drive up remembers which drive it is');
+	rmSync(join(drive, 'PIONEER'), { recursive: true });
+	forgetVolumeCache();
+	const o = sticksOverview(db);
+	assert(o.volumes.length === 0, 'the drive is not offered as a new drive to set up');
+	const m = o.sticks.find((x) => x.id === set.id)?.mounted;
+	assert(!!m && m.mountPoint === drive && (m as { recordLost?: boolean }).recordLost === true, 'the stick shows as plugged in, its record lost');
+	restoreRecord(mountedVolume(db, set.id)!);
+	assert(readRecord(drive)?.stickId === set.id, 'before a sync, the record goes back with the same stick id');
+	forgetVolumeCache();
+	assert(mountedVolume(db, set.id)?.recordLost === undefined, 'then it is recognised by its record again');
+	// A second stick set up on the same drive (the old duplicate) takes the drive over; the first stops claiming it.
+	rmSync(join(drive, 'PIONEER'), { recursive: true });
+	forgetVolumeCache();
+	const again = createStick(db, 'SCHTICK');
+	const { rememberVolume } = await import('../src/lib/server/stick/sticks');
+	rememberVolume(db, again.id, 'fake-SCHTICK');
+	assert(getStick(db, set.id)!.volumeUuid === null && sticksOverview(db).sticks.filter((x) => x.mounted).length === 1, 'one drive is one stick');
+	deleteStick(db, set.id);
+	deleteStick(db, again.id);
+}
+
 deleteStick(db, s.id);
 assert(listSticks(db).length === 0, 'deleted');
 if (failures) process.exit(1);

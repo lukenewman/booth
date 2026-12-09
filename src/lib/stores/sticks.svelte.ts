@@ -4,7 +4,7 @@
  * be plugged in at any time. `available` stays false where there's no sticks
  * API (Booth Cloud, the phone), which hides the whole section.
  */
-export interface StickVolume { mountPoint: string; name: string; uuid: string; fsType: string; totalBytes: number; freeBytes: number; stickId: string | null; hasRekordboxExport: boolean }
+export interface StickVolume { mountPoint: string; name: string; uuid: string; fsType: string; totalBytes: number; freeBytes: number; stickId: string | null; hasRekordboxExport: boolean; recordLost?: boolean }
 export type StickJob =
   | { state: 'analysing'; waiting: number }
   | { state: 'syncing'; progress: { phase: string; done: number; total: number; current?: string; bytesDone?: number; bytesTotal?: number } }
@@ -22,11 +22,15 @@ class SticksStore {
     try {
       const r = await fetch('/api/sticks');
       if (!r.ok) {
-        this.available = false;
-        // No sticks API here (Booth Cloud, the phone): stop asking.
-        if (r.status === 404 && this.timer) {
-          clearInterval(this.timer);
-          this.timer = null;
+        // No sticks API here (Booth Cloud, the phone): hide the section and stop asking.
+        // Any other failure (a drive half-read while it changes) keeps what we had,
+        // or the section blinks out of the rail (BOO-268).
+        if (r.status === 404) {
+          this.available = false;
+          if (this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+          }
         }
         return;
       }

@@ -2,12 +2,13 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { cancelSync, jobFor, startSync } from '$lib/server/stick/jobs';
-import { mountedVolume } from '$lib/server/stick/service';
+import { mountedVolume, restoreRecord } from '$lib/server/stick/service';
 
 /** POST { confirmTakeover?, clearRekordbox? } → start (or return the running) sync. */
 export const POST: RequestHandler = async ({ params, request }) => {
-  const v = mountedVolume(params.id);
+  const v = mountedVolume(getDb(), params.id);
   if (!v) throw error(409, 'the stick is not plugged in');
+  restoreRecord(v);
   const body = (await request.json().catch(() => ({}))) as { confirmTakeover?: unknown; clearRekordbox?: unknown };
   return json({ job: startSync(getDb(), params.id, v.mountPoint, { confirmTakeover: body.confirmTakeover === true, clearRekordbox: body.clearRekordbox === true }) });
 };

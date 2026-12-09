@@ -3,7 +3,7 @@
 // short, rekordbox checks and takeover, and running out of space.
 // Needs ffmpeg; also runs scripts/cdj-validate.sh on the result.
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -202,6 +202,22 @@ const validate7 = Bun.spawnSync(['scripts/cdj-validate.sh', rbStick]);
 assert(validate7.exitCode === 0, 'both parsers accept the cleared stick');
 const keptRb = await syncStick(db, rbKeep, both, { ...quiet, confirmTakeover: true });
 assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD)) && existsSync(join(rbKeep, `${oldSlot}.DAT`)), 'a plain takeover keeps rekordbox\'s files');
+// A stick whose PIONEER folder was thrown away, its record put back by the service (BOO-268):
+// the sync rewrites everything at the old paths, without a second copy of each file.
+{
+	const { restoreRecord } = await import('../src/lib/server/stick/service');
+	const lost = join(dir, 'lost');
+	const first = await syncStick(db, lost, both, quiet);
+	const id = first.ok ? first.stickId : '';
+	const filesOf = (root: string): string[] => readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+	const audioBefore = filesOf(join(lost, 'Contents')).sort();
+	rmSync(join(lost, 'PIONEER'), { recursive: true });
+	restoreRecord({ mountPoint: lost, name: 'lost', uuid: 'fake-lost', fsType: 'exfat', totalBytes: 0, freeBytes: 0, stickId: id, hasRekordboxExport: false, recordLost: true });
+	const again = await syncStick(db, lost, both, quiet);
+	assert(again.ok && again.stickId === id, 'a stick with its record put back syncs as the same stick');
+	assert(JSON.stringify(filesOf(join(lost, 'Contents')).sort()) === JSON.stringify(audioBefore), 'its audio is rewritten in place, no second copies');
+	assert(Bun.spawnSync(['scripts/cdj-validate.sh', lost]).exitCode === 0, 'both parsers accept it');
+}
 const full = await syncStick(db, join(dir, 'empty'), both, { ...quiet, freeBytes: () => 0 });
 assert(!full.ok && full.problem.kind === 'no-space', 'refuses without space');
 if (failures) process.exit(1);
