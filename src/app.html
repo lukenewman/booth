@@ -11,6 +11,16 @@
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/icon-192.png" />
 		<title>booth</title>
+		<script>
+			// The desktop shell (Electrobun) swaps in its own pushState/replaceState
+			// that, while ⌘ is held, open the new address in a browser instead of
+			// going there. Booth keeps its search in the address, so ⌘V in the
+			// search bar opened Booth in a browser (BOO-280). Drop the override so
+			// the browser's own methods (still on History.prototype) apply.
+			for (const m of ['pushState', 'replaceState']) {
+				if (Object.prototype.hasOwnProperty.call(history, m)) delete history[m];
+			}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

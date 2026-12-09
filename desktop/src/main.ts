@@ -167,7 +167,9 @@ const win = new BrowserWindow({
 win.webview.on("new-window-open" as "dom-ready", (event) => {
 	const detail = (event as { data?: { detail?: string | { url?: string } } }).data?.detail;
 	const target = typeof detail === "string" ? detail : detail?.url;
-	if (target && /^https?:\/\//.test(target)) Utils.openExternal(target);
+	// Never Booth's own address: ⌘-click on an in-app link lands here too, and
+	// a browser tab on the local server is not what anyone meant (BOO-280).
+	if (target && /^https?:\/\//.test(target) && !target.startsWith(url)) Utils.openExternal(target);
 });
 
 ApplicationMenu.on("application-menu-clicked", (event) => {
