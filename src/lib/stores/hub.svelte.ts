@@ -7,7 +7,7 @@ import { backup } from './backup.svelte';
 import { musicLibrary } from './musicLibrary.svelte';
 import { toast } from './toast.svelte';
 
-export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'analysis' | 'takeover';
+export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' | 'folders' | 'drop' | 'analysis' | 'takeover';
 
 const WHY_KEY = 'booth.hub.whyClosed';
 function readWhyClosed(): Record<string, boolean> {
@@ -68,6 +68,34 @@ class HubStore {
     if (which === 'discogs') void this.checkDiscogs();
     await this.load();
     this.sourcesChanged();
+  }
+
+  /** Add to Library: look at the drop folder now (a settled file starts a sync), then show where it stands. */
+  droppingCheck = $state(false);
+  async checkDrop() {
+    if (this.droppingCheck) return;
+    this.droppingCheck = true;
+    try {
+      await fetch('/api/drop-folder/check', { method: 'POST' });
+    } catch { /* the reload below shows what's true */ }
+    finally {
+      this.droppingCheck = false;
+    }
+    await this.load();
+  }
+
+  /** Show a folder in Finder (home folder only, enforced by the server). Returns a plain-language problem, or null. */
+  async reveal(path: string): Promise<string | null> {
+    try {
+      const res = await fetch('/api/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
+      if (res.ok) return null;
+      const message = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'Couldn’t open that folder.';
+      toast.show(message, { kind: 'error' });
+      return message;
+    } catch {
+      toast.show('Couldn’t reach Booth.', { kind: 'error' });
+      return 'Couldn’t reach Booth.';
+    }
   }
 
   /** A sync finished or a source was connected: the rest of the app reloads what it shows. */

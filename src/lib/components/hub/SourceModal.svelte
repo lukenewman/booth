@@ -12,6 +12,7 @@
   import RekordboxPanel from '../RekordboxPanel.svelte';
   import BandcampPanel from '../BandcampPanel.svelte';
   import FolderSourcesPanel from '../FolderSourcesPanel.svelte';
+  import DropFolderPanel from '../DropFolderPanel.svelte';
   import AnalysisPanel from '../AnalysisPanel.svelte';
   import TakeoverPanel from '../TakeoverPanel.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
@@ -23,6 +24,7 @@
     discogs: 'Discogs',
     bandcamp: 'Bandcamp',
     folders: 'Folders',
+    drop: 'Add to Library',
     analysis: 'Analysis',
     takeover: 'Your files',
   };
@@ -80,6 +82,8 @@
         <BandcampPanel />
       {:else if key === 'folders'}
         <FolderSourcesPanel onChanged={bump} />
+      {:else if key === 'drop'}
+        <DropFolderPanel />
       {:else if key === 'analysis'}
         <AnalysisPanel />
       {:else if key === 'takeover'}

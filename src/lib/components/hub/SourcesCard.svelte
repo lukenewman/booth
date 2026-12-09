@@ -2,10 +2,12 @@
   import HubCard from './HubCard.svelte';
   import HubRow from './HubRow.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
-  import { importedLabel, syncedLabel } from '$lib/hub';
+  import { importedLabel, syncedLabel, dropStatus } from '$lib/hub';
+  import { agoText } from '$lib/cloudPanel';
 
   const s = $derived(hub.summary?.sources ?? null);
   const localBusy = $derived(hub.syncing !== null);
+  const drop = $derived(hub.summary?.drop ?? null);
   const folderName = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 </script>
 
@@ -26,6 +28,16 @@
 <HubCard tone="sources" title="Sources" why="Your library comes from multiple places. Connect them here to bring them into Booth.">
   {#if s}
     <ul>
+      {#if drop}
+        <HubRow mark="drop" apart text="Add to Library" small="Drop downloads into {drop.path}" note={dropStatus(drop, agoText) || null}>
+          {#snippet action()}
+            <button class="hub-btn" disabled={hub.droppingCheck || drop.syncing} onclick={() => void hub.checkDrop()}>{hub.droppingCheck ? 'Checking…' : 'Check now'}</button>
+            <button class="hub-btn" onclick={() => void hub.reveal(drop.path)}>Show in Finder</button>
+            <button class="hub-gear" aria-label="Add to Library settings" onclick={() => hub.open('drop')}>⚙</button>
+          {/snippet}
+        </HubRow>
+      {/if}
+
       {#if s.appleMusic}
         <HubRow mark="done" text="iTunes">
           {#snippet action()}{@render connectedActions('apple-music', 'local', 'iTunes', s.localLastSyncedAt)}{/snippet}

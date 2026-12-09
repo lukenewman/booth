@@ -31,6 +31,14 @@
     const t = setInterval(() => void hub.load(), 5000);
     return () => clearInterval(t);
   });
+
+  // Something is waiting in the drop folder or being added: look again every 3 s so the row moves on its own.
+  const dropBusy = $derived(!!hub.summary && (hub.summary.drop.waiting > 0 || hub.summary.drop.syncing));
+  $effect(() => {
+    if (!dropBusy) return;
+    const t = setInterval(() => void hub.load(), 3000);
+    return () => clearInterval(t);
+  });
 </script>
 
 <div class="hub">

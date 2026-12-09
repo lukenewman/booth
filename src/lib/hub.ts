@@ -187,3 +187,32 @@ export function backedUpLabel(daysSince: number | null): string {
   if (daysSince === 1) return 'backed up yesterday';
   return `backed up ${daysSince} days ago`;
 }
+
+/** What a drop brought in, as a line: "Artist — Album · 3 tracks". A loose single is already "Artist – Title". */
+export function dropAddedLine(a: DropAdded): string {
+  const name = a.album === null ? a.artist : `${a.artist} — ${a.album}`;
+  return `${name} · ${a.tracks} ${a.tracks === 1 ? 'track' : 'tracks'}`;
+}
+
+/** "3 albums added" when every entry is an album, else "3 releases added" (a single counts as a release). */
+export function dropAddedCount(added: DropAdded[]): string {
+  const n = added.length;
+  const noun = added.every((a) => a.album !== null) ? 'album' : 'release';
+  return `${n} ${noun}${n === 1 ? '' : 's'} added`;
+}
+
+/** The "Add to Library" row's status, most urgent first. */
+export function dropStatus(d: DropSummary, ago: (iso: string) => string): string {
+  if (d.syncing) return d.waiting > 0 ? `adding ${d.waiting}…` : 'adding…';
+  if (d.zips > 0) return `${d.zips} zip${d.zips === 1 ? '' : 's'} waiting, unzip to add`;
+  if (d.waiting > 0) return `waiting for ${d.waiting} file${d.waiting === 1 ? '' : 's'} to finish copying`;
+  const parts: string[] = [];
+  if (d.lastCheckedAt) parts.push(`checked ${ago(d.lastCheckedAt)}`);
+  if (d.lastImport) parts.push(`${dropAddedCount(d.lastImport.added)} ${ago(d.lastImport.at)}`);
+  return parts.join(' · ');
+}
+
+/** "14:05" today, "28 Nov" before. */
+export function dayLabel(iso: string, now = new Date()): string {
+  return whenLabel('', iso, now).trim();
+}
