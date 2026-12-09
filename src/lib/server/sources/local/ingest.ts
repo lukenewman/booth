@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { readTags, type FileTags } from '../../library/tags';
 import type { FileRow } from '../../library/fileList';
 import { WRITABLE } from '../../library/migration';
@@ -55,9 +55,10 @@ export interface IngestDeps {
  */
 let previousSizes = new Map<string, number>();
 
-/** Every audio file under `root`, recursively. Missing root reads as empty. */
-export function listAudioFiles(root: string): string[] {
+/** Every audio file under `root`, recursively, minus any folder in `skip`. Missing root reads as empty. */
+export function listAudioFiles(root: string, opts: { skip?: string[] } = {}): string[] {
   if (!existsSync(root)) return [];
+  const skip = new Set((opts.skip ?? []).map((p) => resolve(p)));
   const out: string[] = [];
   const walk = (dir: string) => {
     // A folder the walk can't read (permissions, a vanished mount) is skipped,
@@ -75,8 +76,10 @@ export function listAudioFiles(root: string): string[] {
       // Never read a Booth backup back in as library files.
       if (entry.isDirectory() && (entry.name === 'Booth Backup' || entry.name === ALREADY_IN_BOOTH)) continue;
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile() && isAudioFile(path)) out.push(path);
+      if (entry.isDirectory()) {
+        // The drop folder can sit inside Booth's folder; its files are not tracks yet.
+        if (!skip.has(resolve(path))) walk(path);
+      } else if (entry.isFile() && isAudioFile(path)) out.push(path);
     }
   };
   walk(root);
@@ -159,7 +162,7 @@ export async function runInboxIngest(
  * and the library commonly sit on different volumes, where rename fails with
  * EXDEV. The copy is verified by size before the original goes.
  */
-function moveFile(from: string, to: string): void {
+export function moveFile(from: string, to: string): void {
   try {
     renameSync(from, to);
     return;

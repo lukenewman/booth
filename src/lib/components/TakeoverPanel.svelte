@@ -23,7 +23,7 @@
 
   let status = $state<Status | null>(null);
   let sample = $state<{ seed: number; releases: SampleRelease[] } | null>(null);
-  let folderChoice = $state('~/Music/Booth');
+  let folderChoice = $state('~/Music/Booth/Library');
   let problem = $state<string | null>(null);
   let busy = $state(false);
   let undoing = $state<{ releaseId: string; files: number } | null>(null);

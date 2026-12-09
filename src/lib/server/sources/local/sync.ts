@@ -69,7 +69,7 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
 
   const built = await buildLocalResult(
     db,
-    { catalogs: music ? [music.catalog] : [], boothFiles: listAudioFiles(libraryRoot), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
+    { catalogs: music ? [music.catalog] : [], boothFiles: listAudioFiles(libraryRoot, { skip: [inboxRoot] }), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
     { fingerprint: audioFingerprint, readTags },
   );
 

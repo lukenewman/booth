@@ -34,12 +34,12 @@ export function isAudioFile(path: string): boolean {
 
 /** Where files are dropped. Emptied by ingest; never the library itself. */
 export function defaultInboxRoot(): string {
-  return join(homedir(), '.booth', 'inbox');
+  return join(homedir(), 'Music', 'Booth', 'Add to Library');
 }
 
 /** Where ingested files live afterwards. Booth owns the layout under here. */
 export function defaultLibraryRoot(): string {
-  return join(homedir(), '.booth', 'library');
+  return join(homedir(), 'Music', 'Booth', 'Library');
 }
 
 export interface IngestTags {

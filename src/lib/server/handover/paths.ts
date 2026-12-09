@@ -7,7 +7,11 @@ import { basename, dirname, extname, join, relative } from 'node:path';
  * original), on the same disk so a move is a rename.
  */
 export function keptRootFor(boothRoot: string): string {
-  return join(dirname(boothRoot.replace(/\/+$/, '')), 'Booth Kept Originals');
+  const root = boothRoot.replace(/\/+$/, '');
+  const parent = dirname(root);
+  // Booth's folder sits inside a folder named Booth: keep originals beside it in there.
+  if (basename(parent) === 'Booth') return join(parent, 'Kept Originals');
+  return join(parent, 'Booth Kept Originals');
 }
 
 /** The original's place in the kept folder: the copy's folders, the original's own file name, numbered if taken. */

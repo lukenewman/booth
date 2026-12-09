@@ -26,7 +26,7 @@ type RunnerState = { running: Promise<TakeoverRunResult> | null; stopRequested: 
 const g = globalThis as typeof globalThis & { __boothTakeover?: RunnerState };
 const state: RunnerState = (g.__boothTakeover ??= { running: null, stopRequested: false, resumed: false });
 
-export const DEFAULT_BOOTH_FOLDER = join(homedir(), 'Music', 'Booth');
+export const DEFAULT_BOOTH_FOLDER = join(homedir(), 'Music', 'Booth', 'Library');
 
 export function realTakeoverDeps(): TakeoverDeps {
   return {
@@ -43,7 +43,7 @@ export function realTakeoverDeps(): TakeoverDeps {
 export function boothFolder(): { path: string; chosen: boolean; hasFiles: boolean; suggested: string } {
   const path = resolvedLibraryRoot();
   return {
-    path, chosen: !!env.BOOTH_LIBRARY_PATH, hasFiles: existsSync(path) && listAudioFiles(path).length > 0,
+    path, chosen: !!env.BOOTH_LIBRARY_PATH, hasFiles: existsSync(path) && listAudioFiles(path, { skip: [resolvedInboxRoot()] }).length > 0,
     suggested: env.BOOTH_SUGGESTED_LIBRARY_PATH || DEFAULT_BOOTH_FOLDER,
   };
 }
