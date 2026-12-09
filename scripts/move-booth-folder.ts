@@ -220,6 +220,14 @@ if (holders.length) fail(`another process has the database open (pid ${holders.j
 const db = new Database(dbPath, apply ? undefined : { readonly: true });
 const running = db.query<{ n: number }, []>("select count(*) n from takeover_run where state = 'running'").get()!.n;
 if (running > 0) fail('a takeover is running.');
+const handovers = db.query<{ name: string }, []>("select name from sqlite_master where type='table' and name='handover_file'").get()
+  ? db.query<{ n: number }, []>('select count(*) n from handover_file').get()!.n
+  : 0;
+if (handovers > 0) {
+  const msg = `${handovers} hand-over record${handovers === 1 ? " exists" : "s exist"} (originals Booth moved aside, with the paths they came from). This script does not rewrite those paths, so moving the folder could leave them pointing at the old place. Check where the kept originals live and whether any sit under ${from}, then ask for a script update before moving.`;
+  if (apply) fail(msg);
+  console.log(`\nNote: ${msg}\n  --apply will refuse until this is dealt with.`);
+}
 if (existsSync(to) && hasAudio(to)) fail(`${to} already holds audio files.`);
 
 const names = entriesToMove();
@@ -240,7 +248,11 @@ console.log(`Database now: ${before.tracks} tracks, ${before.files} files`);
 if (!apply) {
   const rel = (p: string) => (p.startsWith(homedir()) ? '~' + p.slice(homedir().length) : p);
   const extra = (arg('port') ? ` --port ${port}` : '');
-  console.log(`\nTo run it for real, stop bun dev, then:\n  bun run scripts/move-booth-folder.ts --from ${rel(from)} --to ${rel(to)} --db ${rel(dbPath)} --settings ${rel(settingsPath)}${extra} --apply`);
+  console.log(`\nTo run it for real, in this order:
+  1. Stop bun dev and quit booth.app.
+  2. bun run scripts/move-booth-folder.ts --from ${rel(from)} --to ${rel(to)} --db ${rel(dbPath)} --settings ${rel(settingsPath)}${extra} --apply
+  3. Re-export Library.xml from Music.app (File > Library > Export Library…) to the usual place, BEFORE starting bun dev again. The old export still lists the old paths, and a sync on it would treat the moved files as missing.
+  4. Start bun dev and sync.`);
   process.exit(0);
 }
 
