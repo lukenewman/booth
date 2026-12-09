@@ -21,6 +21,8 @@ const scratch = mkdtempSync(join(tmpdir(), 'booth-legacylib-'));
 const settingsFile = join(scratch, 'settings.env');
 process.env.BOOTH_SETTINGS_PATH = settingsFile;
 process.env.BOOTH_DB_PATH = join(scratch, 'data', 'booth.db');
+// The default library root is under BOOTH_DEFAULT_HOME: point it at the temp folder before anything is imported.
+process.env.BOOTH_DEFAULT_HOME = scratch;
 delete process.env.BOOTH_LIBRARY_PATH;
 delete process.env.BOOTH_SUGGESTED_LIBRARY_PATH;
 process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
@@ -83,6 +85,14 @@ const run = (c: { dataDir: string; defaultRoot: string }, saved: string | undefi
   wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(200, 40);
   writeFileSync(join(inbox, 'a.wav'), wav);
 
+  // A root that is not the default is never saved, even when files are filed into it.
+  const other = join(scratch, 'elsewhere', 'library');
+  await runInboxIngest(inbox, other);
+  const s0 = await runInboxIngest(inbox, other);
+  assert(s0.ingested === 1, `filed into the other root, got ${s0.ingested}`);
+  assert(!existsSync(settingsFile), 'a non-default root is not saved');
+  assert(rememberLibraryRoot(other) === false, 'rememberLibraryRoot refuses a non-default root');
+  writeFileSync(join(inbox, 'b.wav'), Buffer.concat([wav, Buffer.alloc(2)]));
   await runInboxIngest(inbox, library);
   assert(!existsSync(settingsFile), 'a pass that files nothing saves nothing');
   const s = await runInboxIngest(inbox, library);

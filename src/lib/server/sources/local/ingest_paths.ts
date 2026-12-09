@@ -32,14 +32,17 @@ export function isAudioFile(path: string): boolean {
   return AUDIO_EXTENSIONS.has(extname(path).toLowerCase());
 }
 
+/** The folder the defaults sit under; a verify script points BOOTH_DEFAULT_HOME at a temp folder (os.homedir() is fixed at process start). */
+const home = () => process.env.BOOTH_DEFAULT_HOME || homedir();
+
 /** Where files are dropped. Emptied by ingest; never the library itself. */
 export function defaultInboxRoot(): string {
-  return join(homedir(), 'Music', 'Booth', 'Add to Library');
+  return join(home(), 'Music', 'Booth', 'Add to Library');
 }
 
 /** Where ingested files live afterwards. Booth owns the layout under here. */
 export function defaultLibraryRoot(): string {
-  return join(homedir(), 'Music', 'Booth', 'Library');
+  return join(home(), 'Music', 'Booth', 'Library');
 }
 
 export interface IngestTags {

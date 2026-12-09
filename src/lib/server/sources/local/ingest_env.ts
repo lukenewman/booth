@@ -30,6 +30,8 @@ export function resolvedKeptRoot(): string {
  */
 export function rememberLibraryRoot(libraryRoot: string): boolean {
   if (env.BOOTH_LIBRARY_PATH?.trim() || env.BOOTH_SUGGESTED_LIBRARY_PATH?.trim()) return false;
+  // Only the real default is ever saved: a root a test or a caller passed in is not a choice.
+  if (libraryRoot !== defaultLibraryRoot() || libraryRoot !== resolvedLibraryRoot()) return false;
   writeSetting('BOOTH_LIBRARY_PATH', libraryRoot);
   setEnv('BOOTH_LIBRARY_PATH', libraryRoot);
   console.log(`[library] first files filed into ${libraryRoot}; saved it as the Booth folder`);
