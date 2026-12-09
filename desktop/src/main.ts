@@ -123,7 +123,8 @@ ApplicationMenu.setApplicationMenu([
 			{ role: "hideOthers" },
 			{ role: "showAll" },
 			{ type: "separator" },
-			{ role: "quit" },
+			// Our own item, not Electrobun's quit role: the role never quit on Cmd-Q.
+			{ label: "Quit booth", action: "quit", accelerator: "CommandOrControl+Q" },
 		],
 	},
 	{
@@ -174,6 +175,7 @@ ApplicationMenu.on("application-menu-clicked", (event) => {
 	if (action === "reload") win.webview.loadURL(url);
 	if (action === "open-settings") Bun.spawn(["open", "-e", settingsPath]);
 	if (action === "check-updates") void checkForUpdate(true);
+	if (action === "quit") Utils.quit();
 });
 
 // --- Updates ----------------------------------------------------------------
