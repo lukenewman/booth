@@ -8,6 +8,7 @@ const dataDir = () => dirname(env.BOOTH_DB_PATH ?? join(homedir(), '.booth', 'bo
 import { ulid } from 'ulid';
 import { runMigrations } from '../db/migrate';
 import { withLibraryLock } from './lock';
+import { prepareLiveRead } from '../sources/local/music_live';
 import { parseSyncRunRow } from './sync_history';
 import { collate, type CollateSummary } from './collate';
 import type { FileScanSummary } from './fileList';
@@ -133,7 +134,8 @@ export function runSync(db: Database, sourceId: string): Promise<SyncRunRow> {
   if (running) return running;
   // A local sync and a takeover's switch take turns (see library/lock.ts).
   const start = () => runSyncNow(db, sourceId);
-  const run = (sourceId === 'local' ? withLibraryLock(start) : start()).finally(() => inFlight.delete(sourceId));
+  // Reading the Music library live can take minutes when cold: done before the lock, not under it.
+  const run = (sourceId === 'local' ? prepareLiveRead().then(() => withLibraryLock(start)) : start()).finally(() => inFlight.delete(sourceId));
   inFlight.set(sourceId, run);
   return run;
 }

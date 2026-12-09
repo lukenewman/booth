@@ -50,6 +50,9 @@ for ARCH in "${ARCHES[@]}"; do
   packaging/ffmpeg/build.sh "$ARCH"
   mkdir -p "$OUT/app/bin"
   cp "packaging/ffmpeg/out/$ARCH"/{ffmpeg,ffprobe,LICENSE-ffmpeg.txt} "$OUT/app/bin/"
+  # Booth's reader for the Music app's library (BOO-259).
+  packaging/music-library/build.sh "$ARCH"
+  cp "packaging/music-library/out/$ARCH/booth-music-library" "$OUT/app/bin/"
 
   CACHE="$ROOT/dist/cache/$BUN_TARGET-$BUN_VERSION.zip"
   mkdir -p "$ROOT/dist/cache"

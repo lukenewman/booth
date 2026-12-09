@@ -77,6 +77,8 @@ process.env.BOOTH_MIGRATIONS_DIR = join(boothDir, "migrations");
 // Booth's own ffmpeg and ffprobe, so analysis and stick copies don't depend on Homebrew (BOO-248).
 process.env.BOOTH_FFMPEG ??= join(boothDir, "bin", "ffmpeg");
 process.env.BOOTH_FFPROBE ??= join(boothDir, "bin", "ffprobe");
+// Reads the Music app's library live, so no export is needed (BOO-259).
+process.env.BOOTH_MUSIC_HELPER ??= join(boothDir, "bin", "booth-music-library");
 
 // The page asks the server about updates; the server asks us through this.
 let pendingUpdate: { version: string } | null = null;

@@ -8,6 +8,7 @@
   import SyncRunList from '../SyncRunList.svelte';
   import DiscogsConnect from '../DiscogsConnect.svelte';
   import MusicLibraryConnect from '../MusicLibraryConnect.svelte';
+  import MusicLiveSwitch from './MusicLiveSwitch.svelte';
   import PlaylistImportPanel from '../PlaylistImportPanel.svelte';
   import RekordboxPanel from '../RekordboxPanel.svelte';
   import BandcampPanel from '../BandcampPanel.svelte';
@@ -41,9 +42,11 @@
 
   // Set when a connect finishes, so the playlist picker opens as its last step (BOO-221).
   let offerPlaylists = $state(false);
+  // Keeps the switch to reading live showing its progress once the library counts as live.
+  let switchingToLive = $state(false);
 
   $effect(() => {
-    if (!hub.modal) { replacingKey = false; offerPlaylists = false; }
+    if (!hub.modal) { replacingKey = false; offerPlaylists = false; switchingToLive = false; }
   });
   // A connect in one source's window offers only there.
   $effect(() => {
@@ -63,7 +66,8 @@
       {#if WITH_HISTORY.includes(key) && hub.modal.tab === 'history'}
         <SyncRunList sourceId={key === 'discogs' ? 'discogs' : 'local'} syncing={hub.syncing === (key === 'discogs' ? 'discogs' : 'local')} {reloadKey} />
       {:else if key === 'apple-music'}
-        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={({ failed }) => { bump(); if (!failed) offerPlaylists = true; }} />{/if}
+        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={({ failed }) => { bump(); if (!failed) offerPlaylists = true; }} />
+        {:else if hub.summary?.sources.appleMusic && musicLibrary.liveAvailable && (!musicLibrary.live || switchingToLive)}<MusicLiveSwitch onStart={() => (switchingToLive = true)} onSwitched={bump} />{/if}
         {#if !musicLibrary.busy}<PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} offer={offerPlaylists} />{/if}
       {:else if key === 'rekordbox'}
         <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />

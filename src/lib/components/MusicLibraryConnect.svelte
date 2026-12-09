@@ -1,8 +1,9 @@
 <script lang="ts">
   /**
-   * Connecting the Apple Music library: find the export Music shares (or let
-   * the person pick it), save its path, then run the first import. Used by the
-   * first-run screen, the library nudge and the Sources → Local view.
+   * Connecting the Apple Music library: read it straight from the Music app
+   * where this Mac can (BOO-259), else find the export Music shares (or let
+   * the person pick one), save it, then run the first import. Used by Your
+   * library's iTunes window.
    */
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
 
@@ -42,8 +43,11 @@
         </p>
       {:else}
         <p class="good">Imported {fmt.format(phase.trackCount)} tracks from iTunes.</p>
+        {#if phase.live}
+          <p class="note">booth reads your library straight from the Music app, so tracks you add there show up here on their own.</p>
+        {/if}
       {/if}
-      {#if isStale(phase.modifiedAt)}
+      {#if !phase.live && isStale(phase.modifiedAt)}
         <p class="note">
           Music last updated this file on {new Date(phase.modifiedAt).toLocaleDateString()}. If you've
           changed your library since, check that sharing is still on (Music → Settings → Advanced).
@@ -66,6 +70,11 @@
             macOS is keeping booth out of your Music folder. Open <em>System Settings → Privacy &amp; Security
             → Files and Folders</em>, turn on <em>Music Folder</em> under booth, then try again.
           </p>
+        {:else if phase.problem === 'unreadable'}
+          <p>booth couldn't read your library from the Music app. {phase.message ?? ''}</p>
+          <p>You can choose an exported copy instead: in Music, <em>File → Library → Export Library…</em></p>
+        {:else if phase.problem === 'another_library'}
+          <p>{phase.message}</p>
         {:else if phase.problem === 'not_a_library'}
           <p>
             {phase.path ?? 'That file'} isn't an iTunes library export. The one booth needs is
@@ -75,6 +84,12 @@
           <p>Something went wrong talking to booth. Try again.</p>
         {/if}
       </div>
+    {:else if musicLibrary.liveAvailable}
+      <p>
+        booth reads your library straight from the Music app, so your tracks show up here, play in
+        booth, and new ones arrive on their own. The Music app doesn't need to be open. macOS may ask
+        to let booth use your music library or Music folder. Allow it.
+      </p>
     {:else}
       <p>
         booth reads the library file Music shares, so your tracks show up here and play in booth.
@@ -82,6 +97,9 @@
       </p>
     {/if}
 
+    {#if phase.kind === 'checking' && musicLibrary.liveAvailable}
+      <p role="status">Reading your library from the Music app. The first read can take a few minutes.</p>
+    {/if}
     <div class="actions">
       <button class="button primary" onclick={() => connect()} disabled={busy}>
         {phase.kind === 'checking' ? 'Looking…' : phase.kind === 'problem' ? 'Try again' : 'Find my iTunes library'}

@@ -14,7 +14,7 @@ import { isSingleReleaseKey, releaseIdForTags } from './release_key';
 
 export { releaseIdForTags };
 import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
-import { env } from '$lib/server/env';
+import { anotherLibraryMessage, currentMusicXml, isLiveSnapshot, looksLikeAnotherLibrary, overlapWithImported } from './music_live';
 import type { Database } from 'bun:sqlite';
 import { getDb } from '../../db';
 import { originalLocations } from '../../handover/engine';
@@ -36,7 +36,8 @@ import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
  */
 export async function syncITunesLibrary(): Promise<SyncResult> {
   const db = getDb();
-  const xmlPath = env.ITUNES_XML_PATH?.trim();
+  // Read live, this writes a fresh copy of the Music app's library first.
+  const xmlPath = await currentMusicXml();
   if (!xmlPath && catalogHasEntries(db, 'music')) {
     // Music.app's tracks came from a library that is no longer set. Syncing
     // without it would prune every one of them, stars and playlists with
@@ -44,6 +45,10 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
     throw new Error(
       'The iTunes library file is no longer set, but tracks came from it. Choose the library again in Your library.',
     );
+  }
+  if (xmlPath && isLiveSnapshot(xmlPath)) {
+    const overlap = overlapWithImported(db, xmlPath);
+    if (looksLikeAnotherLibrary(overlap)) throw new Error(anotherLibraryMessage(overlap));
   }
   const music = xmlPath ? await musicCatalog(xmlPath) : null;
   const input = music?.input;

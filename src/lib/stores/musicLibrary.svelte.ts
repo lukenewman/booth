@@ -7,9 +7,9 @@
 export type ConnectPhase =
   | { kind: 'idle' }
   | { kind: 'checking' }
-  | { kind: 'problem'; problem: 'missing' | 'no_permission' | 'not_a_library' | 'unreachable'; path?: string }
+  | { kind: 'problem'; problem: 'missing' | 'no_permission' | 'not_a_library' | 'unreadable' | 'another_library' | 'unreachable'; path?: string; message?: string }
   | { kind: 'importing'; trackCount: number }
-  | { kind: 'done'; trackCount: number; modifiedAt: string; failed: boolean };
+  | { kind: 'done'; trackCount: number; modifiedAt: string; failed: boolean; live: boolean };
 
 class MusicLibraryStore {
   /** null until the first load lands. */
@@ -17,6 +17,10 @@ class MusicLibraryStore {
   nudgeDismissed = $state(false);
   /** The desktop app can show a native Open dialog; a browser can't give a path. */
   canChooseFile = $state(false);
+  /** Booth reads the Music app's library itself, not an export (BOO-259). */
+  live = $state(false);
+  /** Whether this Mac can read the library live: the desktop app, or `bun dev` with Swift. */
+  liveAvailable = $state(false);
   phase = $state<ConnectPhase>({ kind: 'idle' });
 
   get busy() {
@@ -24,10 +28,11 @@ class MusicLibraryStore {
   }
 
   /**
-   * Save the library's path (found, or the one given) and run the first
-   * import. `onDone` runs when the import ends, `failed` when it didn't work.
+   * Save the library's path (read live or found, or the one given) and run
+   * the first import. `onDone` runs when the import ends, `failed` when it
+   * didn't work. `live` reads the Music app's library or fails, never an export.
    */
-  async connect(path: string | undefined, onDone?: (r: { failed: boolean }) => void) {
+  async connect(path: string | undefined, onDone?: (r: { failed: boolean }) => void, opts: { live?: boolean } = {}) {
     if (this.busy) return;
     this.phase = { kind: 'checking' };
     let data: any;
@@ -35,11 +40,11 @@ class MusicLibraryStore {
       const res = await fetch('/api/setup/music', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(path ? { path } : {}),
+        body: JSON.stringify(path ? { path } : opts.live ? { live: true } : {}),
       });
       data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        this.phase = { kind: 'problem', problem: data?.problem ?? 'unreachable', path: data?.path };
+        this.phase = { kind: 'problem', problem: data?.problem ?? 'unreachable', path: data?.path, message: data?.message };
         return;
       }
     } catch {
@@ -48,6 +53,7 @@ class MusicLibraryStore {
     }
 
     this.connected = true;
+    this.live = !!data.live;
     this.phase = { kind: 'importing', trackCount: data.trackCount };
     let failed = false;
     try {
@@ -56,7 +62,7 @@ class MusicLibraryStore {
     } catch {
       failed = true;
     }
-    this.phase = { kind: 'done', trackCount: data.trackCount, modifiedAt: data.modifiedAt, failed };
+    this.phase = { kind: 'done', trackCount: data.trackCount, modifiedAt: data.modifiedAt, failed, live: !!data.live };
     onDone?.({ failed });
   }
 
@@ -78,6 +84,8 @@ class MusicLibraryStore {
       this.connected = data.status === 'connected';
       this.nudgeDismissed = !!data.nudgeDismissed;
       this.canChooseFile = !!data.canChooseFile;
+      this.live = !!data.live;
+      this.liveAvailable = !!data.liveAvailable;
     } catch {
       // silent: the nudge just won't show
     }

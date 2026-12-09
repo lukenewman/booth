@@ -54,11 +54,12 @@ function certificate(): { p12: string; password: string } | null {
 }
 
 function codesign(app: string, identity: string) {
-	// The bundled ffmpeg and ffprobe (BOO-248) sit in Resources, where --deep
-	// doesn't sign code, so they get the same identity first. The DMG's wrapper
-	// has no such folder: the real app is packed inside it.
+	// The bundled ffmpeg, ffprobe (BOO-248) and Music library reader (BOO-259)
+	// sit in Resources, where --deep doesn't sign code, so they get the same
+	// identity first. The DMG's wrapper has no such folder: the real app is
+	// packed inside it.
 	const bin = join(app, "Contents", "Resources", "app", "booth", "bin");
-	for (const name of ["ffmpeg", "ffprobe"]) {
+	for (const name of ["ffmpeg", "ffprobe", "booth-music-library"]) {
 		const tool = join(bin, name);
 		if (existsSync(tool)) run(["codesign", "--force", "--sign", identity, tool], `codesign on ${name}`);
 	}
@@ -77,6 +78,15 @@ function searchList(): string[] {
 
 const app = process.env.ELECTROBUN_WRAPPER_BUNDLE_PATH ?? builtApp();
 const cert = certificate();
+
+// What macOS shows if it asks before Booth reads the Music library (BOO-259).
+// Electrobun's config has no place for it, and the plist must change before signing.
+if (!process.env.ELECTROBUN_WRAPPER_BUNDLE_PATH) {
+	const plist = join(app, "Contents", "Info.plist");
+	const text = "booth reads your Music library so your tracks and playlists show up in booth.";
+	const set = Bun.spawnSync(["/usr/libexec/PlistBuddy", "-c", `Set :NSAppleMusicUsageDescription ${text}`, plist], { stdout: "ignore", stderr: "ignore" });
+	if (set.exitCode !== 0) run(["/usr/libexec/PlistBuddy", "-c", `Add :NSAppleMusicUsageDescription string ${text}`, plist], "adding the Music library usage text");
+}
 
 if (!cert) {
 	codesign(app, "-");

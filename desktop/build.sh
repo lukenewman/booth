@@ -31,6 +31,9 @@ ARCH="$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)"
 "$ROOT/packaging/ffmpeg/build.sh" "$ARCH"
 mkdir -p "$STAGE/bin"
 cp "$ROOT/packaging/ffmpeg/out/$ARCH"/{ffmpeg,ffprobe,LICENSE-ffmpeg.txt} "$STAGE/bin/"
+# Booth's reader for the Music app's library (BOO-259).
+"$ROOT/packaging/music-library/build.sh" "$ARCH"
+cp "$ROOT/packaging/music-library/out/$ARCH/booth-music-library" "$STAGE/bin/"
 
 # 2. Dock icon, drawn by the same script as the web icons.
 rm -rf "$DESKTOP/icon.iconset"
