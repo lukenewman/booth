@@ -30,4 +30,5 @@ echo "Starting booth at $URL — keep this window open while you use it."
 cd "$DATA"
 # BOOTH_SETTINGS_PATH: where the onboarding screen saves the Discogs token.
 export PORT HOST=127.0.0.1 BOOTH_MIGRATIONS_DIR="$HERE/app/migrations" BOOTH_SETTINGS_PATH="$DATA/settings.env"
+export BOOTH_FFMPEG="$HERE/app/bin/ffmpeg" BOOTH_FFPROBE="$HERE/app/bin/ffprobe"
 exec "$HERE/app/runtime/bun" --env-file="$DATA/settings.env" "$HERE/app/build/index.js"

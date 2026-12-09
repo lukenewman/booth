@@ -29,6 +29,7 @@ import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack } from './record';
 import { countLeftovers, findLeftovers, removeLeftovers } from './rekordboxLeftovers';
 import { analysisFiles, analysisKeyFor, copyAudio } from './trackFiles';
+import { ffprobePath } from '../ffmpeg';
 
 export type SyncProblem =
 	| { kind: 'rekordbox-running' }
@@ -98,7 +99,7 @@ function fsTypeOf(root: string): string | null {
 }
 
 const probe = (path: string) => {
-	const out = Bun.spawnSync(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bit_rate:format=bit_rate', '-of', 'json', path]).stdout.toString();
+	const out = Bun.spawnSync([ffprobePath(), '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bit_rate:format=bit_rate', '-of', 'json', path]).stdout.toString();
 	try {
 		const j = JSON.parse(out);
 		const s = j.streams?.[0] ?? {};

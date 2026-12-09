@@ -13,6 +13,7 @@
  * excluded by `-map 0:a`.
  */
 import { FfmpegMissingError } from '../analysis/decode';
+import { ffmpegPath } from '../ffmpeg';
 
 export class FingerprintError extends Error {
   constructor(
@@ -37,7 +38,7 @@ export async function audioFingerprint(filePath: string): Promise<string> {
 
   let proc;
   try {
-    proc = Bun.spawn(['ffmpeg', ...args], { stdout: 'pipe', stderr: 'pipe' });
+    proc = Bun.spawn([ffmpegPath(), ...args], { stdout: 'pipe', stderr: 'pipe' });
   } catch {
     throw new FfmpegMissingError();
   }

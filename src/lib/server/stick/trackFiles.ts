@@ -26,6 +26,7 @@ import { withCues, type Cue } from '../cdj/cues';
 import { mp3Frames, seekHint } from '../cdj/mp3';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import type { PlannedTrack } from './plan';
+import { ffmpegPath } from '../ffmpeg';
 
 /** rekordbox's analysis for a file: same name, and a grid ending inside the track (as the spike matched). */
 function rekordboxFor(path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): LocalAnalysis | null {
@@ -123,7 +124,7 @@ export async function copyAudio(src: string, dest: string, convert: 'aiff' | 'mp
 			const codec = convert === 'aiff' ? ['-f', 'aiff', '-c:a', 'pcm_s16be', '-write_id3v2', '1'] : ['-f', 'mp3', '-c:a', 'libmp3lame', '-b:a', '320k', '-id3v2_version', '3'];
 			const run = async (withArt: boolean) => {
 				const maps = withArt ? ['-map', '0:a:0', '-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : ['-map', '0:a:0'];
-				const p = Bun.spawn(['ffmpeg', '-y', '-loglevel', 'error', '-i', src, ...maps, '-map_metadata', '0', ...codec, part], { stdout: 'ignore', stderr: 'pipe' });
+				const p = Bun.spawn([ffmpegPath(), '-y', '-loglevel', 'error', '-i', src, ...maps, '-map_metadata', '0', ...codec, part], { stdout: 'ignore', stderr: 'pipe' });
 				const code = await p.exited;
 				return { code, err: await new Response(p.stderr).text() };
 			};

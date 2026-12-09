@@ -18,6 +18,8 @@
     modelError?: string | null;
     analysed: number;
     library: number;
+    failed: number;
+    ffmpeg: boolean;
   }
 
   let status = $state<Status | null>(null);
@@ -30,6 +32,13 @@
   const eta = $derived(going && status ? analysisEtaMinutes(first, { at: Date.now(), done: status.done, total: status.total }) : null);
   const notYet = $derived(status ? Math.max(0, status.library - status.analysed) : 0);
   const n = (x: number) => x.toLocaleString();
+  // Why a whole-library run is idle with files left (BOO-248): it used to say "carries on after the next sync" whatever the reason.
+  const idleWhy = $derived.by(() => {
+    if (!status || !status.ffmpeg) return undefined; // The row below says so.
+    if (status.model === 'downloading') return 'Starts once beat-grid analysis is set up';
+    if (status.failed > 0 && notYet <= status.failed) return `${n(status.failed)} ${status.failed === 1 ? 'file' : 'files'} couldn’t be analyzed`;
+    return 'Carries on after the next sync';
+  });
 
   async function load() {
     try {
@@ -84,13 +93,16 @@
       {:else if notYet === 0}
         <HubRow mark="done" text="All {n(status.library)} files analyzed" />
       {:else if status.scope === 'library'}
-        <HubRow mark="later" text="Analyzed {n(status.analysed)} of {n(status.library)} files" small="Carries on after the next sync" />
+        <HubRow mark="later" text="Analyzed {n(status.analysed)} of {n(status.library)} files" small={idleWhy} />
       {:else}
         <HubRow
           mark={status.analysed > 0 ? 'done' : 'later'}
           text={status.analysed > 0 ? `${n(status.analysed)} of ${n(status.library)} files analyzed` : 'Nothing analyzed yet'}
           small="Analyze a track, release or playlist from its page. Tracks headed to a stick are analyzed on their own."
         />
+      {/if}
+      {#if !status.ffmpeg}
+        <HubRow mark="needs" text="Analysis can’t find ffmpeg" small="It comes with Booth; reinstalling Booth puts it back." />
       {/if}
       {#if !status.gridsSupported}
         <HubRow mark="needs" text="Beat grids need a Mac with Apple silicon" small="This Mac gets waveforms and BPM." />

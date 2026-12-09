@@ -54,6 +54,14 @@ function certificate(): { p12: string; password: string } | null {
 }
 
 function codesign(app: string, identity: string) {
+	// The bundled ffmpeg and ffprobe (BOO-248) sit in Resources, where --deep
+	// doesn't sign code, so they get the same identity first. The DMG's wrapper
+	// has no such folder: the real app is packed inside it.
+	const bin = join(app, "Contents", "Resources", "app", "booth", "bin");
+	for (const name of ["ffmpeg", "ffprobe"]) {
+		const tool = join(bin, name);
+		if (existsSync(tool)) run(["codesign", "--force", "--sign", identity, tool], `codesign on ${name}`);
+	}
 	run(
 		["codesign", "--force", "--deep", "--sign", identity, "--preserve-metadata=entitlements", app],
 		`codesign on ${app}`,

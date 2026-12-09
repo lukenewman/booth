@@ -113,6 +113,20 @@ await settle(() => loadAnalysis(db, 'fa')?.attempts === 2);
 await settle(() => q.analysisStatus().running === 0);
 assert(!q.pendingFiles(db).some((f) => f.fileId === 'fa'), 'after two deaths an unchanged file is left alone');
 
+// A file that failed only because there was no ffmpeg is tried again once there is one (BOO-248); other failures aren't.
+const { saveAnalysis } = await import('../src/lib/server/analysis/store');
+const { FFMPEG_MISSING } = await import('../src/lib/server/analysis/decode');
+const { statSync } = await import('node:fs');
+const stamp = (p: string) => ({ size: statSync(p).size, mtimeMs: Math.round(statSync(p).mtimeMs) });
+saveAnalysis(db, 'fb', stamp(files[1].path), { failed: FFMPEG_MISSING });
+saveAnalysis(db, 'fc', stamp(files[2].path), { failed: 'ffmpeg exited 1: Invalid data found when processing input' });
+q.__setEnvironmentForTests({ ffmpeg: false });
+assert(!q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'no ffmpeg: a file that failed for want of it waits');
+q.__setEnvironmentForTests({ ffmpeg: true });
+const retried = q.pendingFiles(db).map((f) => f.fileId);
+assert(retried.includes('fb') && !retried.includes('fc'), 'with ffmpeg: retried; an unreadable file is not');
+assert(q.analysisStatus().failed === 3, `failed files are counted (fa, fb, fc): ${q.analysisStatus().failed}`);
+
 // Workers: one normally; fast mode sized to the machine; one on battery unless allowed.
 assert(q.workerTarget() === 1, 'normal mode runs one worker');
 q.setQueueMode('fast', false);

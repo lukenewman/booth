@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { ffmpegPath } from './ffmpeg';
 
 const KEEP = 2;
 
@@ -62,7 +63,7 @@ export function playCopy(path: string): Promise<string | null> {
 async function make(src: string, out: string): Promise<string | null> {
 	const part = `${out}.part`;
 	try {
-		const proc = Bun.spawn(['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:a:0', '-c:a', 'pcm_s16le', '-f', 'wav', part], { stdout: 'ignore', stderr: 'pipe' });
+		const proc = Bun.spawn([ffmpegPath(), '-v', 'error', '-y', '-i', src, '-map', '0:a:0', '-c:a', 'pcm_s16le', '-f', 'wav', part], { stdout: 'ignore', stderr: 'pipe' });
 		if ((await proc.exited) !== 0) {
 			console.warn(`[playCopy] ffmpeg failed for ${src}: ${(await new Response(proc.stderr).text()).trim().split('\n').pop()}`);
 			rmSync(part, { force: true });

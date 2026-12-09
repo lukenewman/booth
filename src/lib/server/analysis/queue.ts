@@ -16,6 +16,7 @@ import { ANALYSIS_VERSION } from './analyzeFile';
 import { ensureModel, gridsSupported as machineGridsSupported } from './model';
 import { refreshComparisons } from '../grid/compareStore';
 import { analysisDir, noteWorkerDeath, saveAnalysis, waveformPath } from './store';
+import { ffmpegFound } from '../ffmpeg';
 
 export interface PendingFile {
 	fileId: string;
@@ -41,6 +42,10 @@ export interface QueueStatus {
 	analysed: number;
 	/** Files a track uses that are on disk. */
 	library: number;
+	/** Files whose analysis failed and won't be tried again until they change. */
+	failed: number;
+	/** False when Booth can't find ffmpeg, which every analysis needs. */
+	ffmpeg: boolean;
 }
 
 export type AnalysisScope = 'requested' | 'library';
@@ -62,6 +67,7 @@ interface Environment {
 	onBattery: boolean;
 	gridsSupported: boolean;
 	modelReady: boolean;
+	ffmpeg: boolean;
 }
 const environment: Environment = {
 	cores: availableParallelism(),
@@ -69,6 +75,7 @@ const environment: Environment = {
 	onBattery: false,
 	gridsSupported: machineGridsSupported(),
 	modelReady: false,
+	ffmpeg: ffmpegFound(),
 };
 let testing = false;
 
@@ -94,6 +101,7 @@ interface Row {
 	file_size: number | null;
 	file_mtime_ms: number | null;
 	attempts: number | null;
+	error: string | null;
 	wanted: number;
 }
 
@@ -107,7 +115,7 @@ export function pendingFiles(db: Database, opts: { priority?: string[]; everythi
 	const first = new Set(opts.priority ?? []);
 	const rows = db
 		.prepare(
-			`SELECT f.id, f.path, f.first_seen_at, a.version, a.status, a.file_size, a.file_mtime_ms, a.attempts,
+			`SELECT f.id, f.path, f.first_seen_at, a.version, a.status, a.file_size, a.file_mtime_ms, a.attempts, a.error,
 			        (a.file_id IS NOT NULL OR EXISTS (SELECT 1 FROM analysis_request r WHERE r.file_id = f.id)) AS wanted
 			   FROM audio_file f
 			   LEFT JOIN file_analysis a ON a.file_id = f.id
@@ -131,21 +139,25 @@ export function pendingFiles(db: Database, opts: { priority?: string[]; everythi
 			changed ||
 			r.version < ANALYSIS_VERSION ||
 			(r.status === 'no_grid' && environment.gridsSupported && environment.modelReady) ||
-			(r.status === 'failed' && (r.attempts ?? 0) > 0 && (r.attempts ?? 0) < MAX_WORKER_DEATHS);
+			(r.status === 'failed' && (r.attempts ?? 0) > 0 && (r.attempts ?? 0) < MAX_WORKER_DEATHS) ||
+			// Failed only because there was no ffmpeg (before Booth shipped its own, BOO-248).
+			(r.status === 'failed' && environment.ffmpeg && !!r.error?.startsWith('ffmpeg not found'));
 		if (pending) out.push({ fileId: r.id, path: r.path });
 	}
 	return [...out.filter((f) => first.has(f.fileId)), ...out.filter((f) => !first.has(f.fileId))];
 }
 
-function libraryCounts(db: Database): { analysed: number; library: number } {
+function libraryCounts(db: Database): { analysed: number; library: number; failed: number } {
 	const r = db
 		.prepare(
-			`SELECT COUNT(*) AS library, COUNT(a.file_id) AS analysed FROM audio_file f
-			   LEFT JOIN file_analysis a ON a.file_id = f.id AND a.status != 'failed'
+			`SELECT COUNT(*) AS library, COUNT(a.file_id) - COUNT(CASE WHEN a.status = 'failed' THEN 1 END) AS analysed,
+			        COUNT(CASE WHEN a.status = 'failed' THEN 1 END) AS failed
+			   FROM audio_file f
+			   LEFT JOIN file_analysis a ON a.file_id = f.id
 			  WHERE f.present = 1
 			    AND EXISTS (SELECT 1 FROM source_link sl WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id)`,
 		)
-		.get() as { library: number; analysed: number };
+		.get() as { library: number; analysed: number; failed: number };
 	return r;
 }
 
@@ -183,7 +195,7 @@ function fastWorkerTarget(): number {
 }
 
 export function analysisStatus(): QueueStatus {
-	let counts = { analysed: 0, library: 0 };
+	let counts = { analysed: 0, library: 0, failed: 0 };
 	try {
 		if (db) counts = libraryCounts(db);
 	} catch {
@@ -202,6 +214,7 @@ export function analysisStatus(): QueueStatus {
 		model: modelState,
 		modelProgress,
 		modelError,
+		ffmpeg: environment.ffmpeg,
 		...counts,
 	};
 }

@@ -8,10 +8,14 @@
  * what waveform rendering and rip transcoding would want later anyway.
  */
 import { ANALYSIS_RATE } from './tempo';
+import { ffmpegPath } from '../ffmpeg';
+
+export const FFMPEG_MISSING = 'ffmpeg not found: the app ships its own; under bun dev, brew install ffmpeg';
 
 export class FfmpegMissingError extends Error {
   constructor() {
-    super('ffmpeg not found on PATH — install it (brew install ffmpeg) to analyse tempo');
+    // Starts with "ffmpeg not found": the queue retries files that failed with it once ffmpeg is there (BOO-248).
+    super(FFMPEG_MISSING);
     this.name = 'FfmpegMissingError';
   }
 }
@@ -21,7 +25,7 @@ let ffmpegChecked: boolean | null = null;
 export async function hasFfmpeg(): Promise<boolean> {
   if (ffmpegChecked !== null) return ffmpegChecked;
   try {
-    const proc = Bun.spawn(['ffmpeg', '-version'], { stdout: 'ignore', stderr: 'ignore' });
+    const proc = Bun.spawn([ffmpegPath(), '-version'], { stdout: 'ignore', stderr: 'ignore' });
     ffmpegChecked = (await proc.exited) === 0;
   } catch {
     ffmpegChecked = false;
@@ -84,7 +88,7 @@ export async function decodeWhole(filePath: string, rate: number): Promise<Float
 async function run(args: string[]): Promise<Float32Array> {
   let proc;
   try {
-    proc = Bun.spawn(['ffmpeg', ...args], { stdout: 'pipe', stderr: 'pipe' });
+    proc = Bun.spawn([ffmpegPath(), ...args], { stdout: 'pipe', stderr: 'pipe' });
   } catch {
     throw new FfmpegMissingError();
   }

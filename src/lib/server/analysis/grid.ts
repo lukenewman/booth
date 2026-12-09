@@ -4,6 +4,7 @@
  * tracker reports, so a missed or doubled beat doesn't bend the grid.
  */
 import type { GridSpec } from '../../deck/types';
+import { ffprobePath } from '../ffmpeg';
 
 export interface Grid {
 	periodMs: number;
@@ -157,13 +158,13 @@ export function gridBeats(fitted: Grid, downbeatsMs: number[], durationMs: numbe
 
 /** The audio stream's start time: the encoder delay ffmpeg (and browsers) drop. 25 ms for a LAME MP3, 48 ms for AAC, 0 without a tag. */
 export function probeStartMs(path: string): number {
-	const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', path]);
+	const probe = Bun.spawnSync([ffprobePath(), '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', path]);
 	return (Number(probe.stdout.toString().trim().replace(/,$/, '')) || 0) * 1000;
 }
 
 /** The file's length as ffprobe reads it from the container, without decoding; 0 when it can't tell. */
 export function probeDurationMs(path: string): number {
-	const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]);
+	const probe = Bun.spawnSync([ffprobePath(), '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]);
 	return (Number(probe.stdout.toString().trim()) || 0) * 1000;
 }
 
@@ -186,7 +187,7 @@ export function rekordboxShiftMs(path: string): number {
 
 /** rekordboxShiftMs without blocking the server: for working out many files' offsets (a rekordbox import). */
 export async function rekordboxShiftMsAsync(path: string): Promise<number> {
-	const probe = Bun.spawn(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', path], { stdout: 'pipe', stderr: 'ignore' });
+	const probe = Bun.spawn([ffprobePath(), '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', path], { stdout: 'pipe', stderr: 'ignore' });
 	const out = await new Response(probe.stdout).text();
 	await probe.exited;
 	return shiftFromStart((Number(out.trim().replace(/,$/, '')) || 0) * 1000, path);

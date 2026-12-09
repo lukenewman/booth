@@ -5,6 +5,7 @@
  * them on 1,091 of rekordbox's own thumbnails.
  */
 import { spawnSync } from 'node:child_process';
+import { ffmpegPath } from '../ffmpeg';
 
 export const SMALL = 80;
 export const MEDIUM = 240;
@@ -24,7 +25,7 @@ function thumbnail(audioPath: string, side: number): Buffer | null {
 	const fit = `scale=${side}:${side}:force_original_aspect_ratio=decrease:flags=lanczos`;
 	const pad = `pad=${side}:${side}:(ow-iw)/2:(oh-ih)/2:black`;
 	const r = spawnSync(
-		'ffmpeg',
+		ffmpegPath(),
 		['-v', 'error', '-i', audioPath, '-an', '-map', '0:v:0', '-frames:v', '1', '-vf', `${fit},${pad},format=yuvj420p`, '-q:v', '3', '-map_metadata', '-1', '-f', 'mjpeg', 'pipe:1'],
 		{ maxBuffer: 16 * 1024 * 1024 }
 	);

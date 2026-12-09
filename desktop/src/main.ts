@@ -74,6 +74,9 @@ const port = await pickPort(Number(process.env.BOOTH_PORT ?? 4747));
 process.env.PORT = String(port);
 process.env.HOST = "127.0.0.1";
 process.env.BOOTH_MIGRATIONS_DIR = join(boothDir, "migrations");
+// Booth's own ffmpeg and ffprobe, so analysis and stick copies don't depend on Homebrew (BOO-248).
+process.env.BOOTH_FFMPEG ??= join(boothDir, "bin", "ffmpeg");
+process.env.BOOTH_FFPROBE ??= join(boothDir, "bin", "ffprobe");
 
 // The page asks the server about updates; the server asks us through this.
 let pendingUpdate: { version: string } | null = null;

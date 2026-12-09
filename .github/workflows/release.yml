@@ -40,6 +40,11 @@ jobs:
           if [ -z "$P12_BASE64" ]; then echo "::warning::no signing certificate; booth.app will be signed ad hoc"; exit 0; fi
           echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/booth.p12"
           echo "BOOTH_SIGNING_P12=$RUNNER_TEMP/booth.p12" >> "$GITHUB_ENV"
+      # Booth's own ffmpeg (BOO-248): built from source once, then reused until its build script changes.
+      - uses: actions/cache@v4
+        with:
+          path: packaging/ffmpeg/out/arm64
+          key: ffmpeg-arm64-${{ hashFiles('packaging/ffmpeg/build.sh') }}
       - run: desktop/build.sh
         env:
           VITE_BOOTH_CLOUD_FEATURE: '0'
@@ -61,6 +66,11 @@ jobs:
         with:
           bun-version: 1.2.21
       - run: bun install --frozen-lockfile
+      # Booth's own ffmpeg (BOO-248): built from source once, then reused until its build script changes.
+      - uses: actions/cache@v4
+        with:
+          path: packaging/ffmpeg/out/x64
+          key: ffmpeg-x64-${{ hashFiles('packaging/ffmpeg/build.sh') }}
       - run: packaging/build-mac.sh x64
         env:
           VITE_BOOTH_CLOUD_FEATURE: '0'

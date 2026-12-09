@@ -46,6 +46,10 @@ for ARCH in "${ARCHES[@]}"; do
   rm -rf "$ROOT/dist/$ARCH" && mkdir -p "$OUT"
   cp -R "$STAGE/app" "$OUT/app"
   cp packaging/booth.command packaging/README.txt "$OUT/"
+  # Booth's own ffmpeg and ffprobe (BOO-248), built once per arch and reused.
+  packaging/ffmpeg/build.sh "$ARCH"
+  mkdir -p "$OUT/app/bin"
+  cp "packaging/ffmpeg/out/$ARCH"/{ffmpeg,ffprobe,LICENSE-ffmpeg.txt} "$OUT/app/bin/"
 
   CACHE="$ROOT/dist/cache/$BUN_TARGET-$BUN_VERSION.zip"
   mkdir -p "$ROOT/dist/cache"

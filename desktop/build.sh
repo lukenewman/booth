@@ -26,6 +26,12 @@ rm "$STAGE/package.json" "$STAGE/bun.lock"
 # The beat tracker's runtime carries Linux and Windows binaries too (~200 MB); the Mac app needs only its own.
 rm -rf "$STAGE"/node_modules/onnxruntime-node/bin/napi-v*/{linux,win32}
 
+# Booth's own ffmpeg and ffprobe (BOO-248): nobody should need Homebrew. Built once and reused.
+ARCH="$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)"
+"$ROOT/packaging/ffmpeg/build.sh" "$ARCH"
+mkdir -p "$STAGE/bin"
+cp "$ROOT/packaging/ffmpeg/out/$ARCH"/{ffmpeg,ffprobe,LICENSE-ffmpeg.txt} "$STAGE/bin/"
+
 # 2. Dock icon, drawn by the same script as the web icons.
 rm -rf "$DESKTOP/icon.iconset"
 bun "$ROOT/scripts/gen-icons.ts" --mac "$DESKTOP/icon.iconset"
