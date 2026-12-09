@@ -91,5 +91,20 @@ const none = new Map<string, number>();
   assert(c.ready === 0 && c.waiting === 0 && c.zips === 0 && !existsSync(inbox), 'missing inbox is empty, not created');
 }
 
+// A drop folder around Booth's folder: library files are never drops, in the check or the ingest.
+{
+  const { inbox } = fresh();
+  const lib = join(inbox, 'Library');
+  mkdirSync(join(lib, 'Artist', 'Album'), { recursive: true });
+  writeFileSync(join(lib, 'Artist', 'Album', '01 Track.flac'), Buffer.alloc(100));
+  writeFileSync(join(inbox, 'dropped.wav'), Buffer.alloc(100));
+  checkDrop(inbox, none, lib);
+  const c = checkDrop(inbox, none, lib);
+  assert(c.ready === 1 && c.waiting === 0, `library files are not drops in the check: ready ${c.ready}, waiting ${c.waiting}`);
+  const s = await runInboxIngest(inbox, lib);
+  assert(s.ingested === 1, `ingest takes only the drop, got ${s.ingested}`);
+  assert(existsSync(join(lib, 'Artist', 'Album', '01 Track.flac')), 'library file stays where it was');
+}
+
 rmSync(root, { recursive: true, force: true });
 console.log('verify-drop-check: ok');

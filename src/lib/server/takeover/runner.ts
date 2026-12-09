@@ -6,15 +6,14 @@ import { join, resolve } from 'node:path';
 import { env, setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
 import { audioFingerprint } from '../library/fingerprint';
-import { listFolderSources } from '../library/folders';
+import { isHomeOrAbove, sharedForbiddenPlaces } from '../library/dropFolder';
 import { readTags } from '../library/tags';
 import { writeTags } from '../library/tag_writer';
 import { BoothFolderError, checkBoothFolder, prepareBoothFolder } from '../library/boothFolder';
-import { listDestinations } from '../backup/library';
 import { hasAudioFiles } from '../sources/local/ingest';
 import { resolvedInboxRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
 import { createTakeoverRun, runTakeover, type TakeoverDeps, type TakeoverRunResult } from './engine';
-import { musicAppMediaFolder, resumableRun } from './status';
+import { resumableRun } from './status';
 
 /**
  * The server's takeovers: one run at a time, in the background, with the real
@@ -51,15 +50,11 @@ export function boothFolder(): { path: string; chosen: boolean; hasFiles: boolea
 /** Choose Booth's folder (asked at the first takeover). Saved as a setting; created if needed by the first run. */
 export function chooseBoothFolder(db: Database, path: string): string {
   if (state.running) throw new BoothFolderError('Booth is copying releases. Stop it before changing Booth’s folder.');
-  const home = homedir();
-  if (path === home || home.startsWith(path.replace(/\/+$/, '') + '/')) throw new BoothFolderError('That’s your whole home folder. Pick a folder of its own.');
-  const media = musicAppMediaFolder(db);
+  if (isHomeOrAbove(path)) throw new BoothFolderError('That’s your whole home folder. Pick a folder of its own.');
   const chosen = checkBoothFolder(path, {
     current: boothFolder(),
     forbidden: [
-      ...(media ? [{ path: media, why: 'Music.app’s media folder' }] : []),
-      ...listFolderSources(db).map((f) => ({ path: f.path, why: 'a folder Booth reads music from' })),
-      ...listDestinations(db).filter((d) => d.kind === 'folder').map((d) => ({ path: d.path, why: 'a backup folder' })),
+      ...sharedForbiddenPlaces(db),
       { path: resolvedInboxRoot(), why: 'Booth’s drop folder' },
     ],
   });

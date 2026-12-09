@@ -21,12 +21,15 @@ export class DropFolderError extends Error {}
 export interface ForbiddenPlace {
   path: string;
   why: string;
-  /** Refuse only a folder inside (or equal to) this one; a folder around it is fine. Booth's folder, so `Booth/Add to Library` can sit beside `Booth/Library`. */
-  insideOnly?: boolean;
 }
 
 const clean = (p: string) => resolve(p).replace(/\/+$/, '');
 const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer + sep);
+
+/** Whether `path` is the home folder or a folder above it (an absolute path only; others are asked for in full elsewhere). */
+export function isHomeOrAbove(path: string): boolean {
+  return isAbsolute(path) && within(clean(homedir()), clean(path));
+}
 
 /** Places no other Booth folder may overlap: Music.app’s media folder, folder sources, backup folders. */
 export function sharedForbiddenPlaces(db: Database): ForbiddenPlace[] {
@@ -45,12 +48,11 @@ export function checkDropFolder(
   if (!isAbsolute(path)) throw new DropFolderError('Give the folder’s full path.');
   const chosen = clean(path);
   if (chosen === clean(opts.current.path)) return chosen;
-  const home = clean(homedir());
-  if (within(home, chosen)) throw new DropFolderError('That’s your whole home folder. Pick a folder of its own.');
+  if (isHomeOrAbove(path)) throw new DropFolderError('That’s your whole home folder. Pick a folder of its own.');
   if (opts.current.waiting > 0) throw new DropFolderError('Files are still waiting in the drop folder. Let them finish, or move them out, first.');
   for (const f of opts.forbidden) {
     const place = clean(f.path);
-    if (f.insideOnly ? within(chosen, place) : within(chosen, place) || within(place, chosen)) {
+    if (within(chosen, place) || within(place, chosen)) {
       throw new DropFolderError(`That folder overlaps ${f.why}. Pick a folder of its own.`);
     }
   }
@@ -66,9 +68,9 @@ export function chooseDropFolder(db: Database, path: string, deps: { rearm?: () 
   const current = resolvedInboxRoot();
   const chosen = checkDropFolder(path, {
     // What is there decides, not the watcher's last status; this doesn't touch the settle map.
-    current: { path: current, waiting: inboxSizes(current).size },
+    current: { path: current, waiting: inboxSizes(current, [resolvedLibraryRoot()]).size },
     forbidden: [
-      { path: resolvedLibraryRoot(), why: 'Booth’s folder', insideOnly: true },
+      { path: resolvedLibraryRoot(), why: 'Booth’s folder' },
       ...sharedForbiddenPlaces(db),
     ],
   });

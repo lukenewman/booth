@@ -62,9 +62,13 @@ export interface IngestDeps {
 export const settleState: { previous: Map<string, number> } = { previous: new Map() };
 
 /** Current size of every audio file under the inbox, as one ingest pass sees them. */
-export function inboxSizes(inboxRoot: string): Map<string, number> {
+/**
+ * `skip` is Booth's folder: when it sits inside the inbox (a drop folder around
+ * it), its files are library tracks, never drops.
+ */
+export function inboxSizes(inboxRoot: string, skip: string[] = []): Map<string, number> {
   const current = new Map<string, number>();
-  for (const path of listAudioFiles(inboxRoot)) {
+  for (const path of listAudioFiles(inboxRoot, { skip })) {
     try {
       current.set(path, statSync(path).size);
     } catch {
@@ -128,7 +132,7 @@ export async function runInboxIngest(
   // files into has to exist before anyone can drop anything into it.
   mkdirSync(inboxRoot, { recursive: true });
 
-  const current = inboxSizes(inboxRoot);
+  const current = inboxSizes(inboxRoot, [libraryRoot]);
 
   const ready = new Set(pickStable(settleState.previous, current));
   const filedThisPass = new Set<string>();

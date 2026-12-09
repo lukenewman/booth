@@ -24,8 +24,8 @@ export interface DropCheck {
  * stays in the folder, so without this it would count as ready on every check
  * and start a sync each time. It counts again once its size changes.
  */
-export function checkDrop(inboxRoot: string, failed: Map<string, number>): DropCheck {
-  const current = inboxSizes(inboxRoot);
+export function checkDrop(inboxRoot: string, failed: Map<string, number>, libraryRoot?: string): DropCheck {
+  const current = inboxSizes(inboxRoot, libraryRoot ? [libraryRoot] : []);
   const settled = pickStable(settleState.previous, current);
   settleState.previous = current;
 

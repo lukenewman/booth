@@ -51,7 +51,7 @@ const base = join(scratch, 'Music', 'Booth');
 const lib = join(base, 'Library');
 const idle = { path: join(base, 'Add to Library'), waiting: 0 };
 const forbidden = [
-  { path: lib, why: 'Booth’s folder', insideOnly: true },
+  { path: lib, why: 'Booth’s folder' },
   { path: join(scratch, 'a', 'Crates'), why: 'a folder Booth reads music from' },
   { path: join(scratch, 'b', 'Media.localized'), why: 'Music.app’s media folder' },
   { path: join(scratch, 'c', 'Backups'), why: 'a backup folder' },
@@ -67,7 +67,7 @@ assert(check(idle.path) === null, 'same path ok');
 assert(check(idle.path + '/') === null, 'same path with trailing slash ok');
 {
   const inside = { path: join(base, 'Add to Library'), waiting: 3 };
-  const booth = [{ path: base, why: 'Booth’s folder', insideOnly: true }];
+  const booth = [{ path: base, why: 'Booth’s folder' }];
   assert(check(inside.path, inside, booth) === null, 'unchanged path ok even inside Booth’s folder and with files waiting');
 }
 
@@ -91,7 +91,7 @@ assert(check(join(base, 'Add to Library 2')) === null, 'sibling of Booth’s fol
 assert(check(join(base, 'Add to Library')) === null, 'default drop beside default Booth folder ok');
 assert(check(lib) === overlap('Booth’s folder'), 'Booth’s folder itself refused');
 assert(check(join(lib, 'Inbox')) === overlap('Booth’s folder'), 'inside Booth’s folder refused');
-assert(check(base) === null, 'a folder holding Booth’s folder is allowed (only "inside it" is refused)');
+assert(check(base) === overlap('Booth’s folder'), 'a folder around Booth’s folder is refused');
 assert(check(join(lib + ' Extra')) === null, 'name prefix is not inside');
 for (const f of forbidden.slice(1)) {
   assert(check(f.path) === overlap(f.why), `equal to ${f.why} refused`);
@@ -101,7 +101,7 @@ for (const f of forbidden.slice(1)) {
 
 // 5b. Luke's layout before migration: Booth's folder is still ~/Music/Booth.
 {
-  const old = [{ path: base, why: 'Booth’s folder', insideOnly: true }];
+  const old = [{ path: base, why: 'Booth’s folder' }];
   const fresh = check(join(base, 'Add to Library'), { path: join(scratch, 'Other'), waiting: 0 }, old);
   assert(fresh === overlap('Booth’s folder'), `new choice inside old-layout Booth folder refused: ${fresh}`);
 }

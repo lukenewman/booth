@@ -4,7 +4,7 @@ import { env } from '$lib/server/env';
 import { mkdirSync, watch as fsWatch } from 'node:fs';
 import { checkDrop, failedFromReport } from './drop_check';
 import { legacyInboxRoot, moveLegacyInbox } from './legacy_inbox';
-import { resolvedInboxRoot } from './ingest_env';
+import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
 import { getDb } from '$lib/server/db';
 import { runSync, syncInFlight } from '$lib/server/library/sync_run';
 
@@ -168,7 +168,7 @@ export function dropWatcher(): ReturnType<typeof createDropWatcher> {
   return (g.__boothDropWatcher ??= createDropWatcher({
     inboxRoot: () => resolvedInboxRoot(),
     legacyInboxRoot: () => legacyInboxRoot(dirname(env.BOOTH_DB_PATH ?? join(homedir(), '.booth', 'booth.db'))),
-    check: checkDrop,
+    check: (root, failed) => checkDrop(root, failed, resolvedLibraryRoot()),
     watch: realWatch,
     busy: () => syncInFlight('local'),
     sync: async () => {
