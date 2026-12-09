@@ -2,10 +2,9 @@
   import HubCard from './HubCard.svelte';
   import HubRow from './HubRow.svelte';
   import { hub } from '$lib/stores/hub.svelte';
-  import { backup } from '$lib/stores/backup.svelte';
+  import { backup, formatBytes } from '$lib/stores/backup.svelte';
   import { filesHidden, filesSteps, playersName, type StepKey } from '$lib/hub';
   import { chooseFolder } from '$lib/pickFolder';
-  import { formatBytes } from '$lib/stores/backup.svelte';
 
   const files = $derived(hub.summary?.files ?? null);
   // Only the players actually connected are named; with neither, there's nothing to hand over to.
@@ -29,8 +28,16 @@
     const what = `${storage.releases.toLocaleString()} ${storage.releases === 1 ? 'release' : 'releases'} · ${formatBytes(storage.bytes)}`;
     return `${what}. Booth can’t move a library yet.`;
   });
-  // Moving over is shown only while some step isn't done.
-  const moving = $derived(!!files && !filesHidden(files, !!players));
+  // Moving over waits for a library to move over, and goes once everything that can be done is done
+  // (the "Coming later" step doesn't count).
+  const moving = $derived(!!files && !!hub.summary?.hasLibrary && !filesHidden(files, !!players));
+  // Managing files starts after a backup exists, or when Booth already manages files (an older install).
+  // Until the backup status is in, it stays closed rather than flash open.
+  const manageWaits = $derived(
+    !!files && !(files.managed > 0 || files.handedOver > 0 || files.keptOriginals > 0)
+      && !((backup.status?.destinations.length ?? 0) > 0),
+  );
+  const WAIT_NOTE = 'After you set up a backup';
 
   let busy = $state(false);
   let problem = $state<string | null>(null);
@@ -77,7 +84,7 @@
         <HubRow
           mark={s.mark === 'done' ? 'done' : s.mark === 'current' ? 'current' : 'later'}
           text={titles[s.key]}
-          small={s.note}
+          small={s.key === 'manage' && manageWaits ? WAIT_NOTE : s.note}
           dim={s.locked}
           highlight={s.mark === 'current'}
           progress={s.key === 'manage' && files.managed > 0 ? { value: files.managed, max: files.releases } : null}
@@ -86,7 +93,7 @@
             {#if s.key === 'backup'}
               <button class="hub-btn primary" disabled={backup.adding.busy} onclick={() => backup.chooseAndAdd()}>{backup.adding.busy ? 'Choosing…' : 'Set up a backup'}</button>
             {:else if s.key === 'manage' && s.mark !== 'done'}
-              <button class="hub-btn {s.mark === 'current' ? 'primary' : ''}" onclick={() => hub.open('takeover')}>Manage more</button>
+              <button class="hub-btn {s.mark === 'current' && !manageWaits ? 'primary' : ''}" disabled={manageWaits} onclick={() => hub.open('takeover')}>Manage more</button>
             {/if}
           {/snippet}
         </HubRow>
