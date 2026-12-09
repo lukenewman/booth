@@ -80,6 +80,18 @@ function analysis(a: Partial<AnalysisStatus>): AnalysisStatus {
   return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, scope: 'requested', gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, ...a };
 }
 
+const dropPath = '~/Music/Booth/Add to Library';
+const emptyDrop: HubSummary['drop'] = { path: dropPath, lastCheckedAt: today, waiting: 0, zips: 0, syncing: false, lastImport: null, recent: [] };
+const waitingDrop: HubSummary['drop'] = { ...emptyDrop, waiting: 4 };
+const zipDrop: HubSummary['drop'] = { ...emptyDrop, zips: 1 };
+const importedDrop: HubSummary['drop'] = {
+  ...emptyDrop,
+  lastImport: { at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }, { artist: 'Another Artist – A Single', album: null, tracks: 1 }] },
+  recent: [{ at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }], alreadyHave: ['already-have.mp3'], failed: [{ name: 'broken.mp3', error: 'unreadable' }] }],
+};
+const emptyStorage: HubSummary['storage'] = { path: '~/Music/Booth/Library', chosen: false, hasFiles: false, releases: 0, bytes: 0 };
+const fullStorage: HubSummary['storage'] = { path: '~/Music/Booth/Library', chosen: true, hasFiles: true, releases: 900, bytes: 48e9 };
+
 const noFiles = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
 
 export const HUB_STATES: HubState[] = [
@@ -87,7 +99,7 @@ export const HUB_STATES: HubState[] = [
     id: 'first-run',
     title: 'First run',
     shows: 'A new DJ opens Booth with nothing connected. This is where they land.',
-    summary: { sources: sources(), attention: [], files: noFiles, hasLibrary: false },
+    summary: { sources: sources(), attention: [], files: noFiles, drop: emptyDrop, storage: emptyStorage, hasLibrary: false },
     backup: backup([]),
     analysis: analysis({}),
   },
@@ -99,6 +111,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, localLastSyncedAt: today }),
       attention: [{ kind: 'duplicate', count: 203 }, { kind: 'missing', count: 9 }, { kind: 'unsupported', count: 2 }],
       files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([]),
@@ -112,6 +126,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ rekordbox: true, localLastSyncedAt: daysAgo(3), rekordboxImportedAt: daysAgo(3) }),
       attention: [],
       files: { releases: 820, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: waitingDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: null })]),
@@ -129,6 +145,8 @@ export const HUB_STATES: HubState[] = [
       }),
       attention: [],
       files: { releases: 140, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: null })]),
@@ -142,6 +160,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, discogs: { connected: true, lastSyncedAt: daysAgo(40) }, localLastSyncedAt: today }),
       attention: [],
       files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: zipDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 1 })]),
@@ -156,6 +176,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, rekordbox: true, bandcamp: true, localLastSyncedAt: daysAgo(2) }),
       attention: [],
       files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: fullStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 2 })]),
@@ -170,6 +192,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, rekordbox: true, discogs: { connected: true, lastSyncedAt: today }, localLastSyncedAt: today }),
       attention: [{ kind: 'duplicate', count: 12 }],
       files: { releases: 1515, managed: 17, handedOver: 0, keptOriginals: 0 },
+      drop: importedDrop,
+      storage: fullStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 3 })]),
@@ -183,6 +207,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, rekordbox: true, localLastSyncedAt: daysAgo(1) }),
       attention: [{ kind: 'missing', count: 3 }, { kind: 'takeover', count: 4 }],
       files: { releases: 1515, managed: 900, handedOver: 40, keptOriginals: 120 },
+      drop: emptyDrop,
+      storage: fullStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 9, online: false })]),
@@ -196,6 +222,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, rekordbox: true, discogs: { connected: true, lastSyncedAt: today }, localLastSyncedAt: today }),
       attention: [],
       files: { releases: 1515, managed: 1515, handedOver: 1515, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: fullStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 0 }), dest('/Volumes/Travel SSD', { days: 4, running: true })]),
@@ -209,6 +237,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, localLastSyncedAt: today }),
       attention: [],
       files: { releases: 1515, managed: 1515, handedOver: 1515, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 1 }), dest('https://cloud.example', { days: null, running: true, cloud: true })]),
@@ -222,6 +252,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, localLastSyncedAt: today }),
       attention: [],
       files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 0 })]),
@@ -235,6 +267,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, localLastSyncedAt: today }),
       attention: [],
       files: { releases: 1515, managed: 0, handedOver: 0, keptOriginals: 0 },
+      drop: emptyDrop,
+      storage: emptyStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 0 })]),
@@ -248,6 +282,8 @@ export const HUB_STATES: HubState[] = [
       sources: sources({ appleMusic: true, folders: [{ id: 'f1', path: '~/Music/Inbox', online: true }], localLastSyncedAt: daysAgo(1) }),
       attention: [{ kind: 'duplicate', count: 1 }, { kind: 'missing', count: 1 }, { kind: 'unsupported', count: 1 }, { kind: 'takeover', count: 1 }],
       files: { releases: 2, managed: 1, handedOver: 0, keptOriginals: 1 },
+      drop: importedDrop,
+      storage: fullStorage,
       hasLibrary: true,
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: 1 })]),

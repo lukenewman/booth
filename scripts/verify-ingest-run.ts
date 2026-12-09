@@ -209,6 +209,7 @@ assert(pruned.tracksDeleted === 1, `deleted file prunes its track, got ${pruned.
   await pass();
   const second = await pass();
   assert(second.alreadyHave === 1 && second.ingested === 0, `skipped as already in Booth, got ${JSON.stringify(second)}`);
+  assert(JSON.stringify(second.alreadyHaveNames) === JSON.stringify(['again.mp3']), `the parked file is named, got ${JSON.stringify(second.alreadyHaveNames)}`);
   assert(existsSync(join(inbox2, 'Already in Booth', 'again.mp3')), 'moved to the drop folder’s “Already in Booth” folder, not deleted');
   assert(listAudioFiles(library2).length === 1, 'no second copy in the library');
 
@@ -238,6 +239,29 @@ assert(pruned.tracksDeleted === 1, `deleted file prunes its track, got ${pruned.
   const built = ingestedFromFiles(rows as never, releaseIdForTags);
   assert(built.tracks[0].facets?.dateAdded === '2020-01-01T00:00:00.000Z', `the tag's date wins, got ${JSON.stringify(built.tracks[0].facets)}`);
   console.log('ok tags on arrival, nothing filed twice');
+}
+
+// --- What a drop brought in is grouped by album ------------------------------
+{
+  const inbox3 = join(root, 'inbox3');
+  const library3 = join(root, 'library3');
+  mkdirSync(inbox3, { recursive: true });
+  const tagged = async (name: string, tags: Record<string, string>, freq: number) => {
+    const meta = Object.entries(tags).flatMap(([k, v]) => ['-metadata', `${k}=${v}`]);
+    const proc = Bun.spawn(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${freq}:duration=1`, '-c:a', 'libmp3lame', ...meta, join(inbox3, name)], { stderr: 'pipe' });
+    if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
+  };
+  await tagged('a1.mp3', { title: 'One', artist: 'Album Artist', album: 'The Album' }, 300);
+  await tagged('a2.mp3', { title: 'Two', artist: 'Album Artist', album: 'The Album' }, 350);
+  await tagged('z.mp3', { title: 'Lonely', artist: 'Solo Artist' }, 400);
+  await runInboxIngest(inbox3, library3);
+  const done = await runInboxIngest(inbox3, library3);
+  assert(done.ingested === 3, `three filed, got ${done.ingested}`);
+  assert(
+    JSON.stringify(done.added) === JSON.stringify([{ artist: 'Album Artist', album: 'The Album', tracks: 2 }, { artist: 'Solo Artist – Lonely', album: null, tracks: 1 }]),
+    `grouped by album with the single apart, got ${JSON.stringify(done.added)}`,
+  );
+  console.log('ok what came in');
 }
 
 rmSync(root, { recursive: true, force: true });

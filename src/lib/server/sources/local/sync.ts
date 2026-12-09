@@ -87,6 +87,8 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
       failed: ingest.failed,
       tracked: built.boothTracked,
       alreadyHave: ingest.alreadyHave,
+      added: ingest.added,
+      alreadyHaveNames: ingest.alreadyHaveNames,
     },
   };
 }

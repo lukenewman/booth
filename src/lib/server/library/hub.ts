@@ -2,7 +2,37 @@ import type { Database } from 'bun:sqlite';
 import { folderStatus } from './folders';
 import { lastRekordboxImport } from './rekordbox';
 import { tildePath } from '../sources/local/music_library';
-import { ATTENTION_ORDER, type AttentionKind, type AttentionRow, type HubSummary } from '$lib/hub';
+import { basename } from 'node:path';
+import { ATTENTION_ORDER, type AttentionKind, type AttentionRow, type DropAdded, type DropRun, type DropSummary, type HubSummary, type StorageSummary } from '$lib/hub';
+
+/** What only the running process knows: the drop watcher's state and Booth's folder, with tilde paths. */
+export interface HubLive {
+  drop: Pick<DropSummary, 'path' | 'lastCheckedAt' | 'waiting' | 'zips' | 'syncing'>;
+  storage: Pick<StorageSummary, 'path' | 'chosen' | 'hasFiles'>;
+}
+
+interface RunIngest { ingested?: number; added?: DropAdded[]; alreadyHaveNames?: string[]; alreadyHave?: number; failed?: { path: string; error: string }[] }
+
+/** Local runs that did something with the drop folder, newest first. Runs recorded before `added` was kept read as empty lists. */
+function dropRuns(db: Database): { runs: DropRun[]; lastImport: DropSummary['lastImport'] } {
+  const rows = db
+    .prepare(`SELECT COALESCE(finished_at, started_at) AS at, json_extract(summary, '$.ingest') AS ingest FROM sync_run WHERE source = 'local' AND json_extract(summary, '$.ingest') IS NOT NULL ORDER BY started_at DESC LIMIT 200`)
+    .all() as { at: string; ingest: string }[];
+  const runs: DropRun[] = [];
+  let lastImport: DropSummary['lastImport'] = null;
+  for (const row of rows) {
+    let ingest: RunIngest;
+    try { ingest = JSON.parse(row.ingest) ?? {}; } catch { continue; }
+    const added = Array.isArray(ingest.added) ? ingest.added : [];
+    if (!lastImport && (ingest.ingested ?? 0) > 0) lastImport = { at: row.at, added };
+    const failed = (Array.isArray(ingest.failed) ? ingest.failed : []).map((f) => ({ name: basename(f.path), error: f.error }));
+    const alreadyHave = Array.isArray(ingest.alreadyHaveNames) ? ingest.alreadyHaveNames : [];
+    const active = (ingest.ingested ?? 0) > 0 || (ingest.alreadyHave ?? 0) > 0 || failed.length > 0;
+    if (active && runs.length < 5) runs.push({ at: row.at, added, alreadyHave, failed });
+    if (lastImport && runs.length >= 5) break;
+  }
+  return { runs, lastImport };
+}
 
 const count = (db: Database, sql: string, ...params: string[]): number => (db.prepare(sql).get(...params) as { n: number }).n;
 
@@ -16,6 +46,7 @@ function rekordboxImportedAt(db: Database): string | null {
 export function libraryHub(
   db: Database,
   settings: { itunesXml: string | null; rekordboxXml: string | null; discogsToken: boolean; bandcampUser: string | null },
+  live: HubLive,
 ): HubSummary {
   const synced = (source: string) => (db.prepare(`SELECT last_synced_at AS at FROM source_state WHERE source = ?`).get(source) as { at: string | null } | null)?.at ?? null;
   const folders = folderStatus(db).map((f) => ({ id: f.id, path: tildePath(f.path), online: f.online }));
@@ -39,6 +70,9 @@ export function libraryHub(
     keptOriginals: count(db, `SELECT COUNT(*) AS n FROM handover_file WHERE place = 'kept'`),
   };
 
+  const { runs, lastImport } = dropRuns(db);
+  const bytes = count(db, `SELECT COALESCE(SUM(size), 0) AS n FROM audio_file WHERE ownership = 'booth' AND present = 1`);
+
   return {
     sources: {
       appleMusic,
@@ -52,6 +86,8 @@ export function libraryHub(
     },
     attention,
     files,
+    drop: { ...live.drop, lastImport, recent: runs },
+    storage: { ...live.storage, releases: files.managed, bytes },
     hasLibrary: count(db, `SELECT (EXISTS (SELECT 1 FROM release) OR EXISTS (SELECT 1 FROM track)) AS n`) > 0,
   };
 }

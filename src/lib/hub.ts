@@ -6,6 +6,23 @@ export interface AttentionRow { kind: AttentionKind; count: number }
 /** How far moving files to Booth has got, in releases (loose tracks not counted). */
 export interface FilesState { releases: number; managed: number; handedOver: number; keptOriginals: number }
 
+/** What a drop brought in: one entry per album, or per loose track. */
+export interface DropAdded { artist: string; album: string | null; tracks: number }
+export interface DropRun { at: string; added: DropAdded[]; alreadyHave: string[]; failed: { name: string; error: string }[] }
+/** The Add to Library drop folder: where it is, what waits in it, and what the last drops brought in. Paths are tilde paths. */
+export interface DropSummary {
+  path: string;
+  lastCheckedAt: string | null;
+  waiting: number;
+  zips: number;
+  syncing: boolean;
+  lastImport: { at: string; added: DropAdded[] } | null;
+  /** The last five local runs with drop activity, newest first. */
+  recent: DropRun[];
+}
+/** Booth's own folder for audio files. `chosen` is false while it is the default. */
+export interface StorageSummary { path: string; chosen: boolean; hasFiles: boolean; releases: number; bytes: number }
+
 export interface HubSummary {
   sources: {
     appleMusic: boolean;
@@ -21,6 +38,8 @@ export interface HubSummary {
   };
   attention: AttentionRow[];
   files: FilesState;
+  drop: DropSummary;
+  storage: StorageSummary;
   /** A sync has brought something in: any release or track, from any source. */
   hasLibrary: boolean;
 }

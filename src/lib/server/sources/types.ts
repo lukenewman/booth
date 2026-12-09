@@ -65,6 +65,10 @@ export interface IngestReport {
   tracked: number;
   /** Drops whose audio Booth already had, left in the drop folder's "Already in Booth" folder. */
   alreadyHave?: number;
+  /** What the drop brought in, by album. Absent on runs recorded before it was kept. */
+  added?: { artist: string; album: string | null; tracks: number }[];
+  /** Base names of the drops Booth already had. Absent on older runs. */
+  alreadyHaveNames?: string[];
 }
 
 export interface SyncResult {

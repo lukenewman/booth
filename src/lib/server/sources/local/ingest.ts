@@ -33,7 +33,13 @@ export interface IngestSummary {
   failed: { path: string; error: string }[];
   /** Files whose audio is already in the library, left in the drop folder's "Already in Booth" folder. */
   alreadyHave: number;
+  /** What this pass brought in, by album (a loose track on its own, named "Artist – Title" with no album). */
+  added: AddedItem[];
+  /** Base names of the files left in "Already in Booth". */
+  alreadyHaveNames: string[];
 }
+
+export interface AddedItem { artist: string; album: string | null; tracks: number }
 
 /** Where a drop whose audio Booth already has waits, inside the drop folder. Never filed, never deleted. */
 export const ALREADY_IN_BOOTH = 'Already in Booth';
@@ -108,7 +114,7 @@ export async function runInboxIngest(
   libraryRoot: string,
   deps?: IngestDeps,
 ): Promise<IngestSummary> {
-  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0 };
+  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0, added: [], alreadyHaveNames: [] };
 
   // Create the inbox rather than skipping: a folder you are supposed to drop
   // files into has to exist before anyone can drop anything into it.
@@ -131,6 +137,7 @@ export async function runInboxIngest(
         mkdirSync(dirname(parked), { recursive: true });
         moveFile(path, parked);
         summary.alreadyHave++;
+        summary.alreadyHaveNames.push(basename(path));
         current.delete(path);
         continue;
       }
@@ -140,6 +147,7 @@ export async function runInboxIngest(
       moveFile(path, target);
       if (fingerprint) filedThisPass.add(fingerprint);
       summary.ingested++;
+      noteAdded(summary.added, tags, path);
       current.delete(path);
       // Booth's tags on arrival: the file says when it came and where from,
       // from the moment it lands. A file Booth can't tag (WAV) is filed as it is.
@@ -161,6 +169,20 @@ export async function runInboxIngest(
   settleState.previous = current;
   if (summary.ingested > 0) pruneEmptyDirs(inboxRoot);
   return summary;
+}
+
+/** Count a filed track under its album, or as a loose single of its own. */
+function noteAdded(added: AddedItem[], tags: FileTags, path: string): void {
+  const artist = (tags.albumArtist ?? tags.artist ?? '').trim() || 'Unknown Artist';
+  const album = tags.album?.trim();
+  if (album) {
+    const same = added.find((a) => a.album === album && a.artist === artist);
+    if (same) same.tracks++;
+    else added.push({ artist, album, tracks: 1 });
+    return;
+  }
+  const title = tags.title?.trim() || basename(path, extname(path));
+  added.push({ artist: `${(tags.artist ?? '').trim() || 'Unknown Artist'} – ${title}`, album: null, tracks: 1 });
 }
 
 /**
