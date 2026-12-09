@@ -50,6 +50,7 @@ const LOGIN_OPTIONS = '/api/cloud/v1/passkey/login/options';
 const LOGIN_VERIFY = '/api/cloud/v1/passkey/login/verify';
 /** Spending a recovery code for its key copy: signed in, but a code guess all the same. */
 const RECOVERY_KEY = '/api/cloud/v1/recovery/key';
+const WAKE = '/api/cloud/v1/wake';
 const OVERALL: Record<string, number> = {
   '/api/cloud/v1/setup': 30, '/api/cloud/v1/recover': 30, '/api/cloud/v1/pair/claim': 120, [RECOVERY_KEY]: 30,
   // Asking for a passkey challenge always counts (it never fails, and each one is held in memory).
@@ -431,6 +432,11 @@ export function createCloud(opts: {
 
     if (path !== '/api' && !path.startsWith('/api/')) return serveStatic(req, path);
 
+    // A daily call from outside (BOO-219): Fly stops the machine when idle, so a cloud whose Mac is
+    // away would never run backup's daily job. No sign-in: it only runs the job when it's due anyway,
+    // and says nothing beyond whether it ran. The answer waits for the job, keeping the machine up.
+    if (path === WAKE && method === 'POST') return json(200, { ran: await housekeepingIfDue() });
+
     const auth = tokenOf(req);
     const device = auth ? store.authenticate(auth.token, now()) : null;
     if (!device) return json(401, { error: 'signed_out' });
@@ -741,12 +747,23 @@ export function createCloud(opts: {
    * fire: instead the last run is kept in cloud.db and checked a minute after start, then hourly.
    */
   const runHousekeeping = (at = now()) => housekeeping({ store, storage: opts.storage!, now: at });
+  /** The run in progress, so the hourly check and a wake call never start a second one. */
+  let housekeepingRun: Promise<unknown> | null = null;
+  /** Runs the daily job if it's due; resolves when it has finished, whether it ran and how it went. */
+  const housekeepingIfDue = async (): Promise<boolean> => {
+    if (!opts.storage) return false;
+    if (housekeepingRun) { await housekeepingRun; return false; }
+    if (!housekeepingDue(store.lastHousekeeping(), now())) return false;
+    housekeepingRun = runHousekeeping()
+      .then((r) => console.log(`[cloud] backup housekeeping: ${r.deleted} deleted, ${r.aborted} uploads aborted, ${r.listsDropped} lists dropped`))
+      .catch((e) => console.error(`[cloud] backup housekeeping failed: ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => { housekeepingRun = null; });
+    await housekeepingRun;
+    return true;
+  };
   const timers: ReturnType<typeof setTimeout>[] = [];
   if (opts.storage) {
-    const check = () => {
-      if (!housekeepingDue(store.lastHousekeeping(), now())) return;
-      runHousekeeping().catch((e) => console.error(`[cloud] backup housekeeping failed: ${e instanceof Error ? e.message : String(e)}`));
-    };
+    const check = () => { void housekeepingIfDue(); };
     const first = setTimeout(() => {
       check();
       const hourly = setInterval(check, 3_600_000);

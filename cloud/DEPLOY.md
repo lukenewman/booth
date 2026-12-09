@@ -220,6 +220,20 @@ starts it again on the request: expect a few seconds' wait before the library
 appears. The phone's live updates stream drops while the machine is stopped
 and reconnects on its own once it's back; nothing needs reloading.
 
+Backup's daily cleanup only runs while the machine is up, so the `cloud-wake`
+workflow wakes it once a day (07:17 UTC) with a call that runs the cleanup if
+it's due and answers when it's done. Set it up once, with the cloud's address
+(a secret so it stays out of the public repo):
+
+```bash
+gh secret set BOOTH_CLOUD_URL              # e.g. https://<app>.fly.dev
+gh workflow run cloud-wake                 # try it; the run's log says whether the cleanup ran
+```
+
+Without the secret the workflow warns and does nothing. GitHub pauses
+scheduled workflows in a repo with no activity for 60 days; a failed wake
+fails the run and GitHub emails about it.
+
 ## Running as a non-root user
 
 The server runs as the image's unprivileged `bun` user. A fresh Fly volume is

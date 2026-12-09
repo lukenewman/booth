@@ -403,9 +403,27 @@ try {
     const rOff = await hk.backupHousekeeping(at(290, 60_000));
     assert(rOff.deleted >= 1 && !fake.objects.has(o2), 'everything deleted after 90 days off');
     assert((await hcall('GET', '/backup/state')).data.keyCheck === null, 'key check cleared once nothing is left');
+
+    // The daily wake call (BOO-219): no sign-in, runs the job only when it's due, and waits for it.
+    clock = at(291, -3_600_000);
+    const notDue = await callOn(hk, 'POST', '/wake');
+    assert(notDue.status === 200 && notDue.data.ran === false, `wake before the job is due: ${JSON.stringify(notDue)}`);
+    clock = at(291, 120_000);
+    const due = await callOn(hk, 'POST', '/wake');
+    assert(due.status === 200 && due.data.ran === true && JSON.stringify(due.data) === '{"ran":true}', `wake runs a due job and says only that: ${JSON.stringify(due)}`);
+    assert(hk.housekeepingDue(at(291, 180_000)) === false, 'and records the run');
+    assert((await callOn(hk, 'POST', '/wake')).data.ran === false, 'a second wake the same day does nothing');
+    clock = at(292, 180_000);
+    const both = await Promise.all([callOn(hk, 'POST', '/wake'), callOn(hk, 'POST', '/wake')]);
+    assert(both.map((w) => w.data.ran).join() === 'true,false', `two wakes at once run the job once: ${JSON.stringify(both)}`);
+    assert((await callOn(hk, 'GET', '/wake')).status === 401, 'only POST wakes');
   } finally {
     hk.close();
   }
+
+  // A cloud without backup storage answers a wake too, and runs nothing.
+  const bareWake = await callOn(bare, 'POST', '/wake');
+  assert(bareWake.status === 200 && bareWake.data.ran === false, `wake without storage: ${JSON.stringify(bareWake)}`);
 
   // Nothing secret logged.
   const all = logged.join('\n');

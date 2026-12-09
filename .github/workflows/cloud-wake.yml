@@ -1,0 +1,39 @@
+# Wake Booth Cloud once a day so backup's daily cleanup runs (BOO-219).
+#
+# Fly stops the cloud's machine when nothing is talking to it, and the cleanup
+# (deleting backup objects unused for 90 days, aborting abandoned uploads) only
+# runs while it's awake. While the Mac is connected its sync keeps it up; a
+# cloud whose Mac is away could sleep for months while B2 keeps charging.
+#
+# The wake call needs no sign-in and runs the cleanup only when it's due; the
+# answer waits for it to finish, so the machine stays up until it's done.
+# Needs the BOOTH_CLOUD_URL repo secret: the cloud's address, e.g.
+# https://<app>.fly.dev (a secret so the address stays out of this public repo).
+# A failed wake fails the run, and GitHub emails about failed scheduled runs.
+name: cloud-wake
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wake the cloud
+        env:
+          BOOTH_CLOUD_URL: ${{ secrets.BOOTH_CLOUD_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BOOTH_CLOUD_URL" ]; then
+            echo "::warning::BOOTH_CLOUD_URL is not set; nothing to wake"
+            exit 0
+          fi
+          # A stopped machine takes a few seconds to start; retry a refused or timed-out first try.
+          curl -fsS --retry 3 --retry-all-errors --retry-delay 20 --max-time 600 \
+            -X POST "${BOOTH_CLOUD_URL%/}/api/cloud/v1/wake"
+          echo
