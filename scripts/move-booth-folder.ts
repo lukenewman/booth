@@ -6,6 +6,9 @@
  *   bun run scripts/move-booth-folder.ts --from ~/Music/Booth --to ~/Music/Booth/Library \
  *     [--db ~/.booth/booth.db] [--settings .booth-settings.env] [--port 5173] [--apply]
  *
+ * Testing only: --fail-at=rewrite,settings,moveback,resurvey injects failures so the
+ * recovery messages can be exercised on scratch copies. Never use it on real data.
+ *
  * Dry run by default. Stop `bun dev` before --apply.
  *
  * Order of --apply: backup (sqlite3 .backup, never cp) -> move folders ->
@@ -28,6 +31,8 @@ function fail(msg: string): never {
 }
 
 function arg(name: string, fallback?: string): string | undefined {
+  const eq = process.argv.find((x) => x.startsWith(`--${name}=`));
+  if (eq) return eq.slice(name.length + 3);
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : fallback;
 }
@@ -40,7 +45,14 @@ const settingsPath = expand(arg('settings') ?? '.booth-settings.env');
 const port = Number(arg('port', '5173'));
 const apply = process.argv.includes('--apply');
 
-if (!to.startsWith(from + sep) || to === from) fail('--to must be a folder inside --from.');
+const failAt = (arg('fail-at') ?? '').split(',').filter(Boolean);
+const inject = (where: string) => {
+  if (failAt.includes(where)) throw new Error(`injected failure (${where})`);
+};
+
+if (!to.startsWith(from + sep) || to === from || to.slice(from.length + 1).includes(sep)) {
+  fail('--to must be a direct child folder of --from (for example <from>/Library).');
+}
 
 // One entry per way Booth may store a path. Longest-form checks come first.
 type Variant = { name: string; f: string; t: string };
@@ -141,13 +153,52 @@ function entriesToMove(): string[] {
   return readdirSync(from).filter((n) => n !== toTop && n !== DROP && !n.startsWith('.')).sort();
 }
 
-async function serverAnswers(): Promise<boolean> {
-  try {
-    await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1500) });
-    return true;
-  } catch {
-    return false;
+/** Where a server answers: anything but a clean connection refusal (a timeout, a reply, an odd error) counts as running. */
+async function serverAnswers(): Promise<string | null> {
+  for (const host of ['127.0.0.1', '[::1]', 'localhost']) {
+    try {
+      await fetch(`http://${host}:${port}/`, { signal: AbortSignal.timeout(2000) });
+      return host;
+    } catch (e) {
+      const code = String((e as { code?: string }).code ?? '');
+      const msg = String((e as Error).message ?? '');
+      if (code === 'ConnectionRefused' || code === 'ECONNREFUSED' || /refused|Unable to connect/i.test(msg)) continue;
+      return `${host} (no clear refusal: ${code || msg})`;
+    }
   }
+  return null;
+}
+
+/** Other processes holding the database (or its WAL) open. */
+function dbHolders(): string[] {
+  try {
+    const r = Bun.spawnSync(['lsof', '-t', dbPath, dbPath + '-wal']);
+    return r.stdout.toString().split('\n').map((x) => x.trim()).filter((x) => x && x !== String(process.pid));
+  } catch {
+    return []; // lsof missing: nothing to say
+  }
+}
+
+const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
+function undoSteps(movedNames: string[], backupPath: string | null, dbChanged: boolean): string {
+  const lines: string[] = [];
+  for (const n of movedNames) lines.push(`  mv ${q(join(to, n))} ${q(join(from, n))}`);
+  if (dbChanged && backupPath) lines.push(`  sqlite3 ${q(dbPath)} ".restore ${q(backupPath)}"`);
+  return lines.length ? lines.join('\n') : '  (nothing to undo)';
+}
+
+/** Move folders back one at a time; each failure is reported, not fatal. Returns what is still in --to. */
+function moveBack(list: string[]): string[] {
+  const stuck: string[] = [];
+  for (const n of [...list].reverse()) {
+    try {
+      inject('moveback');
+      renameSync(join(to, n), join(from, n));
+    } catch {
+      stuck.push(n);
+    }
+  }
+  return stuck;
 }
 
 function counts(db: Database) {
@@ -161,7 +212,10 @@ console.log(`  from     ${from}\n  to       ${to}\n  database ${dbPath}\n  setti
 
 if (!existsSync(from) || !statSync(from).isDirectory()) fail(`${from} is not a folder.`);
 if (!existsSync(dbPath)) fail(`no database at ${dbPath}.`);
-if (await serverAnswers()) fail(`something answers on port ${port}. Stop bun dev first (or pass --port for a port nothing uses).`);
+const answering = await serverAnswers();
+if (answering) fail(`something answers on port ${port} (${answering}). Stop bun dev first (or pass --port for a port nothing uses).`);
+const holders = dbHolders();
+if (holders.length) fail(`another process has the database open (pid ${holders.join(', ')}). Stop it first.`);
 
 const db = new Database(dbPath, apply ? undefined : { readonly: true });
 const running = db.query<{ n: number }, []>("select count(*) n from takeover_run where state = 'running'").get()!.n;
@@ -202,17 +256,18 @@ console.log(`\n1. Backup written: ${backup}`);
 // 2. Move.
 mkdirSync(to, { recursive: true });
 const moved: string[] = [];
-function moveBack() {
-  for (const n of moved.reverse()) renameSync(join(to, n), join(from, n));
-}
 try {
   for (const n of names) {
     renameSync(join(from, n), join(to, n));
     moved.push(n);
   }
 } catch (e) {
-  moveBack();
-  fail(`a move failed (${(e as Error).message}). Moved everything back; the database was not touched. Backup: ${backup}`);
+  const stuck = moveBack(moved);
+  console.error(`\nA move failed (${(e as Error).message}). The database was not touched.`);
+  if (stuck.length) console.error(`Could not move ${stuck.length} folders back. Put them back by hand:\n${undoSteps(stuck, null, false)}`);
+  else console.error(`Moved everything back to ${from}.`);
+  console.error(`Backup: ${backup}`);
+  process.exit(1);
 }
 console.log(`2. Moved ${moved.length} folders.`);
 
@@ -232,19 +287,34 @@ try {
         );
       }
     }
+    inject('rewrite');
   });
   tx();
 } catch (e) {
-  moveBack();
-  console.error(`\nThe database rewrite failed (${(e as Error).message}).`);
-  fail(`I moved the folders back to ${from}. The database is unchanged. Backup: ${backup}`);
+  console.error(`\nThe database rewrite failed (${(e as Error).message}). The database is unchanged (rolled back).`);
+  const stuck = moveBack(moved);
+  if (stuck.length) {
+    console.error(`Moved ${moved.length - stuck.length} folders back to ${from}, but ${stuck.length} are still in ${to}. Put them back by hand:\n${undoSteps(stuck, null, false)}`);
+  } else {
+    console.error(`I moved all folders back to ${from}. Nothing else changed.`);
+  }
+  console.error(`Backup: ${backup}`);
+  process.exit(1);
 }
 console.log('3. Rewrote stored paths in one transaction.');
 
 // 4. Setting.
 const text = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : '';
-writeFileSync(settingsPath, upsertEnvLine(text, 'BOOTH_LIBRARY_PATH', to));
-console.log(`4. Wrote BOOTH_LIBRARY_PATH to ${settingsPath}.`);
+try {
+  inject('settings');
+  writeFileSync(settingsPath, upsertEnvLine(text, 'BOOTH_LIBRARY_PATH', to));
+  console.log(`4. Wrote BOOTH_LIBRARY_PATH to ${settingsPath}.`);
+} catch (e) {
+  console.error(`\n4. Could not write the setting (${(e as Error).message}). The folders and database ARE moved and consistent.`);
+  console.error(`Add this line to ${settingsPath} by hand, then start bun dev:\n  BOOTH_LIBRARY_PATH=${to}`);
+  console.error(`(To undo everything instead:\n${undoSteps(moved, backup, true)})`);
+  process.exit(3);
+}
 
 // 5. Re-survey.
 const after = survey(db);
@@ -252,8 +322,8 @@ const after2 = counts(db);
 const stillOld = after.reduce((n, c) => n + c.rewrite + c.other, 0);
 printSurvey(after);
 console.log(`Database after: ${after2.tracks} tracks, ${after2.files} files`);
-if (stillOld > 0 || after2.tracks !== before.tracks || after2.files !== before.files) {
-  console.error(`\nCheck failed: ${stillOld} rows still hold the old folder, or the counts changed. Do not start bun dev. Backup: ${backup}`);
+if (failAt.includes('resurvey') || stillOld > 0 || after2.tracks !== before.tracks || after2.files !== before.files) {
+  console.error(`\nCheck failed: ${stillOld} rows still hold the old folder, or the counts changed. Do not start bun dev. To undo everything:\n${undoSteps(moved, backup, true)}`);
   process.exit(2);
 }
 console.log('5. Re-survey clean: no stored path left under the old folder outside --to, counts unchanged.');
