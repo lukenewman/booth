@@ -1,6 +1,9 @@
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { env } from '$lib/server/env';
 import { mkdirSync, watch as fsWatch } from 'node:fs';
 import { checkDrop, failedFromReport } from './drop_check';
-import { LEGACY_INBOX_ROOT, moveLegacyInbox } from './legacy_inbox';
+import { legacyInboxRoot, moveLegacyInbox } from './legacy_inbox';
 import { resolvedInboxRoot } from './ingest_env';
 import { getDb } from '$lib/server/db';
 import { runSync, syncInFlight } from '$lib/server/library/sync_run';
@@ -15,6 +18,8 @@ export interface DropStatus {
 
 export interface DropWatcherDeps {
   inboxRoot: () => string;
+  /** The old drop folder of the data folder in use, whose files move to the new one at start; null for none. */
+  legacyInboxRoot: () => string | null;
   check: typeof checkDrop;
   sync: () => Promise<{ summary?: { ingest?: { failed: { path: string }[] } } }>;
   /** Watch a folder; call the returned function to stop. */
@@ -76,14 +81,17 @@ export function createDropWatcher(deps: DropWatcherDeps, timing: DropTiming = DE
   }
 
   async function startSync() {
+    let threw = false;
     try {
       const run = await deps.sync();
       failed = failedFromReport(run.summary?.ingest?.failed ?? []);
     } catch (e) {
+      // Paused for a restore, or a persistent error: wait a full period rather than retry at once.
+      threw = true;
       console.warn('[drop] sync failed:', e);
     } finally {
       own = undefined;
-      schedule(timing.debounceMs);
+      schedule(threw ? timing.pollMs : timing.debounceMs);
     }
   }
 
@@ -126,7 +134,8 @@ export function createDropWatcher(deps: DropWatcherDeps, timing: DropTiming = DE
       if (started) return;
       started = true;
       try {
-        moveLegacyInbox(LEGACY_INBOX_ROOT, deps.inboxRoot());
+        const legacy = deps.legacyInboxRoot();
+        if (legacy) moveLegacyInbox(legacy, deps.inboxRoot());
       } catch (e) {
         console.warn('[drop] could not move files from the old drop folder:', e);
       }
@@ -158,6 +167,7 @@ const g = globalThis as typeof globalThis & { __boothDropWatcher?: ReturnType<ty
 export function dropWatcher(): ReturnType<typeof createDropWatcher> {
   return (g.__boothDropWatcher ??= createDropWatcher({
     inboxRoot: () => resolvedInboxRoot(),
+    legacyInboxRoot: () => legacyInboxRoot(dirname(env.BOOTH_DB_PATH ?? join(homedir(), '.booth', 'booth.db'))),
     check: checkDrop,
     watch: realWatch,
     busy: () => syncInFlight('local'),

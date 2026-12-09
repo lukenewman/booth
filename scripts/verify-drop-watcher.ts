@@ -4,7 +4,7 @@
  *
  * Run: bun verify scripts/verify-drop-watcher.ts
  */
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkDrop } from '../src/lib/server/sources/local/drop_check';
@@ -29,6 +29,7 @@ function scenario(opts: { syncMs?: number; failIt?: boolean } = {}) {
   const watcher = createDropWatcher(
     {
       inboxRoot: () => root,
+      legacyInboxRoot: () => null,
       check: checkDrop,
       watch: (_dir, onEvent) => { fire = onEvent; return () => { fire = () => {}; }; },
       sync: async () => {
@@ -130,6 +131,7 @@ function scenario(opts: { syncMs?: number; failIt?: boolean } = {}) {
   const w = createDropWatcher(
     {
       inboxRoot: () => root,
+      legacyInboxRoot: () => null,
       check: (r, f) => { checks++; return checkDrop(r, f); },
       watch: () => () => {},
       busy: () => other,
@@ -144,6 +146,43 @@ function scenario(opts: { syncMs?: number; failIt?: boolean } = {}) {
   await sleep(100);
   check('checks resume when it ends', checks > 0, true);
   w.stop();
+  rmSync(root, { recursive: true, force: true });
+}
+
+// A sync that always throws: roughly one try per poll period, not one per debounce.
+{
+  const root = mkdtempSync(join(tmpdir(), 'booth-drop-'));
+  writeFileSync(join(root, 'a.mp3'), 'aaaa');
+  let calls = 0;
+  const w = createDropWatcher(
+    { inboxRoot: () => root, legacyInboxRoot: () => null, check: checkDrop, watch: () => () => {}, sync: async () => { calls++; throw new Error('paused'); } },
+    timing,
+  );
+  const warn = console.warn;
+  console.warn = () => {};
+  w.start();
+  await sleep(timing.pollMs * 3);
+  console.warn = warn;
+  check('a sync that always throws is retried at most once per poll period', calls <= 4 && calls >= 1, true);
+  w.stop();
+  rmSync(root, { recursive: true, force: true });
+}
+
+// The legacy drop folder (a temp one here, never the real one) moves into the inbox at start.
+{
+  const root = mkdtempSync(join(tmpdir(), 'booth-drop-'));
+  const inbox = join(root, 'new');
+  const legacy = join(root, 'old');
+  mkdirSync(legacy, { recursive: true });
+  writeFileSync(join(legacy, 'old.zip'), 'zzzz');
+  const w = createDropWatcher(
+    { inboxRoot: () => inbox, legacyInboxRoot: () => legacy, check: checkDrop, watch: () => () => {}, sync: async () => ({}) },
+    timing,
+  );
+  w.start();
+  w.stop();
+  check('a file in the legacy folder ends up in the inbox', existsSync(join(inbox, 'old.zip')), true);
+  check('…and is gone from the legacy folder', existsSync(join(legacy, 'old.zip')), false);
   rmSync(root, { recursive: true, force: true });
 }
 

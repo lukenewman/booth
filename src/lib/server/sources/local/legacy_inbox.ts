@@ -1,11 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { moveFile } from './ingest';
 import { dedupePath } from './ingest_paths';
 
-/** Where the drop folder used to live, before it moved to ~/Music/Booth/Add to Library. */
-export const LEGACY_INBOX_ROOT = join(homedir(), '.booth', 'inbox');
+/** Where the drop folder used to live (inside the data folder), before it moved to ~/Music/Booth/Add to Library. */
+export const legacyInboxRoot = (dataDir: string) => join(dataDir, 'inbox');
 
 /**
  * Move everything left in the old drop folder into the new one, keeping
