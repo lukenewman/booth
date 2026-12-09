@@ -61,7 +61,7 @@ async function assertRejects(f: () => Promise<unknown>, msg: string) {
 }
 
 // --- fixtures --------------------------------------------------------------------
-if (Bun.spawnSync(['ffmpeg', '-version']).exitCode !== 0) {
+if (!Bun.which('ffmpeg')) {
   console.log('SKIP the run: ffmpeg not found');
   process.exit(0);
 }

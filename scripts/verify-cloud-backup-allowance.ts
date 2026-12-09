@@ -120,7 +120,7 @@ async function cloudWith(objects: { name: string; size: number }[]) {
 fake.stop();
 
 // --- The Mac's side: a refused restore and verify stop at once -----------------------------------
-if (Bun.spawnSync(['ffmpeg', '-version']).exitCode !== 0) {
+if (!Bun.which('ffmpeg')) {
   console.log('SKIP (Mac side): ffmpeg not found');
   console.log('OK: the cloud charges download links against a 30-day allowance');
   process.exit(0);

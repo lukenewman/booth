@@ -29,7 +29,7 @@ function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg)
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 type Split = Extract<Layout, { kind: 'split' }>;
 
-if (Bun.spawnSync(['ffmpeg', '-version']).exitCode !== 0) {
+if (!Bun.which('ffmpeg')) {
   console.log('SKIP verify-cloud-backup-split: ffmpeg not found');
   process.exit(0);
 }

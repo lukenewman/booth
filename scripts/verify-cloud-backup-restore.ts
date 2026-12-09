@@ -42,7 +42,7 @@ import { inSample, SNAPSHOT_FAILED, verifyCloudBackup } from '../src/lib/server/
 function fail(msg: string): never { console.error(`FAIL: ${msg}`); process.exit(1); }
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) fail(msg); }
 
-if (Bun.spawnSync(['ffmpeg', '-version']).exitCode !== 0) {
+if (!Bun.which('ffmpeg')) {
   console.log('SKIP: ffmpeg not found');
   process.exit(0);
 }
