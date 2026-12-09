@@ -5,6 +5,7 @@ import { getDb } from '$lib/server/db';
 import { runSync } from '$lib/server/library/sync_run';
 import { listSources } from '$lib/server/sources/registry';
 import { listFolderSources } from '$lib/server/library/folders';
+import { dropWatcher } from '$lib/server/sources/local/drop_watcher';
 import { createScheduler, parseIntervalMinutes } from '$lib/server/library/scheduler';
 import { maybeSnapshot, seedPlaylistJournal } from '$lib/server/backup';
 import { maybeCloudBackup } from '$lib/server/backup/runner';
@@ -135,6 +136,13 @@ function startScheduledSync() {
   console.log(`[sync] scheduler running every ${minutes}m`);
 }
 
+// Notices files dropped into Add to Library within seconds. Idempotent, and
+// gated like the scheduler: off for a frozen library and when syncing is off.
+function startDropWatcher() {
+  if (parseIntervalMinutes(env.BOOTH_SYNC_INTERVAL_MINUTES) === 0) return;
+  dropWatcher().start();
+}
+
 let snapshotChecked = false;
 function snapshotOnBoot() {
   if (snapshotChecked) return;
@@ -158,6 +166,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (!syncDisabled) {
     autoSyncAll();
     startScheduledSync();
+    startDropWatcher();
   }
   snapshotOnBoot();
   // A takeover the last server was in the middle of carries on, and whatever

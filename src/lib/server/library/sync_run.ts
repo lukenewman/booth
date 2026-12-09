@@ -121,6 +121,11 @@ export class SyncPausedError extends Error {
   }
 }
 
+/** The run in progress for a source, if any, started by anything (boot, scheduler, button, drop watcher). Read-only. */
+export function syncInFlight(sourceId: string): Promise<unknown> | undefined {
+  return inFlight.get(sourceId);
+}
+
 export function runSync(db: Database, sourceId: string): Promise<SyncRunRow> {
   // While a new-Mac restore brings files back, a sync would find them all gone (BOO-126).
   if (restoreInProgress(dataDir())) return Promise.reject(new SyncPausedError());

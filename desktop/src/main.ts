@@ -37,10 +37,10 @@ if (dataDir !== join(homedir(), ".booth")) {
 	process.env.BOOTH_DB_PATH ??= join(dataDir, "booth.db");
 	process.env.BOOTH_BACKUP_PATH ??= join(dataDir, "backups");
 	process.env.BOOTH_RECORDINGS_PATH ??= join(dataDir, "recordings");
-	process.env.BOOTH_INBOX_PATH ??= join(dataDir, "inbox");
+	process.env.BOOTH_INBOX_PATH ??= join(dataDir, "Add to Library");
 	// Booth's folder is only suggested, not set: setting it would count as the
 	// user's choice and skip the first takeover's "where should it live" question.
-	process.env.BOOTH_SUGGESTED_LIBRARY_PATH ??= join(dataDir, "library");
+	process.env.BOOTH_SUGGESTED_LIBRARY_PATH ??= join(dataDir, "Library");
 	process.env.BOOTH_KEPT_ORIGINALS_PATH ??= join(dataDir, "kept-originals");
 	process.env.BOOTH_MODELS_PATH ??= join(dataDir, "models");
 	process.env.BOOTH_ARTWORK_PATH ??= join(dataDir, "artwork");
