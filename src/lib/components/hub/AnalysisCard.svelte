@@ -5,6 +5,7 @@
   import HubToggle from './HubToggle.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { analysisDurationLabel, analysisEtaMinutes } from '$lib/hub';
+  import { FAILURE_TEXT, type FailureReason } from '$lib/analysisFailures';
 
   interface Status {
     total: number;
@@ -23,6 +24,8 @@
   }
 
   let status = $state<Status | null>(null);
+  /** Why files failed, biggest reasons first, fetched only when some did (BOO-265). */
+  let reasons = $state<{ reason: FailureReason; count: number }[]>([]);
   let busy = $state(false);
   // The ETA is measured here: the first progress this card saw while running, and the latest.
   let first = $state<{ at: number; done: number } | null>(null);
@@ -30,13 +33,13 @@
   // Progress is the current run's (what was asked for, or the whole library), not the library's.
   const going = $derived(!!status && status.running > 0 && status.done < status.total);
   const eta = $derived(going && status ? analysisEtaMinutes(first, { at: Date.now(), done: status.done, total: status.total }) : null);
-  const notYet = $derived(status ? Math.max(0, status.library - status.analysed) : 0);
+  // Files still to analyze: failed ones are left out, the failures row covers them (BOO-265).
+  const notYet = $derived(status ? Math.max(0, status.library - status.analysed - status.failed) : 0);
   const n = (x: number) => x.toLocaleString();
   // Why a whole-library run is idle with files left (BOO-248): it used to say "carries on after the next sync" whatever the reason.
   const idleWhy = $derived.by(() => {
     if (!status || !status.ffmpeg) return undefined; // The row below says so.
     if (status.model === 'downloading') return 'Starts once beat-grid analysis is set up';
-    if (status.failed > 0 && notYet <= status.failed) return `${n(status.failed)} ${status.failed === 1 ? 'file' : 'files'} couldn’t be analyzed`;
     return 'Carries on after the next sync';
   });
 
@@ -44,6 +47,11 @@
     try {
       status = await fetch('/api/analysis').then((r) => r.json());
     } catch { return; }
+    if (status && status.failed > 0) {
+      fetch('/api/analysis/failures?summary=1').then((r) => r.json())
+        .then((b: { groups: { reason: FailureReason; count: number }[] }) => (reasons = [...b.groups].sort((x, y) => y.count - x.count)))
+        .catch(() => {});
+    } else reasons = [];
     if (status && status.running > 0 && status.done < status.total) {
       if (!first || status.done < first.done) first = { at: Date.now(), done: status.done };
     } else {
@@ -91,7 +99,7 @@
       {:else if going}
         <HubRow mark="current" text="Analyzing {n(status.done)} of {n(status.total)} files{eta !== null ? ` · about ${eta} ${eta === 1 ? 'minute' : 'minutes'} left` : ''}" />
       {:else if notYet === 0}
-        <HubRow mark="done" text="All {n(status.library)} files analyzed" />
+        <HubRow mark="done" text={status.failed ? `${n(status.analysed)} of ${n(status.library)} files analyzed` : `All ${n(status.library)} files analyzed`} />
       {:else if status.scope === 'library'}
         <HubRow mark="later" text="Analyzed {n(status.analysed)} of {n(status.library)} files" small={idleWhy} />
       {:else}
@@ -99,6 +107,14 @@
           mark={status.analysed > 0 ? 'done' : 'later'}
           text={status.analysed > 0 ? `${n(status.analysed)} of ${n(status.library)} files analyzed` : 'Nothing analyzed yet'}
           small="Analyze a track, release or playlist from its page. Tracks headed to a stick are analyzed on their own."
+        />
+      {/if}
+      {#if status.failed > 0}
+        <HubRow
+          mark="needs"
+          text="{n(status.failed)} {status.failed === 1 ? 'file' : 'files'} couldn’t be analyzed"
+          small={reasons.length ? reasons.slice(0, 3).map((r) => `${n(r.count)} ${FAILURE_TEXT[r.reason].short}`).join(' · ') + (reasons.length > 3 ? ' · …' : '') : null}
+          onClick={() => hub.open('analysis')}
         />
       {/if}
       {#if !status.ffmpeg}
