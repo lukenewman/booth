@@ -114,23 +114,27 @@ db.prepare(`INSERT INTO sync_run (id, source, summary) VALUES ('r1', 'local', ?)
 	JSON.stringify({ folders: [{ root: '/tmp/on', files: 2, online: true }, { root: '/Volumes/Gone/Music', files: 0, online: false }] }),
 );
 
-const s = libraryHub(db, { itunesXml: '/x/Library.xml', rekordboxXml: null, discogsToken: false, bandcampUser: null });
+const live = {
+	drop: { path: '~/Music/Booth/Add to Library', lastCheckedAt: null, waiting: 0, zips: 0, syncing: false },
+	storage: { path: '~/Music/Booth/Library', chosen: false, hasFiles: false },
+};
+const s = libraryHub(db, { itunesXml: '/x/Library.xml', rekordboxXml: null, discogsToken: false, bandcampUser: null }, live);
 assert(s.sources.appleMusic && !s.sources.rekordbox && !s.sources.discogs.connected && !s.sources.bandcamp, 'connection flags from settings');
 assert(s.sources.anyConnected, 'apple music counts as connected');
 assert(s.sources.rekordboxImportedAt === null, 'no rekordbox import yet');
 db.prepare(`INSERT INTO sync_run (id, source, finished_at, summary) VALUES ('r0', 'local', '2026-11-20T09:00:00.000Z', ?)`).run(
 	JSON.stringify({ rekordbox: { path: '/x/rekordbox.xml', entries: 3, matched: 2, withGrid: 2, withCues: 1, unmatchedCount: 1, unmatched: [] } }),
 );
-assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }).sources.rekordboxImportedAt === '2026-11-20T09:00:00.000Z', 'BOO-215: before the first import on request, the hub shows the last sync that read the export, as the rekordbox panel does');
+assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }, live).sources.rekordboxImportedAt === '2026-11-20T09:00:00.000Z', 'BOO-215: before the first import on request, the hub shows the last sync that read the export, as the rekordbox panel does');
 db.prepare(`INSERT OR REPLACE INTO source_state (source, last_synced_at) VALUES ('rekordbox', '2026-12-01T10:00:00.000Z')`).run();
-assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }).sources.rekordboxImportedAt === '2026-12-01T10:00:00.000Z', 'the last rekordbox import time');
+assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogsToken: false, bandcampUser: null }, live).sources.rekordboxImportedAt === '2026-12-01T10:00:00.000Z', 'the last rekordbox import time');
 const emptyDb = new Database(':memory:');
 runMigrations(emptyDb);
-const empty = libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: null });
+const empty = libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: null }, live);
 assert(!empty.sources.anyConnected, 'empty install: nothing connected');
 assert(JSON.stringify(empty.attention) === '[]' && JSON.stringify(empty.files) === JSON.stringify(none), 'empty install: nothing to attend, nothing to manage');
-assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: true, bandcampUser: null }).sources.anyConnected, 'a Discogs token counts');
-assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: 'me' }).sources.anyConnected, 'a Bandcamp user counts');
+assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: true, bandcampUser: null }, live).sources.anyConnected, 'a Discogs token counts');
+assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: 'me' }, live).sources.anyConnected, 'a Bandcamp user counts');
 assert(s.sources.folders.find((f) => f.id === offlineId)?.online === false, 'offline folder passes through');
 assert(s.sources.folders.find((f) => f.id === 'fs-on')?.online === true, 'online folder passes through');
 assert(s.sources.localLastSyncedAt === '2026-12-01T16:05:00.000Z', 'local sync time from source_state');

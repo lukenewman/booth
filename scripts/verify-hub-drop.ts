@@ -58,6 +58,12 @@ h = hub();
 assert(h.drop.recent.length === 5, `recent is capped at five, got ${h.drop.recent.length}`);
 assert(h.drop.recent[0].added[0].artist === 'A10', 'newest first');
 
+// A long quiet spell after an import must not bury it: idle runs carry no ingest activity.
+for (let i = 11; i <= 20; i++) run(`2026-12-${i}T10:00:00.000Z`, { ingested: 0, waiting: 0, failed: [], tracked: 5 });
+h = hub();
+assert(h.drop.lastImport?.added[0].artist === 'A10', `the last import survives ten idle runs, got ${JSON.stringify(h.drop.lastImport)}`);
+assert(h.drop.recent.length === 5 && h.drop.recent[0].added[0].artist === 'A10', 'idle runs stay out of recent');
+
 // Storage bytes: Booth-owned, present files only.
 const file = db.prepare(`INSERT INTO audio_file (id, path, size, ownership, present) VALUES (?, ?, ?, ?, ?)`);
 file.run('f1', '/b/1.mp3', 100, 'booth', 1);

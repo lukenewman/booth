@@ -74,12 +74,11 @@ export function inboxSizes(inboxRoot: string): Map<string, number> {
   return current;
 }
 
-/** Every audio file under `root`, recursively, minus any folder in `skip`. Missing root reads as empty. */
-export function listAudioFiles(root: string, opts: { skip?: string[] } = {}): string[] {
-  if (!existsSync(root)) return [];
-  const skip = new Set((opts.skip ?? []).map((p) => resolve(p)));
-  const out: string[] = [];
-  const walk = (dir: string) => {
+/** Every audio file under `root` in walk order, minus any folder in `skip`; one set of rules for listing and for asking whether any exist. */
+function* walkAudioFiles(root: string, skipPaths: string[]): Generator<string> {
+  if (!existsSync(root)) return;
+  const skip = new Set(skipPaths.map((p) => resolve(p)));
+  function* walk(dir: string): Generator<string> {
     // A folder the walk can't read (permissions, a vanished mount) is skipped,
     // not fatal: one locked subfolder must not stop every local sync.
     let entries;
@@ -97,12 +96,21 @@ export function listAudioFiles(root: string, opts: { skip?: string[] } = {}): st
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         // The drop folder can sit inside Booth's folder; its files are not tracks yet.
-        if (!skip.has(resolve(path))) walk(path);
-      } else if (entry.isFile() && isAudioFile(path)) out.push(path);
+        if (!skip.has(resolve(path))) yield* walk(path);
+      } else if (entry.isFile() && isAudioFile(path)) yield path;
     }
-  };
-  walk(root);
-  return out.sort();
+  }
+  yield* walk(root);
+}
+
+/** Every audio file under `root`, recursively, minus any folder in `skip`. Missing root reads as empty. */
+export function listAudioFiles(root: string, opts: { skip?: string[] } = {}): string[] {
+  return [...walkAudioFiles(root, opts.skip ?? [])].sort();
+}
+
+/** Whether any audio file sits under `root` (same rules as `listAudioFiles`), stopping at the first. */
+export function hasAudioFiles(root: string, opts: { skip?: string[] } = {}): boolean {
+  return !walkAudioFiles(root, opts.skip ?? []).next().done;
 }
 
 /**

@@ -13,24 +13,40 @@ export interface HubLive {
 
 interface RunIngest { ingested?: number; added?: DropAdded[]; alreadyHaveNames?: string[]; alreadyHave?: number; failed?: { path: string; error: string }[] }
 
-/** Local runs that did something with the drop folder, newest first. Runs recorded before `added` was kept read as empty lists. */
+/** The ingest part of a run's summary, parsed; old runs lack `added` and `alreadyHaveNames`, which read as empty. */
+function parseRun(row: { at: string; ingest: string }): DropRun & { ingested: number } {
+  let ingest: RunIngest = {};
+  try { ingest = JSON.parse(row.ingest) ?? {}; } catch { /* an unreadable summary reads as nothing happened */ }
+  return {
+    at: row.at,
+    ingested: ingest.ingested ?? 0,
+    added: Array.isArray(ingest.added) ? ingest.added : [],
+    alreadyHave: Array.isArray(ingest.alreadyHaveNames) ? ingest.alreadyHaveNames : [],
+    failed: (Array.isArray(ingest.failed) ? ingest.failed : []).map((f) => ({ name: basename(f.path), error: f.error })),
+  };
+}
+
+const RUN_AT = `COALESCE(finished_at, started_at) AS at, json_extract(summary, '$.ingest') AS ingest`;
+
+/** The newest local import, and the last five local runs with drop activity, each found in SQL so a poll reads a handful of rows. */
 function dropRuns(db: Database): { runs: DropRun[]; lastImport: DropSummary['lastImport'] } {
+  const imported = db
+    .prepare(`SELECT ${RUN_AT} FROM sync_run WHERE source = 'local' AND json_extract(summary, '$.ingest.ingested') > 0 ORDER BY started_at DESC LIMIT 1`)
+    .get() as { at: string; ingest: string } | null;
+  const lastImport = imported ? { at: imported.at, added: parseRun(imported).added } : null;
   const rows = db
-    .prepare(`SELECT COALESCE(finished_at, started_at) AS at, json_extract(summary, '$.ingest') AS ingest FROM sync_run WHERE source = 'local' AND json_extract(summary, '$.ingest') IS NOT NULL ORDER BY started_at DESC LIMIT 200`)
+    .prepare(
+      `SELECT ${RUN_AT} FROM sync_run WHERE source = 'local' AND (
+         json_extract(summary, '$.ingest.ingested') > 0
+         OR json_extract(summary, '$.ingest.alreadyHave') > 0
+         OR json_array_length(json_extract(summary, '$.ingest.failed')) > 0
+       ) ORDER BY started_at DESC LIMIT 5`,
+    )
     .all() as { at: string; ingest: string }[];
-  const runs: DropRun[] = [];
-  let lastImport: DropSummary['lastImport'] = null;
-  for (const row of rows) {
-    let ingest: RunIngest;
-    try { ingest = JSON.parse(row.ingest) ?? {}; } catch { continue; }
-    const added = Array.isArray(ingest.added) ? ingest.added : [];
-    if (!lastImport && (ingest.ingested ?? 0) > 0) lastImport = { at: row.at, added };
-    const failed = (Array.isArray(ingest.failed) ? ingest.failed : []).map((f) => ({ name: basename(f.path), error: f.error }));
-    const alreadyHave = Array.isArray(ingest.alreadyHaveNames) ? ingest.alreadyHaveNames : [];
-    const active = (ingest.ingested ?? 0) > 0 || (ingest.alreadyHave ?? 0) > 0 || failed.length > 0;
-    if (active && runs.length < 5) runs.push({ at: row.at, added, alreadyHave, failed });
-    if (lastImport && runs.length >= 5) break;
-  }
+  const runs = rows.map((r) => {
+    const { ingested: _ingested, ...run } = parseRun(r);
+    return run;
+  });
   return { runs, lastImport };
 }
 

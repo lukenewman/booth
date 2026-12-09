@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultInboxRoot, defaultLibraryRoot } from '../src/lib/server/sources/local/ingest_paths';
 import { keptRootFor } from '../src/lib/server/handover/paths';
-import { listAudioFiles } from '../src/lib/server/sources/local/ingest';
+import { hasAudioFiles, listAudioFiles } from '../src/lib/server/sources/local/ingest';
 import { moveLegacyInbox } from '../src/lib/server/sources/local/legacy_inbox';
 
 function fail(msg: string): never {
@@ -34,6 +34,13 @@ try {
   assert(all.length === 2, 'without skip both files are listed');
   const skipped = listAudioFiles(lib, { skip: [join(lib, 'Add to Library')] });
   assert(skipped.length === 1 && skipped[0].endsWith('a.mp3'), 'skip leaves only the library file');
+
+  const dropOnly = join(tmp, 'dropOnly');
+  mkdirSync(join(dropOnly, 'Add to Library'), { recursive: true });
+  writeFileSync(join(dropOnly, 'Add to Library', 'c.mp3'), 'x');
+  assert(!hasAudioFiles(dropOnly, { skip: [join(dropOnly, 'Add to Library')] }), 'only the drop folder’s files: no files');
+  assert(hasAudioFiles(lib, { skip: [join(lib, 'Add to Library')] }), 'a real audio file: has files');
+  assert(!hasAudioFiles(join(tmp, 'nowhere')), 'a missing folder has none');
 
   // --- The old inbox moves to the new one --------------------------
   const old = join(tmp, 'old');

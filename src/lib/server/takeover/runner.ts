@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { flushOwnedWritesLive } from '../library/ownedWritesLive';
-import { existsSync, statfsSync } from 'node:fs';
+import { statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { env, setEnv } from '$lib/server/env';
@@ -11,7 +11,7 @@ import { readTags } from '../library/tags';
 import { writeTags } from '../library/tag_writer';
 import { BoothFolderError, checkBoothFolder, prepareBoothFolder } from '../library/boothFolder';
 import { listDestinations } from '../backup/library';
-import { listAudioFiles } from '../sources/local/ingest';
+import { hasAudioFiles } from '../sources/local/ingest';
 import { resolvedInboxRoot, resolvedLibraryRoot } from '../sources/local/ingest_env';
 import { createTakeoverRun, runTakeover, type TakeoverDeps, type TakeoverRunResult } from './engine';
 import { musicAppMediaFolder, resumableRun } from './status';
@@ -43,7 +43,7 @@ export function realTakeoverDeps(): TakeoverDeps {
 export function boothFolder(): { path: string; chosen: boolean; hasFiles: boolean; suggested: string } {
   const path = resolvedLibraryRoot();
   return {
-    path, chosen: !!env.BOOTH_LIBRARY_PATH, hasFiles: existsSync(path) && listAudioFiles(path, { skip: [resolvedInboxRoot()] }).length > 0,
+    path, chosen: !!env.BOOTH_LIBRARY_PATH, hasFiles: hasAudioFiles(path, { skip: [resolvedInboxRoot()] }),
     suggested: env.BOOTH_SUGGESTED_LIBRARY_PATH || DEFAULT_BOOTH_FOLDER,
   };
 }
