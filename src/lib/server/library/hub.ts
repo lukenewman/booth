@@ -87,6 +87,8 @@ export function libraryHub(
   };
 
   const { runs, lastImport } = dropRuns(db);
+  // Releases with a track on a file Booth owns, whether a copy of something or dropped in.
+  const boothReleases = count(db, `SELECT COUNT(DISTINCT t.release_id) AS n ${localTracks} JOIN audio_file c ON c.id = sl.external_id WHERE t.release_id IS NOT NULL AND c.ownership = 'booth' AND c.present = 1`);
   const bytes = count(db, `SELECT COALESCE(SUM(size), 0) AS n FROM audio_file WHERE ownership = 'booth' AND present = 1`);
 
   return {
@@ -103,7 +105,7 @@ export function libraryHub(
     attention,
     files,
     drop: { ...live.drop, lastImport, recent: runs },
-    storage: { ...live.storage, releases: files.managed, bytes },
+    storage: { ...live.storage, releases: boothReleases, bytes },
     hasLibrary: count(db, `SELECT (EXISTS (SELECT 1 FROM release) OR EXISTS (SELECT 1 FROM track)) AS n`) > 0,
   };
 }

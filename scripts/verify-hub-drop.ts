@@ -72,6 +72,20 @@ file.run('f3', '/b/3.mp3', 700, 'booth', 0);
 file.run('f4', '/m/4.mp3', 900, 'in_place', 1);
 assert(hub().storage.bytes === 150, `bytes count Booth’s present files only, got ${hub().storage.bytes}`);
 
+// Storage releases: distinct releases with a track on a present Booth-owned file, dropped or copied.
+db.prepare(`INSERT INTO artist (id, name) VALUES ('a1', 'Someone')`).run();
+const rel = db.prepare(`INSERT INTO release (id, title, artist_id) VALUES (?, ?, 'a1')`);
+const trk = db.prepare(`INSERT INTO track (id, title, artist_id, release_id) VALUES (?, ?, 'a1', ?)`);
+const link = db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'file')`);
+for (const r of ['r1', 'r2', 'r3']) rel.run(r, r);
+// r1: two dropped tracks on present Booth files (no managed copy) -> one release.
+trk.run('t1', 't1', 'r1'); link.run('t1', 'f1');
+trk.run('t2', 't2', 'r1'); link.run('t2', 'f2');
+// r2: its only file is gone. r3: its file is not Booth's.
+trk.run('t3', 't3', 'r2'); link.run('t3', 'f3');
+trk.run('t4', 't4', 'r3'); link.run('t4', 'f4');
+assert(hub().storage.releases === 1, `a release of dropped files counts, absent and in-place ones don't; got ${hub().storage.releases}`);
+
 db.close();
 rmSync(dir, { recursive: true, force: true });
 console.log('OK: hub drop');
