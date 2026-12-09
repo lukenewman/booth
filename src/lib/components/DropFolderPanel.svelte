@@ -45,17 +45,17 @@
 
   <section class="recent">
     <div class="line"><span class="label">recent</span></div>
-    {#each drop.recent as run (run.at)}
+    {#each drop.recent as run, i (i)}
       <div class="run">
         <div class="when">{dayLabel(run.at)}</div>
-        {#each run.added as a (a.artist + (a.album ?? ''))}
+        {#each run.added as a, j (j)}
           <div class="item">{dropAddedLine(a)}</div>
         {/each}
         {#if run.alreadyHave.length}
           <div class="sub">Already in Booth</div>
-          {#each run.alreadyHave as n (n)}<div class="item muted">{n}</div>{/each}
+          {#each run.alreadyHave as n, k (k)}<div class="item muted">{n}</div>{/each}
         {/if}
-        {#each run.failed as f (f.name)}
+        {#each run.failed as f, m (m)}
           <div class="item fail">{f.name} <span class="why">{f.error}</span></div>
         {/each}
       </div>

@@ -76,8 +76,11 @@ class HubStore {
     if (this.droppingCheck) return;
     this.droppingCheck = true;
     try {
-      await fetch('/api/drop-folder/check', { method: 'POST' });
-    } catch { /* the reload below shows what's true */ }
+      const res = await fetch('/api/drop-folder/check', { method: 'POST' });
+      if (!res.ok) toast.show('Couldn’t check the drop folder just now.', { kind: 'error' });
+    } catch {
+      toast.show('Couldn’t reach Booth.', { kind: 'error' });
+    }
     finally {
       this.droppingCheck = false;
     }
