@@ -30,7 +30,7 @@ export const CARD_TICKET: Record<string, string> = {
   'Needs attention': 'BOO-201',
   Backups: 'BOO-202',
   Analysis: 'BOO-203',
-  'Your files': 'BOO-204',
+  Storage: 'BOO-204',
   Page: 'BOO-205',
 };
 

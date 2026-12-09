@@ -5,7 +5,6 @@
    */
   import type { Snippet } from 'svelte';
   import { hub } from '$lib/stores/hub.svelte';
-  import { backup } from '$lib/stores/backup.svelte';
   import { hubLocks, type HubCardKey } from '$lib/hub';
 
   export type CardTone = HubCardKey;
@@ -15,7 +14,7 @@
     backups: ['M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z', 'm9 12 2 2 4-4'],
     cloud: ['M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5H7z'],
     analysis: ['M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0'],
-    files: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'],
+    storage: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'],
   };
 
   let {
@@ -40,9 +39,8 @@
   // Closed for good in this browser (BOO-233); the ⓘ by the title brings it back.
   const showWhy = $derived(hub.showAllWhy || !hub.whyClosed[tone]);
 
-  // Decided only once both the summary and the backup status are in, so a set-up library never flashes locked.
-  const hasBackup = $derived(backup.status ? backup.status.destinations.length > 0 : null);
-  const lock = $derived(hub.summary && hasBackup !== null ? hubLocks(hub.summary, hasBackup)[tone] : null);
+  // Decided once the summary is in, so a set-up library never flashes locked.
+  const lock = $derived(hub.summary ? hubLocks(hub.summary)[tone] : null);
 </script>
 
 <section class="card {tone}" class:locked={!!lock} aria-labelledby="hub-{tone}" inert={!!lock}>
@@ -90,7 +88,7 @@
   .backups { --tone: #6fbf73; }
   .cloud { --tone: #e08fa3; }
   .analysis { --tone: #4fb3a9; }
-  .files { --tone: #a58cf0; }
+  .storage { --tone: #a58cf0; }
   header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
   .icon {
     width: 26px;

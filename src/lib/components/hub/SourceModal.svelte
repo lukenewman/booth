@@ -26,7 +26,7 @@
     folders: 'Folders',
     drop: 'Add to Library',
     analysis: 'Analysis',
-    takeover: 'Your files',
+    takeover: 'Storage',
   };
   const WITH_HISTORY: HubSourceKey[] = ['apple-music', 'rekordbox', 'discogs', 'bandcamp', 'folders'];
   const TABS = [{ id: 'settings', label: 'Settings' }, { id: 'history', label: 'History' }];

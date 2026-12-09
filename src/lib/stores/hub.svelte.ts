@@ -11,7 +11,15 @@ export type HubSourceKey = 'apple-music' | 'rekordbox' | 'discogs' | 'bandcamp' 
 
 const WHY_KEY = 'booth.hub.whyClosed';
 function readWhyClosed(): Record<string, boolean> {
-  try { return JSON.parse(localStorage.getItem(WHY_KEY) ?? '{}') ?? {}; } catch { return {}; }
+  try {
+    const saved: Record<string, boolean> = JSON.parse(localStorage.getItem(WHY_KEY) ?? '{}') ?? {};
+    // The Your files card became Storage (BOO-241): a callout closed there stays closed.
+    if ('files' in saved) {
+      const { files, ...rest } = saved;
+      return 'storage' in rest ? rest : { ...rest, storage: files };
+    }
+    return saved;
+  } catch { return {}; }
 }
 
 class HubStore {

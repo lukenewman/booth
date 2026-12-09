@@ -6,8 +6,8 @@
    */
   import type { Snippet } from 'svelte';
 
-  export type RowMark = 'done' | 'needs' | 'current' | 'later' | 'add' | 'drop';
-  const GLYPH: Record<RowMark, string> = { done: '✓', needs: '!', current: '→', later: '○', add: '+', drop: '' };
+  export type RowMark = 'done' | 'needs' | 'current' | 'later' | 'add' | 'drop' | 'folder';
+  const GLYPH: Record<RowMark, string> = { done: '✓', needs: '!', current: '→', later: '○', add: '+', drop: '', folder: '' };
 
   /** What kind of place the row is, drawn before its sentence (backup locations). */
   export type RowPlace = 'folder' | 'drive' | 'cloud';
@@ -55,7 +55,7 @@
 </script>
 
 {#snippet content()}
-  <span class="mark {mark}" aria-hidden="true">{#if mark === 'drop'}<svg class="drop-mark" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 10v5" /><path d="m9.5 12.5 2.5 2.5 2.5-2.5" /></svg>{:else}{GLYPH[mark]}{/if}</span>
+  <span class="mark {mark}" aria-hidden="true">{#if mark === 'drop' || mark === 'folder'}<svg class="drop-mark" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />{#if mark === 'drop'}<path d="M12 10v5" /><path d="m9.5 12.5 2.5 2.5 2.5-2.5" />{/if}</svg>{:else}{GLYPH[mark]}{/if}</span>
   <span class="t">
     <span class="sentence" title={tip}>{#if place}<svg class="place" viewBox="0 0 24 24" aria-hidden="true">{#each PLACE[place] as d (d)}<path {d} />{/each}</svg>{/if}{text}{#if when}<span class="when">{when}</span>{/if}</span>
     {#if small}<small>{small}</small>{/if}
@@ -108,7 +108,7 @@
   .mark.done { color: var(--ok, #6fbf73); }
   .mark.needs { color: var(--warn, #d69a2c); font-weight: 700; }
   .mark.current { color: var(--accent); }
-  .mark.drop { color: var(--text-muted); }
+  .mark.drop, .mark.folder { color: var(--text-muted); }
   .drop-mark { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .row.apart { border-bottom-color: var(--border-strong); margin-bottom: 4px; }
   .mark.later, .mark.add { color: var(--text-subtle); }

@@ -150,15 +150,10 @@ assert(s.hasLibrary === true, 'hasLibrary once releases exist');
 assert(empty.hasLibrary === false, 'no hasLibrary on an empty database');
 
 // First-run locks (BOO-245)
-const none0 = { releases: 0, managed: 0, handedOver: 0, keptOriginals: 0 };
-const day1 = hubLocks({ hasLibrary: false, files: none0 }, false);
-assert(day1.sources === null && day1.cloud === null, 'Sources and Booth Cloud open on day one');
-assert(day1.attention === 'After your first sync' && day1.analysis === 'After your first sync' && day1.backups === 'After your first sync' && day1.files === 'After your first sync', 'the rest wait for the first sync');
-const synced = hubLocks({ hasLibrary: true, files: { ...none0, releases: 40 } }, false);
-assert(synced.attention === null && synced.analysis === null && synced.backups === null, 'first sync opens attention, analysis, backups');
-assert(synced.files === 'After you set up a backup', 'Your files waits for a backup');
-assert(Object.values(hubLocks({ hasLibrary: true, files: { ...none0, releases: 40 } }, true)).every((l) => l === null), 'nothing locked once backed up');
-assert(hubLocks({ hasLibrary: true, files: { releases: 40, managed: 3, handedOver: 0, keptOriginals: 0 } }, false).files === null, 'older install already managing files: Your files open without a backup');
+const day1 = hubLocks({ hasLibrary: false });
+assert(day1.sources === null && day1.cloud === null && day1.storage === null, 'Sources, Booth Cloud and Storage open on day one');
+assert(day1.attention === 'After your first sync' && day1.analysis === 'After your first sync' && day1.backups === 'After your first sync', 'the rest wait for the first sync');
+assert(Object.values(hubLocks({ hasLibrary: true })).every((l) => l === null), 'nothing locked once synced');
 
 if (failures) {
 	console.error(`${failures} failed`);

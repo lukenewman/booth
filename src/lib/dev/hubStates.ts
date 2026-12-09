@@ -217,7 +217,7 @@ export const HUB_STATES: HubState[] = [
   {
     id: 'all-done',
     title: 'Everything done',
-    shows: 'All managed and handed over: Your files hides. Two backup drives, one backing up now. Nothing needs attention.',
+    shows: 'All managed and handed over: Storage stays, its steps go. Two backup drives, one backing up now. Nothing needs attention.',
     summary: {
       sources: sources({ appleMusic: true, rekordbox: true, discogs: { connected: true, lastSyncedAt: today }, localLastSyncedAt: today }),
       attention: [],
