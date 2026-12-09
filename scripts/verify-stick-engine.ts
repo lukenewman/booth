@@ -218,6 +218,17 @@ assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD
 	assert(JSON.stringify(filesOf(join(lost, 'Contents')).sort()) === JSON.stringify(audioBefore), 'its audio is rewritten in place, no second copies');
 	assert(Bun.spawnSync(['scripts/cdj-validate.sh', lost]).exitCode === 0, 'both parsers accept it');
 }
+// A ticked playlist with nothing in it right now goes on empty, and the stick stays valid (BOO-267).
+{
+	const hollow = createPlaylist(db, 'Nothing yet');
+	const withEmpty = { folderIds: [], playlistIds: [p1.id, hollow.id] };
+	const es = join(dir, 'with-empty');
+	const r = await syncStick(db, es, withEmpty, quiet);
+	// Short names are stored as plain ASCII in the playlist tree row.
+	const pdbBytes = r.ok ? readFileSync(join(es, 'PIONEER/rekordbox/export.pdb')) : Buffer.alloc(0);
+	assert(r.ok && pdbBytes.includes('Nothing yet') && pdbBytes.includes('First'), 'the empty playlist is on the stick beside the full one');
+	assert(Bun.spawnSync(['scripts/cdj-validate.sh', es]).exitCode === 0, 'both parsers accept a stick with an empty playlist');
+}
 const full = await syncStick(db, join(dir, 'empty'), both, { ...quiet, freeBytes: () => 0 });
 assert(!full.ok && full.problem.kind === 'no-space', 'refuses without space');
 if (failures) process.exit(1);

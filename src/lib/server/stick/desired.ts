@@ -3,7 +3,9 @@
  * for it. A ticked folder means everything under it now, so a playlist added to
  * it later joins the next sync. The stick's folder tree mirrors Booth's for what
  * is included. A gig becomes a folder: one playlist per section, then the whole
- * set. Smart playlists contribute the tracks they hold at sync time.
+ * set. Smart playlists contribute the tracks they hold at sync time. A ticked
+ * playlist with nothing playable right now still goes on, empty, so the stick
+ * shows everything that was ticked and fills it at a later sync (BOO-267).
  */
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -38,6 +40,8 @@ export interface DesiredState {
 	/** By file id: one file in several playlists is one stick track. */
 	tracks: Map<string, DesiredTrack>;
 	skipped: { label: string; reason: 'no file' | 'missing' }[];
+	/** Playlists (and gigs) going on empty: nothing playable in them right now. */
+	empty: string[];
 	/** Playlist id → hash of what it puts on the stick, for "this stick is behind". */
 	playlistKeys: Record<string, string>;
 }
@@ -49,6 +53,7 @@ export function desiredState(db: Database, sel: StickSelection): DesiredState {
 	const skipped: DesiredState['skipped'] = [];
 	const skippedSeen = new Set<string>();
 	const playlistKeys: Record<string, string> = {};
+	const empty: string[] = [];
 
 	const folders = listFolders(db);
 	const childrenOf = new Map<string | null, PlaylistFolder[]>();
@@ -116,11 +121,11 @@ export function desiredState(db: Database, sel: StickSelection): DesiredState {
 		playlistKeys[id] = h.digest('hex');
 	};
 
-	/** A playlist's stick nodes: one playlist, or a gig's folder; nothing when it has no playable track. */
+	/** A playlist's stick nodes: one playlist, or a gig's folder (just the whole set, empty, when nothing in it plays). */
 	const playlistNode = (id: string): DesiredNode | null => {
 		const p = getPlaylist(db, id);
 		if (!p) return null;
-		let node: DesiredNode | null;
+		let node: DesiredNode;
 		if (p.isGig) {
 			const children: DesiredNode[] = [];
 			const all: string[] = [];
@@ -130,12 +135,14 @@ export function desiredState(db: Database, sel: StickSelection): DesiredState {
 				children.push({ kind: 'playlist', name: s.name, fileIds: ids });
 				for (const f of ids) if (!all.includes(f)) all.push(f);
 			}
-			node = all.length ? { kind: 'folder', name: p.name, children: [...children, { kind: 'playlist', name: p.name, fileIds: all }] } : null;
+			node = { kind: 'folder', name: p.name, children: [...children, { kind: 'playlist', name: p.name, fileIds: all }] };
+			if (!all.length) empty.push(p.name);
 		} else {
 			const ids = fileIdsOf(p.sections.flatMap((s) => s.entries));
-			node = ids.length ? { kind: 'playlist', name: p.name, fileIds: ids } : null;
+			node = { kind: 'playlist', name: p.name, fileIds: ids };
+			if (!ids.length) empty.push(p.name);
 		}
-		keyOf(id, node ? [node] : []);
+		keyOf(id, [node]);
 		return node;
 	};
 
@@ -160,5 +167,5 @@ export function desiredState(db: Database, sel: StickSelection): DesiredState {
 			.map(playlistNode)
 			.filter((n): n is DesiredNode => n !== null),
 	];
-	return { tree, tracks, skipped, playlistKeys };
+	return { tree, tracks, skipped, empty, playlistKeys };
 }

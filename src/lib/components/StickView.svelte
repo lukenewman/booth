@@ -19,7 +19,7 @@
   interface LibPlaylist { id: string; name: string; folderId: string | null; isSmart: boolean }
   interface Preview {
     add: number; remove: number; recopy: number; reanalyse: number; conversions: number;
-    bytesToCopy: number; bytesFreed: number; skipped: { label: string; reason: string }[]; tracks: number;
+    bytesToCopy: number; bytesFreed: number; skipped: { label: string; reason: string }[]; empty: string[]; tracks: number;
     freeBytes: number; totalBytes: number; boothBytes: number;
     needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed'; rekordboxRunning: boolean; tooBig: string[]; unanalysed: number; analysisActive: boolean;
     rekordboxLeftovers: { tracks: number; bytes: number } | null;
@@ -333,8 +333,11 @@
             <p>Next sync: {[p.add && `add ${n(p.add, 'track')}`, p.remove && `remove ${p.remove}`, p.recopy && `copy ${p.recopy} again`, p.reanalyse && `update analysis for ${p.reanalyse}`].filter(Boolean).join(', ')}{#if p.conversions} ({p.conversions} converted for the player){/if}.</p>
           {:else if p.tracks}
             <p class="muted">Up to date: {n(p.tracks, 'track')} on the stick.</p>
-          {:else}
+          {:else if !p.empty.length}
             <p class="muted">Tick playlists below to put them on this stick.</p>
+          {/if}
+          {#if p.empty.length}
+            <p class="muted">Empty right now, so on the stick with nothing in it until the next sync after it fills: {p.empty.join(', ')}.</p>
           {/if}
           {#if p.unanalysed && p.analysisActive}<p class="muted">{plural(p.unanalysed, 'track')} still being analysed; the next sync waits for them.</p>
           {:else if p.unanalysed}<p class="muted">{plural(p.unanalysed, 'track')} have no analysis yet and analysis is off; they go on without it, and the player analyses them itself.</p>{/if}

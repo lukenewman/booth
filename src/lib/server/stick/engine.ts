@@ -205,6 +205,8 @@ export interface SyncPreview {
 	bytesToCopy: number;
 	bytesFreed: number;
 	skipped: DesiredState['skipped'];
+	/** Ticked playlists going on empty right now. */
+	empty: string[];
 	tracks: number;
 	freeBytes: number;
 	totalBytes: number;
@@ -241,6 +243,7 @@ export function previewSync(db: Database, root: string, sel: StickSelection, opt
 		bytesToCopy: plan.bytesToCopy,
 		bytesFreed: plan.bytesFreed,
 		skipped: desired.skipped,
+		empty: desired.empty,
 		tracks: desired.tracks.size,
 		freeBytes: free,
 		totalBytes: total,

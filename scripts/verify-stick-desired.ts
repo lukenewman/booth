@@ -63,7 +63,11 @@ assert(d.skipped.some((s) => s.reason === 'missing' && s.label.includes('gone'))
 assert(!d.skipped.some((s) => s.label.includes('vinyl only')), 'P3 is not ticked, so its vinyl track is not mentioned');
 const withP3 = desiredState(db, { folderIds: [], playlistIds: [p3.id] });
 assert(withP3.skipped.some((s) => s.reason === 'no file' && s.label.includes('vinyl only')), 'a track with no file listed when its playlist is ticked');
-assert(withP3.tree.length === 0, 'a playlist with nothing playable is left off');
+assert(JSON.stringify(withP3.tree.map(shape)) === '["Loose:0"]' && withP3.empty.join() === 'Loose', 'a playlist with nothing playable goes on empty, and is named as empty (BOO-267)');
+const nobody = createPlaylist(db, 'Nobody starred', null, { starred: true, genres: { include: ['Nope'], exclude: [] } });
+const sm = desiredState(db, { folderIds: [], playlistIds: [nobody.id] });
+assert(JSON.stringify(sm.tree.map(shape)) === '["Nobody starred:0"]' && sm.empty.join() === 'Nobody starred', 'so does a smart playlist matching nothing right now');
+assert(d.empty.length === 0, 'nothing is named empty when every ticked playlist has tracks');
 
 // A playlist added to a ticked folder later comes along; order changes change only that key.
 const before = d.playlistKeys;
