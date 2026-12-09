@@ -53,7 +53,20 @@ export interface IngestDeps {
  * restart costs one extra pass before a half-copied file is ingested, which is
  * the safe direction to fail.
  */
-let previousSizes = new Map<string, number>();
+export const settleState: { previous: Map<string, number> } = { previous: new Map() };
+
+/** Current size of every audio file under the inbox, as one ingest pass sees them. */
+export function inboxSizes(inboxRoot: string): Map<string, number> {
+  const current = new Map<string, number>();
+  for (const path of listAudioFiles(inboxRoot)) {
+    try {
+      current.set(path, statSync(path).size);
+    } catch {
+      // Vanished between listing and stat — a move finishing underneath us.
+    }
+  }
+  return current;
+}
 
 /** Every audio file under `root`, recursively, minus any folder in `skip`. Missing root reads as empty. */
 export function listAudioFiles(root: string, opts: { skip?: string[] } = {}): string[] {
@@ -101,16 +114,9 @@ export async function runInboxIngest(
   // files into has to exist before anyone can drop anything into it.
   mkdirSync(inboxRoot, { recursive: true });
 
-  const current = new Map<string, number>();
-  for (const path of listAudioFiles(inboxRoot)) {
-    try {
-      current.set(path, statSync(path).size);
-    } catch {
-      // Vanished between listing and stat — a move finishing underneath us.
-    }
-  }
+  const current = inboxSizes(inboxRoot);
 
-  const ready = new Set(pickStable(previousSizes, current));
+  const ready = new Set(pickStable(settleState.previous, current));
   const filedThisPass = new Set<string>();
   summary.waiting = current.size - ready.size;
 
@@ -152,7 +158,7 @@ export async function runInboxIngest(
     }
   }
 
-  previousSizes = current;
+  settleState.previous = current;
   if (summary.ingested > 0) pruneEmptyDirs(inboxRoot);
   return summary;
 }
