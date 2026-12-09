@@ -40,7 +40,16 @@
   onMount(() => {
     void poll();
     const timer = setInterval(poll, POLL_MS);
-    return () => clearInterval(timer);
+    // "Check for Updates…" ends in a native dialog pointing at this button;
+    // closing it refocuses the window, so ask then rather than up to a minute later (BOO-250).
+    const onFocus = () => void poll();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
   });
 </script>
 

@@ -220,4 +220,5 @@ function message(text: string) {
 }
 
 setTimeout(() => void checkForUpdate(), 10_000);
-setInterval(() => void checkForUpdate(), 6 * 60 * 60 * 1000);
+// Hourly, so an app left open notices a release the same evening (BOO-250); a check is one small fetch.
+setInterval(() => void checkForUpdate(), 60 * 60 * 1000);
