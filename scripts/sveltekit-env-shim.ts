@@ -4,6 +4,11 @@
 // src/lib/server/env.ts then falls back to process.env.
 import { plugin } from 'bun';
 
+// Verify scripts run like `bun dev`: with Booth Cloud on (BOO-238). Outside Vite,
+// import.meta.env is process.env and DEV is unset, so without this the Mac side
+// reads no cloud connection. A script can still pass the flag at 0 itself.
+process.env.VITE_BOOTH_CLOUD_FEATURE ??= '1';
+
 plugin({
 	name: 'sveltekit-env-shim',
 	setup(build) {
