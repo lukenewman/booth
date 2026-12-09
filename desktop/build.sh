@@ -41,3 +41,8 @@ cd "$DESKTOP"
 hutch install --frozen-lockfile
 rm -rf artifacts
 hutch electrobun build --env="$ENV"
+
+# 4. The download window: drag booth onto Applications (BOO-281). Electrobun's DMG has a plain one.
+if [ "$ENV" = stable ]; then
+	for dmg in artifacts/*.dmg; do "$DESKTOP/dmg/build.sh" "$dmg"; done
+fi

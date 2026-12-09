@@ -113,7 +113,7 @@ jobs:
           **Apple Silicon Mac (M1 or newer):** download the `.dmg`, open it, and drag booth into Applications.
           **Intel Mac:** download the `intel.zip`, unzip it, and read the README inside.
 
-          The first time you open booth, macOS refuses because it isn't from the App Store. Click **Done**, then go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to the message about booth, and confirm. You only do this once. booth keeps itself up to date after that.
+          The first time you open booth, macOS refuses because it isn't from the App Store. Click **OK**, then go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to the message about booth, and confirm. You only do this once. booth keeps itself up to date after that.
           EOF
           # Fixed-name copies so the site can link to
           # releases/latest/download/<name>. Only the installers get them: the
