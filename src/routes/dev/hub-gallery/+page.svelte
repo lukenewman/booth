@@ -119,7 +119,7 @@
   });
 </script>
 
-<svelte:head><title>Your library: every state</title></svelte:head>
+<svelte:head><title>Settings: every state</title></svelte:head>
 
 {#snippet noteCard(note: CopyNote, showWhere: boolean)}
   <div class="note" class:done={note.done} data-note={note.id} onfocusout={(e) => onLeave(e, note)}>
@@ -137,7 +137,7 @@
 
 <div class="gallery">
   <header>
-    <h1>Your library, every state</h1>
+    <h1>Settings, every state</h1>
     <p>Made-up library states drawn by the real cards. Nothing here talks to the server, so the buttons are safe to press, but the windows they open don't show. Edit the states in <code>src/lib/dev/hubStates.ts</code>.</p>
     <div class="bar">
       Width:

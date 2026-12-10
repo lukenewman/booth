@@ -39,7 +39,7 @@
 </script>
 
 <div class="hub">
-  <h1>Your library</h1>
+  <h1>Settings</h1>
   <div class="grid">
     <div class="col">
       <SourcesCard />

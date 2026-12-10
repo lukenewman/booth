@@ -12,11 +12,11 @@
   onMount(() => {
     sticks.start();
     void hub.load();
-    void hub.checkDiscogs(); // a key Discogs refuses shows on the hub and in Add, wherever the app opens
+    void hub.checkDiscogs(); // a key Discogs refuses shows on Settings and in Browse, wherever the app opens
     void backup.load();
   });
 
-  // Small badges on Your library, only when something needs the user.
+  // Small badges on Settings, only when something needs the user.
   const hubAttention = $derived(hub.summary ? attentionTotal(hub.summary.attention) : 0);
   const hubBackupFlag = $derived(
     !!backup.status && !!hub.summary &&
@@ -95,10 +95,11 @@
   );
 
   function isActive(section: string, item: string): boolean {
+    // The attention list opens from the Settings page, so Settings stays current while it's open.
+    if (section === 'hub' && item === 'library' && nav.section === 'library' && nav.item === 'attention') return true;
     return nav.section === section && nav.item === item;
   }
 
-  const writableSources = $derived(sources.filter((s) => s.id === 'discogs')); // TODO: derive via CollectionWritable when more writable adapters land
 
   let creating = $state(false);
   let newName = $state('');
@@ -253,14 +254,14 @@
 <aside class="rail">
   <div class="section">
     <button class="item" class:active={isActive('hub', 'library')} onclick={() => onSelect?.({ section: 'hub', item: 'library' })}>
-      <span>Your library</span>
+      <span>Settings</span>
       {#if hubAttention > 0}<span class="count attention" title="Needs attention">{hubAttention.toLocaleString()}</span>{/if}
       {#if hubBackupFlag}<span class="flag" class:alone={hubAttention === 0} title="Backups need you">!</span>{/if}
     </button>
   </div>
 
   <div class="section">
-    <div class="label">Library</div>
+    <div class="label">Browse</div>
     <button
       class="item"
       class:active={isActive('library', 'all')}
@@ -277,6 +278,10 @@
       <span>Starred</span>
       <span class="count">{counts.starredTracks.toLocaleString()}</span>
     </button>
+  </div>
+
+  <div class="section">
+    <div class="label">Intake</div>
     <!-- The Unvetted count is the progress meter for working through the
          collection — it is the number that says how much is left. -->
     <button
@@ -296,18 +301,6 @@
       <span>Untagged</span>
       <span class="count">{(counts.untaggedReleases ?? 0).toLocaleString()}</span>
     </button>
-    <!-- Problems the syncs found that need a person: missing files,
-         duplicates, unreadable files. Hidden while there are none. -->
-    {#if (counts.attention ?? 0) > 0 || isActive('library', 'attention')}
-      <button
-        class="item"
-        class:active={isActive('library', 'attention')}
-        onclick={() => onSelect?.({ section: 'library', item: 'attention' })}
-      >
-        <span>Needs attention</span>
-        <span class="count attention">{(counts.attention ?? 0).toLocaleString()}</span>
-      </button>
-    {/if}
   </div>
 
   <div class="section">
@@ -390,19 +383,6 @@
     </div>
   {/if}
 
-  <div class="section">
-    <div class="label">Add</div>
-    {#each writableSources as src}
-      <button
-        class="item"
-        class:active={isActive('add', src.id)}
-        onclick={() => onSelect?.({ section: 'add', item: src.id })}
-      >
-        <span class="dot {src.id}"></span>
-        <span>{src.name}</span>
-      </button>
-    {/each}
-  </div>
 </aside>
 
 <style>
