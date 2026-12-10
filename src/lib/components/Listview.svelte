@@ -23,6 +23,7 @@
     empty,
     dragMime,
     trackRow,
+    footer,
   }: {
     items: T[];
     total: number;
@@ -37,6 +38,8 @@
     dragMime?: string;
     /** Rows that are playable tracks carry data-track-id, which the open deck follows. */
     trackRow?: (item: T) => boolean;
+    /** Rendered inside the scroll after the rows (or the empty state): Browse's Discogs block. */
+    footer?: Snippet;
   } = $props();
 
   let sentinel: HTMLElement | undefined = $state();
@@ -86,6 +89,7 @@
         <div class="sentinel" bind:this={sentinel}></div>
       {/if}
     {/if}
+    {#if footer}{@render footer()}{/if}
   </div>
 </div>
 

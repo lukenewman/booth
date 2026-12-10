@@ -3,6 +3,7 @@
   import { DEFAULT_SORT } from '$lib/types';
   import type { LibraryQuery, PlaybackContext } from '$lib/queue';
   import Listview from './Listview.svelte';
+  import type { Snippet } from 'svelte';
   import SourceGrid from './SourceGrid.svelte';
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
@@ -41,6 +42,7 @@
     emptyTitle = 'No tracks',
     emptyDetail = '',
     query,
+    footer,
   }: {
     items: TrackItem[];
     total: number;
@@ -51,6 +53,8 @@
     query?: LibraryQuery;
     emptyTitle?: string;
     emptyDetail?: string;
+    /** Rendered inside the scroll, after the rows (Browse's Discogs block). */
+    footer?: Snippet;
   } = $props();
 
   // The library queue is resolved server-side from these filters, because the
@@ -118,6 +122,7 @@
   {selectedId}
   {onSelect}
   {loadMore}
+  {footer}
   trackRow={(t) => t.canPlay && !CLOUD}
 >
   {#snippet headers()}

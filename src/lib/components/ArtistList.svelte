@@ -2,6 +2,7 @@
   import Listview from './Listview.svelte';
   import SourceGrid from './SourceGrid.svelte';
   import EmptyState from './EmptyState.svelte';
+  import type { Snippet } from 'svelte';
 
   interface ArtistItem {
     id: string;
@@ -21,6 +22,7 @@
     loadMore,
     emptyTitle = 'No artists',
     emptyDetail = '',
+    footer,
   }: {
     items: ArtistItem[];
     total: number;
@@ -30,6 +32,8 @@
     loadMore?: () => void;
     emptyTitle?: string;
     emptyDetail?: string;
+    /** Rendered inside the scroll, after the rows (Browse's Discogs block). */
+    footer?: Snippet;
   } = $props();
 </script>
 
@@ -40,6 +44,7 @@
   {selectedId}
   {onSelect}
   {loadMore}
+  {footer}
 >
   {#snippet headers()}
     <div class="cols">

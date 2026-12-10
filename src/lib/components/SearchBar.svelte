@@ -1,18 +1,21 @@
 <script lang="ts">
   /**
    * Debounced search input. Caller controls the value via two-way binding;
-   * `onChange` fires after `delayMs` of input idleness.
+   * `onChange` fires after `delayMs` of input idleness; `onSubmitAlt` on ⌘↩
+   * (Ctrl+↩ off the Mac), which Browse uses to search Discogs.
    */
   let {
     value = $bindable(''),
     placeholder = 'Search…',
     delayMs = 250,
     onChange,
+    onSubmitAlt,
   }: {
     value?: string;
     placeholder?: string;
     delayMs?: number;
     onChange?: (v: string) => void;
+    onSubmitAlt?: () => void;
   } = $props();
 
   let input: HTMLInputElement | undefined = $state();
@@ -23,6 +26,13 @@
     value = v;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => onChange?.(v), delayMs);
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && onSubmitAlt) {
+      e.preventDefault();
+      onSubmitAlt();
+    }
   }
 
   export function focus() {
@@ -46,6 +56,7 @@
   {placeholder}
   {value}
   oninput={onInput}
+  onkeydown={onKeydown}
 />
 
 <style>

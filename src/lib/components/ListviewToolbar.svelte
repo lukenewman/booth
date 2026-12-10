@@ -8,15 +8,15 @@
   /**
    * Top bar of the middle pane. Search input is always present.
    * Contextual right-side controls:
-   *   - scanner button (Add views)
-   *   - app-wide tracks/releases toggle (always visible unless the rail item
-   *     is release-only by nature, e.g. Add → Discogs; Tab cycles it)
+   *   - scanner button (Browse → All)
+   *   - app-wide releases/tracks/artists toggle (Tab cycles it)
    *   - sync chip (Sources views)
    */
   let {
     query = $bindable(''),
     placeholder = 'Search…',
     onQueryChange,
+    onSubmitAlt,
     showScanner = false,
     onScan,
     showEntityToggle = true,
@@ -41,6 +41,8 @@
     query?: string;
     placeholder?: string;
     onQueryChange?: (v: string) => void;
+    /** ⌘↩ in the search box. */
+    onSubmitAlt?: () => void;
     showScanner?: boolean;
     onScan?: () => void;
     showEntityToggle?: boolean;
@@ -145,6 +147,7 @@
       bind:value={query}
       {placeholder}
       onChange={onQueryChange}
+      {onSubmitAlt}
     />
   </div>
   {#if showScanner}

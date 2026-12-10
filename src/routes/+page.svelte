@@ -172,7 +172,7 @@
             runout.blur();
             return;
           }
-          // 3. If drilled into a master's versions (Add → Discogs), go back.
+          // 3. If drilled into a master's versions (the Discogs block), go back.
           const back = document.querySelector<HTMLButtonElement>('button.drill-back');
           if (back) { back.click(); return; }
         },

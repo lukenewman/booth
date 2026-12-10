@@ -4,6 +4,7 @@
   import { annotations } from '$lib/stores/annotations.svelte';
   import EmptyState from './EmptyState.svelte';
   import { translucentDragImage } from '$lib/dnd';
+  import type { Snippet } from 'svelte';
 
   interface ReleaseItem {
     /** Resolved styles of the release, in source order. */
@@ -29,6 +30,7 @@
     emptyTitle = 'No releases',
     emptyDetail = '',
     draggableToGig = false,
+    footer,
   }: {
     items: ReleaseItem[];
     total: number;
@@ -39,6 +41,8 @@
     emptyTitle?: string;
     emptyDetail?: string;
     draggableToGig?: boolean;
+    /** Rendered inside the scroll, after the cards, as a list (Browse's Discogs block). */
+    footer?: Snippet;
   } = $props();
 
   let sentinel: HTMLElement | undefined = $state();
@@ -109,6 +113,7 @@
         <div class="sentinel" bind:this={sentinel}></div>
       {/if}
     {/if}
+    {#if footer}{@render footer()}{/if}
   </div>
 </div>
 

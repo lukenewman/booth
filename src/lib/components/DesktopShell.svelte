@@ -12,7 +12,7 @@
   import ArtistDetail from './ArtistDetail.svelte';
   import EmptyState from './EmptyState.svelte';
   import Scanner from './Scanner.svelte';
-  import SessionLog from './SessionLog.svelte';
+  import DiscogsBlock from './DiscogsBlock.svelte';
   import PlaylistView from './PlaylistView.svelte';
   import GigView from './GigView.svelte';
   import CratePanel from './CratePanel.svelte';
@@ -20,7 +20,6 @@
   import PlayerBar from './PlayerBar.svelte';
   import Deck from './deck/Deck.svelte';
   import RecordSession from './RecordSession.svelte';
-  import RunoutFilter from './RunoutFilter.svelte';
   import AttentionView from './AttentionView.svelte';
   import StickView from './StickView.svelte';
   import SourceModal from './hub/SourceModal.svelte';
@@ -51,7 +50,6 @@ import RecordingPill from './RecordingPill.svelte';
   const plDetail = $derived(c.plDetail);
   const selectedSource = $derived(c.selectedSource);
   const currentEntity = $derived(c.currentEntity);
-  const isAddView = $derived(c.isAddView);
   const isSourcesView = $derived(c.isSourcesView);
   const isPlaylistView = $derived(c.isPlaylistView);
   const isAttention = $derived(c.isAttentionView);
@@ -67,9 +65,6 @@ import RecordingPill from './RecordingPill.svelte';
     toast.show(added ? 'Added to Unsorted' : `Already in ${sectionName}`, { kind: added ? 'success' : 'info' });
   }
   const libraryQuery = $derived(c.libraryQuery);
-  const drilledMaster = $derived(c.drilledMaster);
-  const addItems = $derived(c.addItems);
-  const runoutStatus = $derived(c.runoutStatus);
   const showEntityToggle = $derived(c.showEntityToggle);
   const showReleaseOnlySourceEmpty = $derived(c.showReleaseOnlySourceEmpty);
   const toolbarPlaceholder = $derived(c.toolbarPlaceholder);
@@ -77,19 +72,9 @@ import RecordingPill from './RecordingPill.svelte';
   const sourceMetaForDetail = $derived(c.sourceMetaForDetail);
   const releaseDetailCta = $derived(c.releaseDetailCta);
 
-  const addEmptyTitle = $derived(
-    isAddView && !explorerState.q ? 'Search Discogs to add records'
-    : isAddView && drilledMaster && c.runoutQuery.trim()
-      ? (runoutStatus && runoutStatus.loaded < runoutStatus.total ? 'No match yet…' : 'No version matches that runout')
-    : 'No releases',
-  );
-
   const loadList = c.loadList;
   const openPlaylistEntity = c.openPlaylistEntity;
   const openReleaseFromPlayer = c.openReleaseFromPlayer;
-  const onAddRowSelect = c.onAddRowSelect;
-  const popDrill = c.popDrill;
-  const handleUndo = c.handleUndo;
 
   // Desktop-only view state: no controller logic reads these, and MobileShell
   // will want its own.
@@ -127,7 +112,17 @@ import RecordingPill from './RecordingPill.svelte';
   $effect(() => {
     if (explorerState.nav.section === 'sources') explorerState.setNav({ section: 'hub', item: 'library' });
   });
-  const addNeedsDiscogs = $derived(isAddView && (hub.summary?.sources.discogs.connected === false || hub.discogsProblem !== null));
+  // Searching Discogs from Browse needs a working key; until then its row offers to connect.
+  const discogsConnected = $derived(hub.summary?.sources.discogs.connected !== false && hub.discogsProblem === null);
+  const browseAll = $derived(explorerState.nav.section === 'library' && explorerState.nav.item === 'all');
+
+  /** A barcode fills the search box, searches the library and runs the Discogs search at once (a barcode matches a pressing). */
+  async function onScanned(code: string) {
+    scannerOpen = false;
+    explorerState.setQuery(code);
+    await loadList(true);
+    await c.searchDiscogs();
+  }
 
   // "Save as smart playlist": the current genre/style filter (plus starred,
   // when browsing Starred) becomes a playlist that keeps itself up to date.
@@ -144,6 +139,10 @@ import RecordingPill from './RecordingPill.svelte';
     else toast.show('Couldn’t create the smart playlist', { kind: 'error' });
   }
 </script>
+
+{#snippet discogsBlock()}
+  <DiscogsBlock {c} connected={discogsConnected} needsReconnect={hub.discogsProblem !== null} onConnect={() => { explorerState.setNav({ section: 'hub', item: 'library' }); hub.open('discogs'); }} />
+{/snippet}
 
 <Player />
 
@@ -208,35 +207,29 @@ import RecordingPill from './RecordingPill.svelte';
       />
     {:else if isAttention}
       <AttentionView onChanged={() => c.reloadCounts()} openReleaseId={attnDetail?.id ?? null} onOpenRelease={openAttentionRelease} />
-    {:else if addNeedsDiscogs}
-      <!-- Search, barcode scan and adding all live in this view, so one gate covers them. -->
-      <EmptyState
-        title={hub.discogsProblem ? 'Discogs needs reconnecting. Reconnect to search for records and add them to your collection.' : 'Connect Discogs to search for records and add them to your collection.'}
-        cta={hub.discogsProblem ? 'Reconnect' : 'Connect Discogs'}
-        onCta={() => hub.open('discogs')}
-      />
     {:else}
     <ListviewToolbar
       bind:query={explorerState.q}
       placeholder={toolbarPlaceholder}
       onQueryChange={() => { if (sources.length) loadList(true); }}
-      showScanner={isAddView}
+      showScanner={browseAll}
       onScan={() => (scannerOpen = true)}
+      onSubmitAlt={() => void c.searchDiscogs()}
       showEntityToggle={showEntityToggle}
       entity={currentEntity}
       onEntityChange={(e) => explorerState.setEntityKind(e)}
       externalSearchUrl={discogsSearchUrl}
-      showViewToggle={!isAddView && currentEntity === 'releases'}
+      showViewToggle={currentEntity === 'releases'}
       view={releaseView}
       onViewChange={(v) => (releaseView = v)}
-      showSort={!isAddView && currentEntity !== 'artists'}
+      showSort={currentEntity !== 'artists'}
       sort={explorerState.sort}
       onSortChange={(s) => { explorerState.setSort(s); loadList(true); }}
       format={explorerState.formatApplies() ? explorerState.format : null}
       onFormatChange={(f) => explorerState.setFormat(f)}
     />
 
-    {#if !isAddView && currentEntity !== 'artists' && !(isSourcesView && selectedSource?.isStub)
+    {#if currentEntity !== 'artists' && !(isSourcesView && selectedSource?.isStub)
       && !(explorerState.nav.section === 'library' && explorerState.nav.item === 'untagged')}
       <GenreFilterBar value={explorerState.genre} onchange={(f) => explorerState.setGenreFilter(f)}>
         {#snippet actions()}
@@ -257,20 +250,10 @@ import RecordingPill from './RecordingPill.svelte';
     {#if scannerOpen}
       <div class="scanner-overlay">
         <Scanner
-          onDecode={(code) => {
-            explorerState.setQuery(code);
-            scannerOpen = false;
-          }}
+          onDecode={(code) => void onScanned(code)}
         />
         <button class="scanner-close" onclick={() => (scannerOpen = false)}>Close (Esc)</button>
       </div>
-    {/if}
-
-    {#if isAddView && drilledMaster}
-      <button class="drill-back" onclick={popDrill}>
-        ← {drilledMaster.versionCount} versions of “{drilledMaster.title}”
-      </button>
-      <RunoutFilter bind:value={c.runoutQuery} status={runoutStatus} />
     {/if}
 
     {#if explorerState.nav.section === 'library'}
@@ -290,25 +273,25 @@ import RecordingPill from './RecordingPill.svelte';
     {:else if currentEntity === 'releases'}
       {#if releaseView === 'grid'}
         <ReleaseGrid
-          draggableToGig={!isAddView}
-          items={isAddView ? addItems : listItems}
-          total={isAddView ? addItems.length : listTotal}
-          hasMore={isAddView ? false : listHasMore}
+          draggableToGig
+          items={listItems}
+          total={listTotal}
+          hasMore={listHasMore}
           selectedId={explorerState.id}
-          onSelect={isAddView ? onAddRowSelect : (id) => explorerState.setEntity(id)}
+          onSelect={(id) => explorerState.setEntity(id)}
           loadMore={() => loadList(false)}
-          emptyTitle={addEmptyTitle}
+          footer={browseAll ? discogsBlock : undefined}
         />
       {:else}
         <ReleaseList
-          draggableToGig={!isAddView}
-          items={isAddView ? addItems : listItems}
-          total={isAddView ? addItems.length : listTotal}
-          hasMore={isAddView ? false : listHasMore}
+          draggableToGig
+          items={listItems}
+          total={listTotal}
+          hasMore={listHasMore}
           selectedId={explorerState.id}
-          onSelect={isAddView ? onAddRowSelect : (id) => explorerState.setEntity(id)}
+          onSelect={(id) => explorerState.setEntity(id)}
           loadMore={() => loadList(false)}
-          emptyTitle={addEmptyTitle}
+          footer={browseAll ? discogsBlock : undefined}
         />
       {/if}
     {:else if currentEntity === 'tracks'}
@@ -320,6 +303,7 @@ import RecordingPill from './RecordingPill.svelte';
         onSelect={(id) => explorerState.setEntity(id)}
         loadMore={() => loadList(false)}
         query={libraryQuery}
+        footer={browseAll ? discogsBlock : undefined}
       />
     {:else}
       <ArtistList
@@ -329,11 +313,8 @@ import RecordingPill from './RecordingPill.svelte';
         selectedId={explorerState.id}
         onSelect={(id) => explorerState.setEntity(id)}
         loadMore={() => loadList(false)}
+        footer={browseAll ? discogsBlock : undefined}
       />
-    {/if}
-
-    {#if isAddView}
-      <SessionLog onUndo={handleUndo} />
     {/if}
     {/if}
   </section>
@@ -525,20 +506,6 @@ import RecordingPill from './RecordingPill.svelte';
     cursor: pointer;
   }
   .pl-detail-close:hover { color: var(--text); }
-  .drill-back {
-    display: block;
-    width: 100%;
-    text-align: left;
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    color: var(--text-muted);
-    font-family: inherit;
-    font-size: 12px;
-    padding: 8px 14px;
-    cursor: pointer;
-  }
-  .drill-back:hover { color: var(--text); }
   .scanner-overlay {
     position: absolute;
     top: 50px;
