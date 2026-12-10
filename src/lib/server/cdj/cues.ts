@@ -178,6 +178,34 @@ export function readCues(extFile: Uint8Array): Cue[] {
 	return lists.flatMap((l) => l.reverse());
 }
 
+/**
+ * Reads the hot (A–C) and memory cues out of a `.DAT` file's PCOB lists, in XML
+ * order like `readCues`. The `.DAT` holds no names or colours, so `name` is ''.
+ * Offsets mirror what `pcob` writes; the status field is ignored.
+ */
+export function readDatCues(datFile: Uint8Array): Cue[] {
+	const lists: Cue[][] = [];
+	for (const s of readSections(datFile).sections.filter((x) => x.tag === 'PCOB')) {
+		const cues: Cue[] = [];
+		lists.push(cues);
+		const v = new DataView(s.bytes.buffer, s.bytes.byteOffset, s.bytes.byteLength);
+		const count = v.getUint16(18);
+		let at = 24;
+		for (let k = 0; k < count; k++) {
+			const len = v.getUint32(at + 8);
+			if (len < 40) throw new Error('bad PCPT entry length');
+			const hot = v.getUint32(at + 12);
+			const type = v.getUint8(at + 28);
+			const cue: Cue = { start: v.getUint32(at + 32) / 1000, num: hot ? hot - 1 : -1, name: '' };
+			const loopEnd = v.getUint32(at + 36);
+			if (type === 2 && loopEnd !== NONE) cue.end = loopEnd / 1000;
+			cues.push(cue);
+			at += len;
+		}
+	}
+	return lists.flatMap((l) => l.reverse());
+}
+
 /** Replaces an analysis file's cue sections, keeping rekordbox's section order. */
 export function withCues(file: Uint8Array, kind: 'DAT' | 'EXT', cues: Cue[], bpm: number, seek?: Seek): Uint8Array {
 	const { header, sections } = readSections(file);

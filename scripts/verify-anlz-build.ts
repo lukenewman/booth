@@ -3,6 +3,7 @@
 import { readSections, readBeatGrid, readPath } from '../src/lib/server/cdj/anlz';
 import { buildAnalysisFiles } from '../src/lib/server/cdj/anlzBuild';
 import { waveforms } from '../src/lib/server/analysis/waveform';
+import { readDatCues, withCues, type Cue } from '../src/lib/server/cdj/cues';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -34,4 +35,27 @@ assert(pwv3.getUint32(12) === 1 && pwv3.getUint32(16) === w.detail.length && pwv
 // A pulseless track has no beats: the grid section is empty, not missing.
 const none = buildAnalysisFiles({ usbPath: '/Contents/x.mp3', beats: [], waveforms: w, vbr });
 assert(readBeatGrid(none.dat)!.beats.length === 0, 'no beats gives an empty grid');
+
+// The .DAT's own cue lists (pads A–C and memory) read back, for players that write only them.
+const cuesIn: Cue[] = [
+	{ start: 1.5, num: 0, name: 'in', rgb: [255, 0, 0] },
+	{ start: 4, num: 2, name: '' },
+	{ start: 6, num: 4, name: 'drop', rgb: [0, 0, 255] }, // pad E: .EXT only
+	{ start: 8, end: 10, num: -1, name: 'loop' },
+	{ start: 12, num: -1, name: '' },
+];
+const withCuesDat = withCues(dat, 'DAT', cuesIn, 120);
+const fromDat = readDatCues(withCuesDat).map((c) => [c.num, Math.round(c.start * 1000), c.end && Math.round(c.end * 1000)]).sort();
+assert(JSON.stringify(fromDat) === JSON.stringify([[-1, 12000, undefined], [-1, 8000, 10000], [0, 1500, undefined], [2, 4000, undefined]].sort()), 'DAT cues: A–C and memory, loop end kept, pad E absent');
+assert(readDatCues(dat).length === 0, 'empty DAT lists read as no cues');
+
+// The player's grid nudge: the signed low half of PQTZ's second header field.
+const nudged = new Uint8Array(dat);
+const pqtz = readSections(nudged).sections.find((s) => s.tag === 'PQTZ')!;
+const pqtzAt = pqtz.bytes.byteOffset - nudged.byteOffset;
+new DataView(nudged.buffer).setUint32(pqtzAt + 16, 0x0008ff58);
+assert(readBeatGrid(nudged)!.offsetMs === -168, 'nudge −168 ms');
+new DataView(nudged.buffer).setUint32(pqtzAt + 16, 0x0008003c);
+assert(readBeatGrid(nudged)!.offsetMs === 60, 'nudge +60 ms');
+assert(readBeatGrid(dat)!.offsetMs === 0, 'Booth writes no nudge');
 if (failures) process.exit(1);

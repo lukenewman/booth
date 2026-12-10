@@ -125,6 +125,12 @@ export class AnlzSlots {
 
 export interface BeatGrid {
 	beats: { beatInBar: number; tempoCenti: number; timeMs: number }[];
+	/**
+	 * The player's grid nudge in ms, negative meaning earlier: the grid it shows is
+	 * every beat plus this. Stored as the signed low half of PQTZ's second header
+	 * field (high half 0x0008). Set when read; Booth writes 0.
+	 */
+	offsetMs?: number;
 }
 
 export function readBeatGrid(file: Uint8Array): BeatGrid | null {
@@ -137,7 +143,7 @@ export function readBeatGrid(file: Uint8Array): BeatGrid | null {
 		const at = 24 + 8 * k;
 		beats.push({ beatInBar: v.getUint16(at), tempoCenti: v.getUint16(at + 2), timeMs: v.getUint32(at + 4) });
 	}
-	return { beats };
+	return { beats, offsetMs: v.getInt16(18) };
 }
 
 /** A PQTZ section: every beat with its place in the bar, tempo in hundredths of a BPM, and time. */
