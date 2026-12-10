@@ -21,7 +21,8 @@ import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { upsertEnvLine } from '../src/lib/server/settings_file';
 
-const KNOWN = ['audio_file.path', 'match_key.key_value', 'catalog_entry.location', 'source_facets.value'];
+// backup_place is where things lived as of the last cloud backup; the next cloud run rewrites it from the settings anyway.
+const KNOWN = ['audio_file.path', 'match_key.key_value', 'catalog_entry.location', 'source_facets.value', 'backup_place.path'];
 const AUDIO = new Set(['.mp3', '.flac', '.wav', '.aif', '.aiff', '.m4a', '.aac', '.ogg', '.opus', '.alac', '.wma']);
 const DROP = 'Add to Library';
 
@@ -71,15 +72,22 @@ function variants(): Variant[] {
   return out;
 }
 const VARIANTS = variants();
+/** The old folder itself, with no trailing slash (backup_place holds it that way): becomes --to. */
+const BARE = VARIANTS.filter((x) => x.name === 'plain path' || x.name === 'tilde path').map((x) => ({ name: x.name, f: x.f.slice(0, -1), t: x.t.slice(0, -1) }));
 
 type Kind = 'rewrite' | 'left' | 'done' | 'other';
 /** What a stored value is, relative to the move. `left` = Add to Library or dotted entries, never moved. */
 function classify(v: string): { kind: Kind; variant?: string } | null {
+  for (const x of BARE) {
+    if (v === x.f) return { kind: 'rewrite', variant: `${x.name}, the folder itself` };
+    if (v === x.t) return { kind: 'done', variant: `${x.name}, the folder itself` };
+  }
   for (const x of VARIANTS) {
     if (!v.startsWith(x.f)) continue;
     if (v.startsWith(x.t)) return { kind: 'done', variant: x.name };
     const rest = v.slice(x.f.length);
-    if (rest.startsWith(DROP + '/') || rest.startsWith('.')) return { kind: 'left', variant: x.name };
+    const r = x.name === 'JSON string' ? rest.replace(/"$/, '') : rest;
+    if (r === DROP || r.startsWith(DROP + '/') || r.startsWith('.')) return { kind: 'left', variant: x.name };
     return { kind: 'rewrite', variant: x.name };
   }
   // Holds the old prefix somewhere other than the start (ignoring places that are already under --to).
@@ -104,7 +112,7 @@ function textColumns(db: Database): { table: string; column: string }[] {
 
 function survey(db: Database): Cell[] {
   const cells: Cell[] = [];
-  const needles = [...new Set(VARIANTS.map((x) => x.f.replace(/^"/, '')))];
+  const needles = [...new Set([...VARIANTS.map((x) => x.f.replace(/^"/, '')), ...BARE.map((x) => x.f)])];
   for (const { table, column } of textColumns(db)) {
     const col = `${table}.${column}`;
     const cell: Cell = { col, known: KNOWN.includes(col), rewrite: 0, left: 0, done: 0, other: 0, formats: new Map() };
@@ -293,11 +301,14 @@ try {
           `update "${table}" set "${column}" = ?2 || substr("${column}", length(?1) + 1)
            where typeof("${column}")='text' and substr("${column}", 1, length(?1)) = ?1
              and substr("${column}", 1, length(?2)) <> ?2
+             and "${column}" <> substr(?2, 1, length(?2) - 1)
              and substr("${column}", length(?1) + 1, ${DROP.length + 1}) <> ?3
+             and substr("${column}", length(?1) + 1) not in (?4, ?5)
              and substr("${column}", length(?1) + 1, 1) <> '.'`,
-          [x.f, x.t, DROP + '/'],
+          [x.f, x.t, DROP + '/', DROP, DROP + '"'],
         );
       }
+      for (const x of BARE) db.run(`update "${table}" set "${column}" = ?2 where "${column}" = ?1`, [x.f, x.t]);
     }
     inject('rewrite');
   });
