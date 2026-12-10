@@ -9,6 +9,7 @@ import { analysisStatus, kickAnalysisQueue } from '../analysis/queue';
 import { desiredState } from './desired';
 import { syncStick, type SyncProblem, type SyncProgress, type SyncResult } from './engine';
 import { getStick, recordSync } from './sticks';
+import { writeTracksSoon } from '../library/ownedWritesLive';
 
 export type JobProblem = SyncProblem | { kind: 'unplugged' } | { kind: 'error'; message: string };
 export type JobState =
@@ -97,6 +98,7 @@ export function startSync(
 				clearRekordbox: opts.clearRekordbox,
 				signal: job.abort.signal,
 				onProgress: (progress) => (job.state = { state: 'syncing', progress }),
+				onEdited: (ids) => writeTracksSoon(db, ids),
 			});
 			if (!result.ok) return finish({ state: 'problem', problem: existsSync(root) ? result.problem : { kind: 'unplugged' }, at: new Date().toISOString() });
 			recordSync(db, stickId, result);

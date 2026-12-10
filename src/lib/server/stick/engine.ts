@@ -1,6 +1,9 @@
 /**
  * Syncing a stick. In this order, so a stick pulled at any moment still works:
- *  1. checks (rekordbox not running, writable, space, file sizes, takeover);
+ *  1. checks (rekordbox not running, writable, takeover), then the read-back:
+ *     what players changed on a Booth stick comes home as your edits, and
+ *     tracks Booth can't settle yet are held exactly as they are (BOO-212);
+ *     then space and file sizes;
  *  2. copy new and changed audio (each through a .part file);
  *  3. write analysis files where players look for them;
  *  4. rebuild the database with the player's history carried over, written
@@ -24,6 +27,9 @@ import {
 } from '../cdj/pdb';
 import { contentFingerprint, historyEntryRow, readHistory } from '../cdj/pdbRead';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
+import { tracksPlaying } from '../grid/edits';
+import { playerVersion, saveBroughtBack, type BroughtBack } from './bringBack';
+import { readBack, type HoldReason, type ReadBack } from './readback';
 import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
 import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack, type Wrote } from './record';
@@ -63,6 +69,18 @@ export interface SyncResult {
 	playlistKeys: Record<string, string>;
 	/** rekordbox's old tracks removed after a takeover (clearRekordbox). */
 	rekordboxRemoved: number;
+	/** What the read-back brought home from the players, and what it left alone (BOO-212). */
+	fromPlayers: FromPlayers;
+}
+
+type Named = { trackId: string; label: string };
+export interface FromPlayers {
+	cues: Named[];
+	/** Grids nudged on a player (a pin of an un-nudged grid isn't counted). */
+	grids: Named[];
+	notPinned: Named[];
+	held: (Named & { reason: HoldReason })[];
+	unreadable: { label: string; reason: ReadBack['unreadable'][number]['reason'] }[];
 }
 
 export interface SyncOptions {
@@ -73,6 +91,8 @@ export interface SyncOptions {
 	signal?: AbortSignal;
 	rekordboxRunning?: () => boolean;
 	freeBytes?: (root: string) => number;
+	/** Tracks whose managed copies need their tags rewritten after a bring-back. */
+	onEdited?: (trackIds: string[]) => void;
 }
 
 const FAT_MAX = 4 * 1024 ** 3 - 1;
@@ -160,11 +180,21 @@ interface Prepared {
 	fsType: string | null;
 }
 
+/** rekordbox's local analysis is only read when its grid is in use for at least one of these tracks. */
+const rekordboxIndexFor = (db: Database, trackIds: string[]): Map<string, LocalAnalysis[]> =>
+	rekordboxGridTracks(db, [...new Set(trackIds)]).size ? indexLocalAnalysis() : new Map();
+
 /** What should be on the stick and how to get there, without writing anything. */
-function prepare(db: Database, root: string, sel: StickSelection, record: StickRecord | null, freeBytes: (root: string) => number): Prepared {
-	const desired = desiredState(db, sel);
-	// rekordbox's local analysis is only read when its grid is in use for at least one track going out.
-	const rbIndex: Map<string, LocalAnalysis[]> = rekordboxGridTracks(db, [...new Set([...desired.tracks.values()].map((d) => d.trackId))]).size ? indexLocalAnalysis() : new Map();
+function prepare(
+	db: Database,
+	root: string,
+	sel: StickSelection,
+	record: StickRecord | null,
+	freeBytes: (root: string) => number,
+	given: { desired?: DesiredState; rbIndex?: Map<string, LocalAnalysis[]> } = {},
+): Prepared {
+	const desired = given.desired ?? desiredState(db, sel);
+	const rbIndex = given.rbIndex ?? rekordboxIndexFor(db, [...desired.tracks.values()].map((d) => d.trackId));
 	const plan = planSync(record, desired, {
 		analysisKeyFor: (fileId) => {
 			const d = desired.tracks.get(fileId)!;
@@ -186,6 +216,11 @@ function prepare(db: Database, root: string, sel: StickSelection, record: StickR
 	const free = freeBytes(root);
 	return { desired, plan, rbIndex, free, fsType: fsTypeOf(root) };
 }
+
+const trackLabel = (db: Database, trackId: string): string => {
+	const r = db.prepare(`SELECT t.title, a.name AS artist FROM track t JOIN artist a ON a.id = t.artist_id WHERE t.id = ?`).get(trackId) as { title: string; artist: string } | null;
+	return r ? `${r.artist} — ${r.title}` : trackId;
+};
 
 /** True when the stick's database was written by something other than Booth (or the player adding history). */
 export function rewrittenElsewhere(pdbPath: string, record: StickRecord | null): false | 'rekordbox-export' | 'rekordbox-changed' {
@@ -296,7 +331,61 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	// rekordbox's database, read before Booth's replaces it, to find what its export left.
 	const oldPdb = rewritten && opts.clearRekordbox ? readFileSync(pdbPath) : null;
 
-	const { desired, plan, rbIndex, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf);
+	// Read back what the players changed, before anything is written. Not after a takeover: the stick holds rekordbox's data.
+	const desired0 = desiredState(db, sel);
+	const libOf = (fileId: string) => {
+		const d = desired0.tracks.get(fileId);
+		if (d) return d;
+		const trackId = tracksPlaying(db, fileId)[0];
+		const f = db.prepare(`SELECT path FROM audio_file WHERE id = ?`).get(fileId) as { path: string } | null;
+		return trackId && f ? { trackId, path: f.path } : null;
+	};
+	const recordedTrackIds = (record?.tracks ?? []).map((t) => libOf(t.fileId)?.trackId).filter((x): x is string => !!x);
+	const rbIndexAll = rekordboxIndexFor(db, [...[...desired0.tracks.values()].map((d) => d.trackId), ...recordedTrackIds]);
+	const fromPlayers: FromPlayers = { cues: [], grids: [], notPinned: [], held: [], unreadable: [] };
+	let back: ReadBack | null = null;
+	if (record && !rewritten) {
+		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
+		back = readBack(db, root, record, { rbIndex: rbIndexAll, trackOf: (id) => desired0.tracks.get(id) });
+		const keyOf = new Map(record.tracks.map((t) => [t.fileId, t.analysisKey]));
+		const brought: (BroughtBack & { trackId: string })[] = [];
+		for (const t of back.tracks) {
+			if (t.case !== 'player' || t.hold) continue;
+			const lib = libOf(t.fileId);
+			if (lib) brought.push({ ...playerVersion(db, t, lib, keyOf.get(t.fileId) ?? ''), trackId: lib.trackId });
+		}
+		const changed = brought.filter((b) => b.cues || b.grid);
+		const tagged = changed.length ? saveBroughtBack(db, changed) : [];
+		if (tagged.length) opts.onEdited?.(tagged);
+		const named = (trackId: string): Named => ({ trackId, label: trackLabel(db, trackId) });
+		fromPlayers.cues = brought.filter((b) => b.cues).map((b) => named(b.trackId));
+		fromPlayers.grids = brought.filter((b) => b.grid?.kind === 'edited').map((b) => named(b.trackId));
+		fromPlayers.notPinned = brought.filter((b) => b.notPinned).map((b) => named(b.trackId));
+		for (const t of back.tracks) {
+			const lib = t.hold && libOf(t.fileId);
+			if (t.hold && lib) fromPlayers.held.push({ ...named(lib.trackId), reason: t.hold });
+		}
+		fromPlayers.unreadable = back.unreadable.map((u) => {
+			const lib = libOf(u.fileId);
+			return { label: lib ? trackLabel(db, lib.trackId) : (u.usbPath.split('/').pop() ?? u.usbPath), reason: u.reason };
+		});
+	}
+
+	const { desired, plan, rbIndex, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf, { desired: desired0, rbIndex: rbIndexAll });
+	// Held tracks stay exactly as they are on the stick: no copy, no analysis, no removal, the same record entry.
+	const heldIds = new Set((back?.tracks ?? []).filter((t) => t.hold).map((t) => t.fileId));
+	const heldTracks = (record?.tracks ?? []).filter((t) => heldIds.has(t.fileId));
+	plan.copy = plan.copy.filter((p) => !heldIds.has(p.fileId));
+	plan.reanalyse = plan.reanalyse.filter((p) => !heldIds.has(p.fileId));
+	plan.keep = plan.keep.filter((p) => !heldIds.has(p.fileId));
+	plan.remove = plan.remove.filter((t) => !heldIds.has(t.fileId));
+	plan.bytesToCopy = plan.copy.reduce((n, p) => n + p.bytes, 0);
+	plan.bytesFreed = plan.remove.reduce((n, t) => n + t.size, 0);
+	plan.conversions = plan.copy.filter((p) => p.convert).length;
+	// Guarded tracks (a player dropped what it can't show) and unreadable ones are rewritten, so the stick holds Booth's full set again.
+	const rewrite = new Set([...(back?.tracks ?? []).filter((t) => t.guarded && !t.hold).map((t) => t.fileId), ...(back?.unreadable ?? []).map((u) => u.fileId)]);
+	plan.reanalyse.push(...plan.keep.filter((p) => rewrite.has(p.fileId)));
+	plan.keep = plan.keep.filter((p) => !rewrite.has(p.fileId));
 	if (plan.bytesToCopy + MARGIN > free) return { ok: false, problem: { kind: 'no-space', needed: plan.bytesToCopy + MARGIN, free } };
 	if (fsType === 'msdos') {
 		const big = plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`);
@@ -337,7 +426,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const usedStems = new Map<string, Set<string>>();
 	const slotOf = new Map<string, { folder: string; stem: string }>();
 	for (const t of record?.tracks ?? []) {
-		if (!desired.tracks.has(t.fileId)) continue;
+		if (!desired.tracks.has(t.fileId) && !heldIds.has(t.fileId)) continue;
 		slotOf.set(t.fileId, t.anlz);
 		usedStems.set(t.anlz.folder, (usedStems.get(t.anlz.folder) ?? new Set()).add(t.anlz.stem));
 	}
@@ -450,6 +539,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 			...wroteFor(p),
 		});
 	}
+	onStick.push(...heldTracks);
 	const stickIdOfFile = new Map(onStick.map((t) => [t.fileId, t.stickTrackId]));
 
 	// 4. Database.
@@ -461,7 +551,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		if (!v) m.set(k, (v = m.size + 1));
 		return v;
 	};
-	const rows: TrackRow[] = onStick.map((t) => {
+	// A held track leaving the selection stays on the stick, out of the player's database until it's settled.
+	const rows: TrackRow[] = onStick.filter((t) => desired.tracks.has(t.fileId)).map((t) => {
 		const d = desired.tracks.get(t.fileId)!;
 		const artistId = idFor(artists, d.artist);
 		return {
@@ -563,5 +654,6 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		failed,
 		playlistKeys: desired.playlistKeys,
 		rekordboxRemoved,
+		fromPlayers,
 	};
 }

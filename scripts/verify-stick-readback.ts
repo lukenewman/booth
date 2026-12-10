@@ -321,6 +321,9 @@ assert(caseOf(rb2, 'f-two') === 'booth', 'your new cue set alone → booth');
 assert(caseOf(rb2, 'f-one') === 'both', 'player and you → both');
 
 // nudge only (after a sync puts both sides level again)
+// A track changed on both sides is now held by the sync (BOO-212): undo the player's cue so Booth's version goes out.
+rewriteCues('f-one', (c) => c.filter((x) => !(x.num === 1 && x.start === 3)));
+assert(caseOf(readBack(db, stick, readRecord(stick)!), 'f-one') === 'booth', "with the player's cue undone, only Booth changed");
 assert((await syncStick(db, stick, sel, quiet)).ok, 'sync levels both tracks');
 assert(readBack(db, stick, readRecord(stick)!).tracks.every((t) => t.case === 'same'), 'after the sync both read same');
 const twoT = trackOf('f-two');

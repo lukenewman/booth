@@ -130,5 +130,158 @@ const deck = deckTrack(db, trackId)!;
 assert(deck.cueSource === 'player', `the deck says set on a player (${deck.cueSource})`);
 assert(deck.grid?.source === 'edit' && deck.prep?.ready === true, 'the track reads as ready (pinned grid plus cues)');
 
+// --- Inside the sync: a scratch stick (needs ffmpeg). Track one in one playlist, two in another; three joins later.
+const { addTrack, createPlaylist, removeTrack } = await import('../src/lib/server/library/playlists');
+const { syncStick } = await import('../src/lib/server/stick/engine');
+const { readRecord } = await import('../src/lib/server/stick/record');
+const { readBack } = await import('../src/lib/server/stick/readback');
+const { readStickTrack } = await import('../src/lib/server/stick/stickAnalysis');
+const { readCues, withCues } = await import('../src/lib/server/cdj/cues');
+const { readSections } = await import('../src/lib/server/cdj/anlz');
+const { readTrackFiles } = await import('../src/lib/server/cdj/pdbRead');
+const { buildDatabase, Table } = await import('../src/lib/server/cdj/pdb');
+const { existsSync, readFileSync } = await import('node:fs');
+type Cue = import('../src/lib/server/cdj/cues').Cue;
+
+const edb = new Database(':memory:');
+edb.exec('PRAGMA foreign_keys = ON');
+runMigrations(edb);
+const elib = join(dir, 'elib');
+mkdirSync(elib);
+const names = ['one', 'two', 'three'];
+for (const [i, k] of names.entries()) {
+	Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `sine=frequency=${300 + i * 100}:duration=8`, '-metadata', `title=${k}`, '-c:a', 'libmp3lame', '-b:a', '128k', join(elib, `${k}.mp3`)]);
+}
+collate(edb, 'local', {
+	releases: [{ externalId: 'alb', title: 'Tones', artist: 'Synth', year: 2024 }],
+	tracks: names.map((k, i) => ({ externalId: `e-${k}`, title: k, artist: 'Synth', album: 'Tones', position: String(i + 1), filePath: join(elib, `${k}.mp3`), releaseExternalId: 'alb', durationMs: 8000 })),
+});
+for (const k of names) {
+	edb.prepare(`INSERT OR IGNORE INTO audio_file (id, path) VALUES (?, ?)`).run(`e-${k}`, join(elib, `${k}.mp3`));
+	writeFileSync(waveformPath(`e-${k}`) + '.tmp', encodeWaveforms(ew));
+	saveAnalysis(edb, `e-${k}`, { size: 1, mtimeMs: 1 }, { status: 'ok', durationMs: 8000, grid: { periodMs: 500, offsetMs: 250, barPhase: 0, shiftMs: 0 }, bpm: 120, waveforms: ew }, waveformPath(`e-${k}`) + '.tmp');
+}
+const tid = Object.fromEntries((edb.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+const p1 = createPlaylist(edb, 'One');
+const p2 = createPlaylist(edb, 'Two');
+addTrack(edb, p1.id, tid.one);
+addTrack(edb, p2.id, tid.two);
+const sel = { folderIds: [], playlistIds: [p1.id, p2.id] };
+const stick = join(dir, 'stick');
+mkdirSync(stick, { recursive: true });
+const ef = (k: string) => ({ id: `e-${k}`, fingerprint: null });
+const edited: string[][] = [];
+const opts = { rekordboxRunning: () => false, freeBytes: () => 1e12, onEdited: (ids: string[]) => edited.push(ids) };
+const sync = async (extra: Record<string, unknown> = {}) => {
+	const r = await syncStick(edb, stick, sel, { ...opts, ...extra });
+	if (!r.ok) throw new Error(JSON.stringify(r));
+	return r;
+};
+const rec = (fileId: string) => readRecord(stick)!.tracks.find((t) => t.fileId === fileId)!;
+const anlzPath = (fileId: string, ext: string) => join(stick, rec(fileId).anlz.folder, `${rec(fileId).anlz.stem}.${ext}`);
+const filesOf = (fileId: string) => ({ dat: readFileSync(anlzPath(fileId, 'DAT')), ext: readFileSync(anlzPath(fileId, 'EXT')) });
+const putFiles = (fileId: string, f: { dat: Uint8Array; ext: Uint8Array }) => (writeFileSync(anlzPath(fileId, 'DAT'), f.dat), writeFileSync(anlzPath(fileId, 'EXT'), f.ext));
+const playerCues = (fileId: string, change: (c: Cue[]) => Cue[]) => {
+	const f = filesOf(fileId);
+	const cues = change(readCues(f.ext));
+	putFiles(fileId, { dat: withCues(f.dat, 'DAT', cues, 120), ext: withCues(f.ext, 'EXT', cues, 120) });
+};
+const playerNudge = (fileId: string) => {
+	const f = filesOf(fileId);
+	const dat = new Uint8Array(f.dat);
+	const q = readSections(dat).sections.find((x) => x.tag === 'PQTZ')!;
+	new DataView(dat.buffer).setUint32(q.bytes.byteOffset - dat.byteOffset + 16, 0x0008ff58);
+	putFiles(fileId, { dat, ext: f.ext });
+};
+const readNow = (fileId: string) => readBack(edb, stick, readRecord(stick)!).tracks.find((t) => t.fileId === fileId);
+const empty = (r: Awaited<ReturnType<typeof sync>>) => Object.values(r.fromPlayers).every((v) => v.length === 0);
+
+const first = await sync();
+assert(first.copied === 2 && empty(first), 'first sync: nothing from the players');
+await sync();
+
+// player cues come home
+const keyBefore = rec('e-one').analysisKey;
+playerCues('e-one', (c) => [...c, { start: 3, num: 1, name: '' }]);
+const s1 = await sync();
+const oneSet = boothCueRowsFor(edb, [ef('one')]).get('e-one');
+assert(oneSet?.origin === 'player' && oneSet.cues.some((c) => c.num === 1 && c.ms === 3000), `player cues come home as yours (${JSON.stringify(oneSet)})`);
+assert(gridEditFor(edb, ef('one'))?.kind === 'confirmed', 'and the grid is pinned');
+assert(s1.fromPlayers.cues.length === 1 && s1.fromPlayers.cues[0].trackId === tid.one && s1.fromPlayers.cues[0].label === 'Synth — one', `the summary names it (${JSON.stringify(s1.fromPlayers)})`);
+assert(s1.fromPlayers.grids.length === 0, 'a pin without a nudge is not counted as a grid from the players');
+assert(rec('e-one').analysisKey !== keyBefore, 'its stick files were rewritten in Booth\'s form');
+const settledOne = readNow('e-one');
+assert(settledOne?.case === 'same' && settledOne.wrote?.mine.cues !== null, `reading the stick back now: same, with your cues fingerprinted (${settledOne?.case})`);
+assert(JSON.stringify(edited) === JSON.stringify([[tid.one]]), `tags: onEdited called once with the track (${JSON.stringify(edited)})`);
+
+// nudge comes home
+playerNudge('e-two');
+const firstBeatBefore = readStickTrack(stick, rec('e-two').anlz);
+const s2 = await sync();
+assert(gridEditFor(edb, ef('two'))?.kind === 'edited' && s2.fromPlayers.grids.some((g) => g.trackId === tid.two), 'a nudge comes home as an edited grid, named in the summary');
+const twoAfter = readStickTrack(stick, rec('e-two').anlz);
+assert(
+	twoAfter.ok && firstBeatBefore.ok && twoAfter.analysis.grid?.offsetMs === 0 && Math.abs(twoAfter.analysis.grid.firstBeatMs - (firstBeatBefore.analysis.grid!.firstBeatMs - 168)) <= 1,
+	`rewritten with the beats moved and the nudge back at 0 (${JSON.stringify(twoAfter.ok && twoAfter.analysis.grid)})`,
+);
+
+// both is held
+playerCues('e-two', (c) => [...c, { start: 5, num: 2, name: '' }]);
+saveBoothCues(edb, ef('two'), [{ ms: 6000, num: 0, name: '', rgb: null }]);
+const twoBytes = filesOf('e-two');
+const twoRec = JSON.stringify(rec('e-two'));
+const s3 = await sync();
+assert(boothCueRowsFor(edb, [ef('two')]).get('e-two')?.origin === 'mine', 'both: your cue set stays yours');
+const twoBytesAfter = filesOf('e-two');
+assert(Buffer.compare(twoBytes.dat, twoBytesAfter.dat) === 0 && Buffer.compare(twoBytes.ext, twoBytesAfter.ext) === 0, "both: the stick's files are untouched");
+assert(JSON.stringify(rec('e-two')) === twoRec, 'both: the record entry is carried over as it was');
+assert(s3.fromPlayers.held.some((h) => h.trackId === tid.two && h.reason === 'both'), 'both: named as held');
+
+// held while leaving the selection (Review Focus 4)
+const twoUsb = rec('e-two').usbPath;
+const s4 = await syncStick(edb, stick, { folderIds: [], playlistIds: [p1.id] }, opts);
+assert(s4.ok && existsSync(join(stick, twoUsb)) && existsSync(anlzPath('e-two', 'DAT')), 'a held track leaving the selection stays on the stick');
+assert(JSON.stringify(rec('e-two')) === twoRec, 'and in the record, as it was');
+assert(!readTrackFiles(readFileSync(join(stick, 'PIONEER/rekordbox/export.pdb'))).some((t) => t.filePath === twoUsb), "and out of the player's database");
+assert(readNow('e-two')?.case === 'both', 'the next read-back still finds it both');
+// put it level again: Booth's version wins for now
+saveBoothCues(edb, ef('two'), [{ ms: 6000, num: 0, name: '', rgb: null }]);
+putFiles('e-two', twoBytes);
+playerCues('e-two', (c) => c.filter((x) => x.start !== 5));
+
+// stopped after the save (Review Focus 1)
+playerCues('e-one', (c) => [...c, { start: 4, num: 2, name: '' }]);
+addTrack(edb, p1.id, tid.three);
+const ac = new AbortController();
+const stopped = await syncStick(edb, stick, sel, { ...opts, signal: ac.signal, onProgress: (p) => p.phase === 'copying' && ac.abort() });
+assert(!stopped.ok && stopped.problem.kind === 'cancelled', 'sync stopped while copying');
+assert(!!boothCueRowsFor(edb, [ef('one')]).get('e-one')?.cues.some((c) => c.num === 2 && c.ms === 4000), 'the player version was already saved');
+const s5 = await sync();
+assert(s5.fromPlayers.held.length === 0, `the next sync reads it as settled and holds nothing (${JSON.stringify(s5.fromPlayers.held)})`);
+assert(readNow('e-one')?.case === 'same', 'and writes it back');
+
+// guard forces a rewrite (Review Focus 5)
+saveBoothCues(edb, ef('three'), [{ ms: 1000, num: 0, name: 'a', rgb: [230, 40, 40] }, { ms: 5000, num: 4, name: 'drop', rgb: null }]);
+await sync();
+const threeSet = JSON.stringify(boothCueRowsFor(edb, [ef('three')]).get('e-three'));
+playerCues('e-three', (c) => c.filter((x) => x.num !== 4));
+const s6 = await sync();
+assert(JSON.stringify(boothCueRowsFor(edb, [ef('three')]).get('e-three')) === threeSet && empty(s6), 'guard: nothing saved to the library');
+assert(readCues(filesOf('e-three').ext).some((c) => c.num === 4 && c.name === 'drop'), 'guard: the files are rewritten and hold pad E again');
+
+// unreadable named, not held
+rmSync(anlzPath('e-three', 'EXT'));
+const s7 = await sync();
+assert(s7.fromPlayers.unreadable.some((u) => u.label === 'Synth — three' && u.reason === 'no-ext') && s7.fromPlayers.held.length === 0, `unreadable: named, not held (${JSON.stringify(s7.fromPlayers)})`);
+assert(existsSync(anlzPath('e-three', 'EXT')), 'unreadable: the sync writes it fresh');
+
+// takeover: no read-back
+playerCues('e-one', (c) => [...c, { start: 6, num: 3, name: '' }]);
+const oneBefore = JSON.stringify(boothCueRowsFor(edb, [ef('one')]).get('e-one'));
+writeFileSync(join(stick, 'PIONEER/rekordbox/export.pdb'), buildDatabase(Object.values(Table).map((type) => ({ type, rows: [] }))));
+const s8 = await sync({ confirmTakeover: true });
+assert(empty(s8) && JSON.stringify(boothCueRowsFor(edb, [ef('one')]).get('e-one')) === oneBefore, 'takeover: no read-back, nothing saved');
+assert(edited.length === 3, `onEdited called once per sync that brought something back (${edited.length})`);
+
 rmSync(dir, { recursive: true, force: true });
 if (failures) process.exit(1);
