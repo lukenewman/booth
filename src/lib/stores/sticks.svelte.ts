@@ -8,7 +8,7 @@ export interface StickVolume { mountPoint: string; name: string; uuid: string; f
 export type StickJob =
   | { state: 'analysing'; waiting: number }
   | { state: 'syncing'; progress: { phase: string; done: number; total: number; current?: string; bytesDone?: number; bytesTotal?: number } }
-  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; rekordboxRemoved?: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[] }; at: string }
+  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; rekordboxRemoved?: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[]; fromPlayers?: FromPlayers }; at: string }
   | { state: 'problem'; problem: { kind: string; reason?: string; needed?: number; free?: number; files?: string[]; message?: string; copied?: number }; at: string };
 export interface StickSummary { id: string; name: string; mounted: StickVolume | null; behind: number; lastSyncedAt: string | null; job: StickJob | null }
 
@@ -53,3 +53,13 @@ class SticksStore {
 export const sticks = new SticksStore();
 
 export const isRunning = (j: StickJob | null) => j?.state === 'analysing' || j?.state === 'syncing';
+
+type Named = { trackId: string; label: string };
+/** What a sync brought home from the players (BOO-212). Absent in results from before it. */
+export interface FromPlayers {
+  cues: Named[];
+  grids: Named[];
+  notPinned: Named[];
+  held: (Named & { reason: 'both' | 'unknown' | 'lists-changed' | 'variable-nudge' })[];
+  unreadable: { label: string; reason: string }[];
+}

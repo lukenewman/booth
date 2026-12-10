@@ -7,8 +7,9 @@
   import { untrack } from 'svelte';
   import type { NavValue } from '$lib/stores/explorerState.svelte';
   import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
-  import { sticks, isRunning, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
+  import { sticks, isRunning, type FromPlayers, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { deck } from '$lib/stores/deck.svelte';
   import type { PlaylistTrack } from '$lib/stores/playlists.svelte';
   import type { Prep } from '$lib/deck/prep';
   import { livePrep } from '$lib/deck/livePrep.svelte';
@@ -53,6 +54,15 @@
   let ejecting = $state(false);
   let setupName = $state('');
   let setupError = $state('');
+
+  /** Brought-back tracks, each opening in the deck. */
+  function openInDeck(t: { trackId: string; label: string }, all: { trackId: string; label: string }[]) {
+    const [artist, ...rest] = t.label.split(' — ');
+    player.playFrom({ kind: 'playlist', playlistId: `stick:${page!.stick.id}`, ids: all.map((x) => x.trackId) }, t.trackId, { trackId: t.trackId, title: rest.join(' — ') || t.label, artist: rest.length ? artist : '' });
+    if (!deck.open) deck.toggle();
+  }
+  const anyFromPlayers = (f: FromPlayers | undefined): f is FromPlayers => !!f && Object.values(f).some((v) => v.length > 0);
+  const heldBy = (f: FromPlayers, reason: FromPlayers['held'][number]['reason']) => f.held.filter((h) => h.reason === reason);
 
   async function load(id: string) {
     const r = await fetch(`/api/sticks/${id}`);
@@ -321,6 +331,21 @@
         {#if job?.state === 'done' && !ejectNote}
           {@const r = job.result}
           <p class="ok">Synced: {n(r.copied, 'track')} copied{#if r.removed}, {r.removed} removed{/if}{#if r.reanalysed}, {r.reanalysed} with new analysis{/if}{#if r.conversions}, {r.conversions} converted{/if}{#if r.rekordboxRemoved}, {plural(r.rekordboxRemoved, 'old rekordbox track')} removed{/if}.{#if r.failed.length} {plural(r.failed.length, 'track')} couldn’t go: {r.failed.map((f) => f.label).join(', ')}.{/if}</p>
+          {#if anyFromPlayers(r.fromPlayers)}
+            {@const f = r.fromPlayers}
+            {@const back = [...f.cues, ...f.grids.filter((g) => !f.cues.some((c) => c.trackId === g.trackId))]}
+            {#if back.length}
+              <p class="from-players">From the players: cues on {n(f.cues.length, 'track')}, grid on {f.grids.length}.
+                {#each back as t, i (t.trackId)}{#if i}, {/if}<button type="button" class="button link" onclick={() => openInDeck(t, back)}>{t.label}</button>{/each}
+              </p>
+            {/if}
+            {#if heldBy(f, 'both').length}<p class="muted">Changed on the player and in Booth since the last sync: {n(heldBy(f, 'both').length, 'track')}, left as they are on the stick for now.</p>{/if}
+            {#if heldBy(f, 'unknown').length}<p class="muted">Booth can’t tell which side changed: {n(heldBy(f, 'unknown').length, 'track')}, left as they are.</p>{/if}
+            {#if heldBy(f, 'lists-changed').length}<p class="muted">A player saved something Booth can’t read yet on {n(heldBy(f, 'lists-changed').length, 'track')}, left as they are.</p>{/if}
+            {#if heldBy(f, 'variable-nudge').length}<p class="muted">Grid nudged on a variable-tempo grid: {n(heldBy(f, 'variable-nudge').length, 'track')}, left as they are on the stick for now.</p>{/if}
+            {#if f.notPinned.length}<p class="muted">Grid not pinned (variable tempo): {n(f.notPinned.length, 'track')}.</p>{/if}
+            {#if f.unreadable.length}<p class="muted">Couldn’t read from the stick: {n(f.unreadable.length, 'track')} ({f.unreadable.map((u) => u.label).join(', ')}).</p>{/if}
+          {/if}
         {:else if job?.state === 'problem' && job.problem.kind !== 'takeover-needed'}
           <p class="problem">{problemText(job)}</p>
         {/if}
@@ -423,6 +448,7 @@
   .muted { color: var(--text-subtle); }
   .warn { color: var(--warning, #d29922); }
   .ok { color: var(--success, #3fb950); }
+  .from-players .button.link { padding: 0; }
   .problem { color: var(--danger); }
   .space { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--bg-input); border: 1px solid var(--border); margin: 6px 0 4px; }
   .space .booth, .sw.booth { background: var(--accent); }

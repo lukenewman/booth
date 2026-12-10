@@ -67,6 +67,7 @@ for (const t of rb.tracks) counts[t.case] = (counts[t.case] ?? 0) + 1;
 console.log(`${record.tracks.length} tracks on the record, ${rb.tracks.length} read${baseline ? ` (${fromBaseline} fingerprinted from the baseline)` : ''}`);
 for (const c of ['same', 'booth', 'player', 'both', 'unknown']) console.log(`  ${c}: ${counts[c] ?? 0}`);
 console.log(`  unreadable: ${rb.unreadable.length}`);
+console.log(`  held: ${rb.tracks.filter((t) => t.hold).length}, guarded: ${rb.tracks.filter((t) => t.guarded).length}`);
 
 const changed = rb.tracks.filter((t) => t.case !== 'same');
 if (changed.length) console.log('\nChanged:');
@@ -75,6 +76,8 @@ for (const t of changed) {
 	if (t.wrote) bits.push(`cues ${t.wrote.cues.length} → ${t.stick.cues.length}`);
 	if (t.wrote && t.stick.grid?.offsetMs) bits.push(`nudge ${t.stick.grid.offsetMs} ms`);
 	if (t.listsChanged) bits.push('listsChanged');
+	if (t.guarded) bits.push('guarded');
+	if (t.hold) bits.push(`held: ${t.hold}`);
 	console.log(`  ${t.usbPath}: ${bits.join(', ')}`);
 }
 // A player that updated only one file's lists would read as unchanged: name those wherever they are.
