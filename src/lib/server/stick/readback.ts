@@ -11,7 +11,7 @@ import { tracksPlaying } from '../grid/edits';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { rewrittenElsewhere } from './engine';
 import type { StickRecord, Wrote } from './record';
-import { readStickTrack, sameAnalysis, type StickAnalysis } from './stickAnalysis';
+import { readStickTrack, sameAnalysis, samePlayerView, type StickAnalysis, type StickCue } from './stickAnalysis';
 import { analysisKeyFor, type AnalysisTarget } from './trackFiles';
 import { wroteNow, yourEdits } from './wrote';
 
@@ -31,7 +31,14 @@ export interface ReadBackTrack {
 	wrote: Wrote | null;
 	/** The stick's two cue lists disagree and Booth's didn't: a player that wrote only one of them. */
 	listsChanged: boolean;
+	/** Pads, colours or names Booth wrote and the player dropped were put back into `stick`. */
+	guarded: boolean;
+	/** Leave this track exactly as it is on the stick this sync. */
+	hold: HoldReason | null;
 }
+
+/** both / unknown: the choose screen's (step 3). lists-changed: a player saved something Booth can't follow yet. variable-nudge: Booth can't write a nudge onto rekordbox's variable-tempo grid yet. */
+export type HoldReason = 'both' | 'unknown' | 'lists-changed' | 'variable-nudge';
 
 /** The library track behind a stick file, as the sync's selection knows it. */
 export type TrackOf = (fileId: string) => { trackId: string; path: string; durationMs: number | null } | undefined;
@@ -77,39 +84,95 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 			out.unreadable.push({ fileId: t.fileId, usbPath: t.usbPath, reason: 'not-in-library' });
 			continue;
 		}
-		const stick = read.analysis;
 		const target = (analysisKey: string): AnalysisTarget => ({ fileId: t.fileId, usbPath: t.usbPath, analysisKey, desired: lib });
 		const mine = yourEdits(db, t.fileId);
-		const push = (c: ReadBackCase, wrote: Wrote | null) =>
-			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged: stick.listsDisagree && !wrote?.listsDisagree });
-		const classify = (wrote: Wrote, boothChanged: boolean) => {
-			const playerChanged = !sameAnalysis(stick, wrote);
-			push(playerChanged ? (boothChanged ? 'both' : 'player') : boothChanged ? 'booth' : 'same', wrote);
+		let stick = read.analysis;
+		let guarded = false;
+		/** Measure against `wrote`: first put back what the player can't show and dropped. */
+		const against = (wrote: Wrote) => ({ stick, guarded } = guard(read.analysis, wrote));
+		const push = (c: ReadBackCase, wrote: Wrote | null) => {
+			const listsChanged = stick.listsDisagree && !wrote?.listsDisagree;
+			const hold: HoldReason | null =
+				c === 'both' || c === 'unknown'
+					? c
+					: listsChanged
+						? 'lists-changed'
+						: c === 'player' && stick.grid?.variable && stick.grid.offsetMs !== 0
+							? 'variable-nudge'
+							: null;
+			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged, guarded, hold });
 		};
+		const nowKey = () => analysisKeyFor(db, t.fileId, lib.trackId, lib.path, lib.durationMs, index());
 
 		if (t.wrote) {
+			against(t.wrote);
 			// Your edits changed, and so did what Booth would write: a set re-saved as yours with the same cues (an undo, a restore) changes neither.
 			const editsMoved = mine.cues !== t.wrote.mine.cues || mine.grid !== t.wrote.mine.grid;
-			classify(t.wrote, editsMoved && analysisKeyFor(db, t.fileId, lib.trackId, lib.path, lib.durationMs, index()) !== t.analysisKey);
+			const key = editsMoved ? nowKey() : t.analysisKey;
+			const boothChanged = key !== t.analysisKey;
+			const playerChanged = !sameAnalysis(stick, t.wrote);
+			if (playerChanged && boothChanged) {
+				// Both moved, but Booth may already hold what the player shows (a sync stopped after saving the player's version): settled.
+				let now: Wrote | null = null;
+				try {
+					now = wroteNow(db, root, target(key), index());
+				} catch {
+					// Can't build it: leave it on hold.
+				}
+				push(now && samePlayerView(stick, now) ? 'booth' : 'both', t.wrote);
+			} else push(playerChanged ? 'player' : boothChanged ? 'booth' : 'same', t.wrote);
 			continue;
 		}
 		// A record from before the fingerprint: work it out where the key still matches.
-		let nowKey: string;
+		let key: string;
 		let now: Wrote | null;
 		try {
-			nowKey = analysisKeyFor(db, t.fileId, lib.trackId, lib.path, lib.durationMs, index());
-			now = wroteNow(db, root, target(nowKey), index());
+			key = nowKey();
+			now = wroteNow(db, root, target(key), index());
 		} catch {
-			// Booth can't build the track's files now (its stick audio or rekordbox's files are gone): it can't tell.
-			nowKey = '';
+			// Booth can't build the track's files now (rekordbox's files are gone, say): it can't tell.
+			key = '';
 			now = null;
 		}
 		if (!now) {
 			push('unknown', null);
 			continue;
 		}
-		if (nowKey === t.analysisKey) classify(now, false);
-		else push(sameAnalysis(stick, now) ? 'booth' : 'unknown', now);
+		against(now);
+		const playerChanged = !sameAnalysis(stick, now);
+		if (key === t.analysisKey) push(playerChanged ? 'player' : 'same', now);
+		else push(playerChanged ? 'unknown' : 'booth', now);
 	}
 	return out;
+}
+
+const cueOrder = (a: StickCue, b: StickCue) =>
+	a.num - b.num || a.ms - b.ms || (a.endMs ?? -1) - (b.endMs ?? -1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.colour ?? -1) - (b.colour ?? -1);
+
+/**
+ * What a player can't show and so can't have deleted, put back from what Booth wrote:
+ * pads D–H on an empty pad, and the colour and name of a hot cue left where it was.
+ * This assumes a player never deletes what it doesn't show. On a newer player that
+ * shows pad E, deleting it would get it back: the safe side until BOO-289 says what
+ * the XDJ-700 does when it rewrites a track's lists.
+ */
+function guard(stick: StickAnalysis, wrote: Wrote): { stick: StickAnalysis; guarded: boolean } {
+	let guarded = false;
+	const cues = stick.cues.map((c) => {
+		if (c.num < 0) return c;
+		const w = wrote.cues.find((x) => x.num === c.num && x.ms === c.ms && x.endMs === c.endMs);
+		if (!w) return c;
+		const colour = !c.colour && w.colour ? w.colour : c.colour;
+		const name = c.name === '' && w.name !== '' ? w.name : c.name;
+		if (colour === c.colour && name === c.name) return c;
+		guarded = true;
+		return { ...c, colour, name };
+	});
+	for (const w of wrote.cues) {
+		if (w.num >= 3 && !cues.some((c) => c.num === w.num)) {
+			cues.push(w);
+			guarded = true;
+		}
+	}
+	return guarded ? { stick: { ...stick, cues: cues.sort(cueOrder) }, guarded } : { stick, guarded };
 }

@@ -11,7 +11,7 @@ import { readSections } from '../src/lib/server/cdj/anlz';
 import { buildAnalysisFiles } from '../src/lib/server/cdj/anlzBuild';
 import { withCues, type Cue } from '../src/lib/server/cdj/cues';
 import { waveforms } from '../src/lib/server/analysis/waveform';
-import { readStickAnalysis, readStickTrack, sameAnalysis } from '../src/lib/server/stick/stickAnalysis';
+import { readStickAnalysis, readStickTrack, sameAnalysis, samePlayerView } from '../src/lib/server/stick/stickAnalysis';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -62,6 +62,15 @@ const pqtz = readSections(nudgedDat).sections.find((s) => s.tag === 'PQTZ')!;
 new DataView(nudgedDat.buffer).setUint32(pqtz.bytes.byteOffset - nudgedDat.byteOffset + 16, 0x0008ff58);
 const nudged = readStickAnalysis({ dat: nudgedDat, ext: files.ext });
 assert(nudged.grid?.offsetMs === -168 && !sameAnalysis(a, nudged), 'a nudge changes the grid');
+
+// the grid as the player shows it
+const g = (firstBeatMs: number, offsetMs: number, firstBeatInBar = 1) => ({ cues: [], grid: { tempoCenti: 12000, firstBeatMs, firstBeatInBar, offsetMs, variable: false } });
+assert(samePlayerView(g(250, -168), g(82, 0)), 'samePlayerView: first beat 250 nudged −168 shows as 82');
+assert(samePlayerView(g(50, -168), g(382, 0, 2)), 'samePlayerView: a nudge before zero comes round one period, one beat on in the bar');
+assert(!samePlayerView(g(50, -168), g(382, 0, 1)), 'samePlayerView: the bar position counts');
+assert(samePlayerView(g(250, 0), g(251, 0)) && !samePlayerView(g(250, 0), g(252, 0)), 'samePlayerView: 1 ms apart matches, 2 ms does not');
+assert(samePlayerView(g(0.4, 0), g(499.8, 0, 2)), 'samePlayerView: within 1 ms across the period boundary');
+assert(!samePlayerView(a, { ...a, cues: a.cues.slice(1) }), 'samePlayerView: cues count');
 
 // variable tempo
 const varBeats = beats.map((b, k) => (k < 16 ? b : { ...b, tempoCenti: 12400 }));
@@ -143,7 +152,7 @@ const { encodeWaveforms } = await import('../src/lib/server/analysis/waveform');
 const { syncStick } = await import('../src/lib/server/stick/engine');
 const { readRecord, writeRecord } = await import('../src/lib/server/stick/record');
 const { analysisFiles } = await import('../src/lib/server/stick/trackFiles');
-const { saveBoothCues } = await import('../src/lib/server/grid/cues');
+const { saveBoothCues, boothCueRowsFor } = await import('../src/lib/server/grid/cues');
 const { saveGridEdit } = await import('../src/lib/server/grid/edits');
 
 const quiet = { rekordboxRunning: () => false, freeBytes: () => 1e12 };
@@ -382,6 +391,64 @@ const rbT = readBack(db, stick, withGone, { trackOf: (id) => (id === 'f-gone' ? 
 assert(rbT.tracks.some((t) => t.fileId === 'f-gone') && !rbT.unreadable.some((u) => u.fileId === 'f-gone'), 'trackOf answers for a file the library lookup misses');
 assert(caseOf(rbT, 'f-one') === 'same' && caseOf(rbT, 'f-two') === 'player', 'tracks trackOf leaves out are still looked up');
 
+// --- The guard for what a player can't show (Review Focus 5). Booth's version: pad A named and coloured, pad E, a memory cue.
+const boothSet: Cue[] = [
+	{ start: 1, num: 0, name: 'a', rgb: [230, 40, 40] },
+	{ start: 5, num: 4, name: 'drop', rgb: [48, 90, 255] },
+	{ start: 6, num: -1, name: '' },
+];
+const withSet = (cues: Cue[]) => ({ dat: withCues(oneSaved.dat, 'DAT', cues, 120), ext: withCues(oneSaved.ext, 'EXT', cues, 120) });
+const recFull = readRecord(stick)!;
+const oneRec = recFull.tracks.find((t) => t.fileId === 'f-one')!;
+oneRec.wrote = { ...readStickAnalysis(withSet(boothSet)), mine: oneRec.wrote!.mine };
+delete (oneRec.wrote as { listsDisagree?: boolean }).listsDisagree;
+const oneAfter = (cues: Cue[]) => {
+	writeStick(oneT0, withSet(cues));
+	return readBack(db, stick, recFull).tracks.find((t) => t.fileId === 'f-one')!;
+};
+const padEOf = (t: { stick: { cues: { num: number; ms: number; name: string }[] } }) => t.stick.cues.find((c) => c.num === 4);
+const dropE = oneAfter(boothSet.filter((c) => c.num !== 4));
+assert(dropE.case === 'same' && dropE.guarded && padEOf(dropE)?.name === 'drop' && padEOf(dropE)?.ms === 5000, `guard: dropped pad E is put back, and the track reads same (${dropE.case})`);
+assert(oneAfter(boothSet).guarded === false, "guard: doesn't fire when nothing was dropped");
+const noColour = oneAfter([{ start: 1, num: 0, name: '' }, ...boothSet.slice(1)]);
+const padA = noColour.stick.cues.find((c) => c.num === 0);
+assert(noColour.case === 'same' && noColour.guarded && padA?.name === 'a' && padA.colour === 0x2a, `guard: colour and name put back (${JSON.stringify(padA)})`);
+const moved = oneAfter([{ ...boothSet[0], start: 2 }, boothSet[2]]);
+assert(moved.case === 'player' && moved.stick.cues.find((c) => c.num === 0)?.ms === 2000 && padEOf(moved)?.ms === 5000, "guard doesn't undo a real change: moved pad A stays, pad E comes from Booth");
+const newE = oneAfter([...boothSet.filter((c) => c.num !== 4), { start: 7, num: 4, name: '' }]);
+assert(newE.case === 'player' && padEOf(newE)?.ms === 7000 && newE.stick.cues.filter((c) => c.num === 4).length === 1, "guard doesn't fill an occupied pad");
+writeStick(oneT0, oneSaved);
+
+// --- Settled after a stopped sync (Review Focus 1, read-back half): the library already holds the player's version.
+const oneLib = boothCueRowsFor(db, [fileOne]).get('f-one')!.cues;
+const extraCue: Cue = { start: 3, num: 1, name: '' };
+rewriteCues('f-one', (c) => [...c, extraCue]);
+assert(caseOf(readBack(db, stick, readRecord(stick)!), 'f-one') === 'player', 'set up: a cue added on the player');
+saveBoothCues(db, fileOne, [...oneLib, { ms: 3000, num: 1, name: '', rgb: null }], 'player');
+const settled = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-one')!;
+assert(settled.case === 'booth' && settled.hold === null, `the player's version saved as yours → booth, not held (${settled.case}, ${settled.hold})`);
+
+// --- What to hold.
+saveBoothCues(db, fileOne, [{ ms: 7000, num: 2, name: '', rgb: null }]);
+const both = readBack(db, stick, readRecord(stick)!);
+assert(both.tracks.find((t) => t.fileId === 'f-one')?.hold === 'both', 'both → held');
+assert(both.tracks.find((t) => t.fileId === 'f-two')?.case === 'player' && both.tracks.find((t) => t.fileId === 'f-two')?.hold === null, 'player with a constant grid → not held');
+saveBoothCues(db, fileOne, oneLib);
+writeStick(oneT0, oneSaved);
+writeStick(oneT0, { dat: withCues(oneSaved.dat, 'DAT', [...readCues(oneSaved.ext), { start: 6, num: 1, name: '' }], 120), ext: oneSaved.ext });
+const lc = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-one')!;
+assert(lc.case === 'same' && lc.hold === 'lists-changed', `newly disagreeing lists → held whatever the case (${lc.case}, ${lc.hold})`);
+writeStick(oneT0, oneSaved);
+const twoSaved = stickFiles(twoT);
+const twoVar = buildAnalysisFiles({ usbPath: twoT.usbPath, beats: varBeats, waveforms: ew, vbr });
+const twoVarDat = withCues(twoVar.dat, 'DAT', readCues(twoSaved.ext), 120);
+const twoVarPqtz = readSections(twoVarDat).sections.find((x) => x.tag === 'PQTZ')!;
+new DataView(twoVarDat.buffer).setUint32(twoVarPqtz.bytes.byteOffset - twoVarDat.byteOffset + 16, 0x0008ff58);
+writeStick(twoT, { dat: twoVarDat, ext: twoSaved.ext });
+const vn = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-two')!;
+assert(vn.case === 'player' && vn.stick.grid?.variable && vn.hold === 'variable-nudge', `a nudge on a variable-tempo grid → held (${vn.case}, ${vn.hold})`);
+writeStick(twoT, twoSaved);
+
 // older record, key unchanged
 const rb4 = readBack(db, stick, stripWrote(readRecord(stick)!));
 assert(JSON.stringify(cases(rb4)) === JSON.stringify(cases(rb3)), `an older record classifies the same when keys match (${JSON.stringify(cases(rb4))})`);
@@ -390,6 +457,7 @@ assert(JSON.stringify(cases(rb4)) === JSON.stringify(cases(rb3)), `an older reco
 saveGridEdit(db, fileOne, { tempoCenti: 12000, firstBeatMs: 40, firstBeatInBar: 1 }, 'edited', 'booth');
 const rb5 = readBack(db, stick, stripWrote(readRecord(stick)!));
 assert(caseOf(rb5, 'f-one') === 'unknown', "older record, key moved, stick isn't what Booth writes now → unknown");
+assert(rb5.tracks.find((t) => t.fileId === 'f-one')?.hold === 'unknown', 'unknown → held');
 const { analysisKeyFor } = await import('../src/lib/server/stick/trackFiles');
 const oneT = trackOf('f-one');
 const nowKey = analysisKeyFor(db, 'f-one', trackId.one, join(lib, 'one.mp3'), 8000, new Map());

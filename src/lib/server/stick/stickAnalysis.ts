@@ -127,3 +127,22 @@ export function sameAnalysis(a: Pick<StickAnalysis, 'cues' | 'grid'>, b: Pick<St
 		a.grid.variable === b.grid.variable
 	);
 }
+
+const mod = (n: number, m: number) => ((n % m) + m) % m;
+
+/** Same cues (times within 1 ms), and the same grid as the player shows it (beats plus nudge), within 1 ms. */
+export function samePlayerView(a: Pick<StickAnalysis, 'cues' | 'grid'>, b: Pick<StickAnalysis, 'cues' | 'grid'>): boolean {
+	if (a.cues.length !== b.cues.length) return false;
+	const as = [...a.cues].sort(cmp);
+	const bs = [...b.cues].sort(cmp);
+	const near = (x: number | null, y: number | null) => (x === null || y === null ? x === y : Math.abs(x - y) <= 1);
+	if (as.some((c, i) => c.num !== bs[i].num || !near(c.ms, bs[i].ms) || !near(c.endMs, bs[i].endMs) || c.name !== bs[i].name || c.colour !== bs[i].colour)) return false;
+	if (a.grid === null || b.grid === null) return a.grid === b.grid;
+	if (a.grid.tempoCenti !== b.grid.tempoCenti || a.grid.variable !== b.grid.variable) return false;
+	// Beat k of b lies k periods from a's first shown beat, and is k beats on in the bar.
+	const p = 6_000_000 / a.grid.tempoCenti;
+	const at = a.grid.firstBeatMs + a.grid.offsetMs;
+	const bt = b.grid.firstBeatMs + b.grid.offsetMs;
+	const k = Math.round((bt - at) / p);
+	return Math.abs(bt - at - k * p) <= 1 && mod(a.grid.firstBeatInBar - 1 + k, 4) === mod(b.grid.firstBeatInBar - 1, 4);
+}

@@ -15,7 +15,7 @@ import { readStickAnalysis } from './stickAnalysis';
 import { analysisFiles, type AnalysisTarget } from './trackFiles';
 
 /** Cue set origins that count as yours. */
-export const YOUR_CUE_ORIGINS: readonly CueOrigin[] = ['mine'];
+export const YOUR_CUE_ORIGINS: readonly CueOrigin[] = ['mine', 'player'];
 
 const hash12 = (v: unknown) => createHash('sha1').update(JSON.stringify(v)).digest('hex').slice(0, 12);
 

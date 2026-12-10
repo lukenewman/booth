@@ -11,8 +11,9 @@ import type { Cue } from '../cdj/cues';
 import { clearByAudio, rowsByAudio, saveByAudio, type AudioRef } from './perAudio';
 import { readImportChoices } from './rekordboxChoice';
 
-export type CueOrigin = 'mine' | 'imported';
-const ORIGINS: readonly string[] = ['mine', 'imported'] satisfies CueOrigin[];
+/** mine: you saved it in Booth; player: read back from a player's edit on a Booth stick (counts as yours); imported: rekordbox's. */
+export type CueOrigin = 'mine' | 'player' | 'imported';
+const ORIGINS: readonly string[] = ['mine', 'player', 'imported'] satisfies CueOrigin[];
 interface Row { file_id: string; fingerprint: string | null; cues: string; origin: CueOrigin; import_key: string | null }
 
 const parse = (s: string): DeckCue[] => {
