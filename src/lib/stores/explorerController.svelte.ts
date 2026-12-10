@@ -481,8 +481,6 @@ export function createExplorerController() {
   // is left alone (and stays in the URL), so leaving Add restores it — but
   // honouring it here showed the library's tracks with no switcher to escape.
   const currentEntity = $derived<'releases' | 'tracks' | 'artists'>(explorerState.entity);
-  // Shells still read this until the Discogs block lands in the Browse list.
-  const isAddView = false;
 
   /** The Search Discogs row shows on Browse → All whenever the search box has text. */
   const discogsAvailable = $derived(
@@ -1184,7 +1182,6 @@ export function createExplorerController() {
     get plDetail() { return plDetail; },
     get selectedSource() { return selectedSource; },
     get currentEntity() { return currentEntity; },
-    get isAddView() { return isAddView; },
     get discogsQuery() { return discogsQuery; },
     get discogsOpen() { return discogsOpen; },
     get discogsAvailable() { return discogsAvailable; },

@@ -1,2 +1,2 @@
-/** The four top-level mobile sections. The rail flattens to exactly these. */
-export type MobileTab = 'library' | 'playlists' | 'add' | 'search';
+/** The three top-level mobile sections. The rail flattens to exactly these; searching Discogs lives in Search. */
+export type MobileTab = 'library' | 'playlists' | 'search';

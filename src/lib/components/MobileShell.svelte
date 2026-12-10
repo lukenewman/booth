@@ -13,7 +13,7 @@
   import CratePanel from './CratePanel.svelte';
   import PlaylistCover from './PlaylistCover.svelte';
   import EmptyState from './EmptyState.svelte';
-  import RunoutFilter from './RunoutFilter.svelte';
+  import DiscogsBlock from './DiscogsBlock.svelte';
   import Scanner from './Scanner.svelte';
   import SyncRunHistory from './SyncRunHistory.svelte';
   import Player from './Player.svelte';
@@ -36,13 +36,9 @@
   const listItems = $derived(c.listItems);
   const listTotal = $derived(c.listTotal);
   const listHasMore = $derived(c.listHasMore);
-  const addItems = $derived(c.addItems);
-  const drilledMaster = $derived(c.drilledMaster);
-  const runoutStatus = $derived(c.runoutStatus);
   const currentEntity = $derived(c.currentEntity);
   const detailKind = $derived(c.detailKind);
   const detailData = $derived(c.detailData);
-  const isAddView = $derived(c.isAddView);
   const libraryQuery = $derived(c.libraryQuery);
   const sources = $derived(c.sources);
   const sourceMetaForDetail = $derived(c.sourceMetaForDetail);
@@ -51,10 +47,17 @@
   const syncing = $derived(c.syncing);
   const syncRunsReloadKey = $derived(c.syncRunsReloadKey);
   const loadList = c.loadList;
-  const onAddRowSelect = c.onAddRowSelect;
 
   let tab = $state<MobileTab>('library');
   let scannerOpen = $state(false);
+
+  /** A barcode fills the search box, searches the library and runs the Discogs search at once. */
+  async function onScanned(code: string) {
+    scannerOpen = false;
+    explorerState.setQuery(code);
+    await loadList(true);
+    await c.searchDiscogs();
+  }
 
   const LIBRARY_FILTERS = [
     { item: 'all', label: 'All' },
@@ -74,7 +77,6 @@
   const title = $derived(
     tab === 'library' ? 'Library'
     : tab === 'playlists' ? (playlistOpen ? (playlists.openPlaylist?.name ?? 'Playlist') : 'Playlists')
-    : tab === 'add' ? 'Add'
     : 'Search',
   );
 
@@ -82,10 +84,6 @@
     tab = t;
     explorerState.setEntity(null);
     sourcesOpen = false;
-    if (t === 'add') {
-      explorerState.setNav({ section: 'library', item: 'all' }); // the Add tab leaves in the phone task
-      return;
-    }
     if (t === 'playlists') {
       explorerState.setQuery('');
       return;
@@ -102,8 +100,8 @@
   }
 
   // Cloud mode: a change from the Mac or another device reloads what's on screen,
-  // in place: the list keeps the rows already loaded, and the Add tab (a Discogs
-  // search, not the library) is left alone.
+  // in place: the list keeps the rows already loaded, and open Discogs results
+  // are left alone.
   onMount(() => {
     if (!CLOUD) return;
     return onCloudChange(() => {
@@ -122,6 +120,11 @@
   // Playlist folders on the phone: open unless closed here.
   let plClosed = $state<Record<string, boolean>>({});
 </script>
+
+<!-- The phone has no Settings page to connect Discogs from, so the row always offers the search. -->
+{#snippet discogsBlock()}
+  <DiscogsBlock {c} connected={true} onConnect={() => {}} />
+{/snippet}
 
 {#snippet plNode(node: TreeNode<PlaylistSummary>, depth: number)}
   {#if node.kind === 'playlist'}
@@ -156,7 +159,7 @@
     {#if tab === 'library' && !detailOpen}
       <button class="hbtn" onclick={() => (sourcesOpen = !sourcesOpen)}>Sources</button>
     {/if}
-    {#if tab === 'add' && !detailOpen}
+    {#if tab === 'search' && !detailOpen}
       <button class="hbtn" onclick={() => (scannerOpen = true)} title="Scan barcode">Scan</button>
     {/if}
   </header>
@@ -189,7 +192,7 @@
       {#if tab === 'library'}<span class="meta">{toolbarMeta}</span>{/if}
     </div>
     {#if tab === 'library'}
-      <!-- The rail's Starred/Unvetted items have no home in a four-tab shell,
+      <!-- The rail's Starred/Unvetted items have no home in a three-tab shell,
            so they become a filter strip under the Library toolbar. These write
            the same ?nav values the desktop rail does, and navEntityHint puts
            each on its correct lens. -->
@@ -204,18 +207,6 @@
         </div>
       </div>
     {/if}
-  {/if}
-
-  {#if tab === 'add' && !detailOpen}
-    <div class="mtoolbar">
-      <input
-        class="search"
-        type="search"
-        placeholder="Search Discogs…"
-        bind:value={explorerState.q}
-        oninput={() => { if (sources.length) loadList(true); }}
-      />
-    </div>
   {/if}
 
   {#if sourcesOpen}
@@ -234,7 +225,7 @@
 
   {#if scannerOpen}
     <div class="scanner-overlay">
-      <Scanner onDecode={(code) => { explorerState.setQuery(code); scannerOpen = false; loadList(true); }} />
+      <Scanner onDecode={(code) => void onScanned(code)} />
       <button class="scanner-close" onclick={() => (scannerOpen = false)}>Close (Esc)</button>
     </div>
   {/if}
@@ -317,21 +308,15 @@
           {/if}
         {/each}
       {/if}
-    {:else if currentEntity === 'releases' || isAddView}
-      {#if isAddView && drilledMaster}
-        <button class="drill-back" onclick={c.popDrill}>
-          ← {drilledMaster.versionCount} versions of “{drilledMaster.title}”
-        </button>
-        <RunoutFilter bind:value={c.runoutQuery} status={runoutStatus} />
-      {/if}
+    {:else if currentEntity === 'releases'}
       <ReleaseGrid
-        items={isAddView ? addItems : listItems}
-        total={isAddView ? addItems.length : listTotal}
-        hasMore={isAddView ? false : listHasMore}
+        items={listItems}
+        total={listTotal}
+        hasMore={listHasMore}
         selectedId={explorerState.id}
-        onSelect={isAddView ? onAddRowSelect : (id) => explorerState.setEntity(id)}
+        onSelect={(id) => explorerState.setEntity(id)}
         loadMore={() => loadList(false)}
-        emptyTitle={isAddView && !explorerState.q ? 'Search Discogs to add records' : 'No releases'}
+        footer={tab === 'search' ? discogsBlock : undefined}
       />
     {:else if currentEntity === 'tracks'}
       <TrackList
@@ -342,6 +327,7 @@
         onSelect={(id) => explorerState.setEntity(id)}
         loadMore={() => loadList(false)}
         query={libraryQuery}
+        footer={tab === 'search' ? discogsBlock : undefined}
       />
     {:else}
       <ArtistList
@@ -351,6 +337,7 @@
         selectedId={explorerState.id}
         onSelect={(id) => explorerState.setEntity(id)}
         loadMore={() => loadList(false)}
+        footer={tab === 'search' ? discogsBlock : undefined}
       />
     {/if}
   </main>
@@ -361,21 +348,6 @@
 
 <style>
   .pl-folder { display: flex; gap: 6px; align-items: center; width: 100%; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 600; padding-top: 10px; padding-bottom: 4px; text-align: left; cursor: pointer; }
-  .drill-back {
-    display: block;
-    width: 100%;
-    text-align: left;
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    color: var(--text-muted);
-    font-family: inherit;
-    font-size: 13px;
-    padding: 10px 14px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .mtoolbar.sub { padding-top: 0; }
 
   .mshell {

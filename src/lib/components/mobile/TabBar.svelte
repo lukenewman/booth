@@ -6,7 +6,6 @@
   const tabs: Array<{ id: MobileTab; label: string; glyph: string }> = [
     { id: 'library', label: 'Library', glyph: '▤' },
     { id: 'playlists', label: 'Playlists', glyph: '≡' },
-    { id: 'add', label: 'Add', glyph: '+' },
     { id: 'search', label: 'Search', glyph: '⌕' },
   ];
 </script>
