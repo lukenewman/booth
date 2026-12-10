@@ -10,6 +10,7 @@
 
 import { DEFAULT_SORT, type SortKey } from '$lib/types';
 import { parseGenreFilter, genreFilterToParams, type GenreFilter } from '$lib/genreFilter';
+import { ALL_FORMATS, parseFormatFilter, formatFilterToParams, type FormatFilter } from '$lib/formatFilter';
 
 export type NavSection = 'hub' | 'library' | 'sources' | 'add' | 'playlist' | 'stick';
 export interface NavValue { section: NavSection; item: string; }
@@ -74,6 +75,8 @@ class ExplorerState {
    * Untagged is a rail item, not part of this filter.
    */
   genre = $state<GenreFilter>({});
+  /** Browse's Vinyl / Digital filter. An app-wide lens like `sort`; applies on Browse → All and Starred only. */
+  format = $state<FormatFilter>({ ...ALL_FORMATS });
   // Unlike the lens, the query belongs to its section: a Discogs search typed
   // in Add means nothing as a library filter, and the reverse. Each section
   // keeps the last query it had while you're elsewhere. Not persisted — only
@@ -96,6 +99,7 @@ class ExplorerState {
       sort === 'added-desc' || sort === 'added-asc' || sort === 'artist' ? sort : DEFAULT_SORT;
     const { untagged: _, ...genre } = parseGenreFilter(params);
     this.genre = genre;
+    this.format = parseFormatFilter(params);
   }
 
   /** Serialize current state to URLSearchParams. Omits empty/default values. */
@@ -109,6 +113,7 @@ class ExplorerState {
     if (this.entity !== 'releases') params.set('entity', this.entity);
     if (this.sort !== DEFAULT_SORT) params.set('sort', this.sort);
     genreFilterToParams({ ...this.genre, untagged: false }, params);
+    formatFilterToParams(this.format, params);
     return params;
   }
 
@@ -155,6 +160,15 @@ class ExplorerState {
         exclude: styles.exclude.filter((s) => s !== style),
       },
     };
+  }
+
+  setFormat(f: FormatFilter) {
+    this.format = f;
+  }
+
+  /** The Vinyl / Digital filter shows, and applies, on Browse → All and Starred only. */
+  formatApplies(): boolean {
+    return this.nav.section === 'library' && (this.nav.item === 'all' || this.nav.item === 'starred');
   }
 
   setSort(sort: SortKey) {

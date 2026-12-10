@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FormatToggle from './FormatToggle.svelte';
   import { buildTree, type TreeNode } from '$lib/playlistTree';
   import type { PlaylistSummary } from '$lib/stores/playlists.svelte';
   import ReleaseGrid from './ReleaseGrid.svelte';
@@ -182,6 +183,9 @@
       </div>
       <!-- The Search tab carries the count in its placeholder; Library has no
            input, so it keeps the label. -->
+      {#if explorerState.formatApplies()}
+        <FormatToggle value={explorerState.format} onchange={(f) => explorerState.setFormat(f)} />
+      {/if}
       {#if tab === 'library'}<span class="meta">{toolbarMeta}</span>{/if}
     </div>
     {#if tab === 'library'}

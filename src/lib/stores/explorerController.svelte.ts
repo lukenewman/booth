@@ -22,6 +22,7 @@
   import { annotations } from '$lib/stores/annotations.svelte';
   import { genresStore } from '$lib/stores/genres.svelte';
   import { genreFilterToParams } from '$lib/genreFilter';
+  import { formatSource, formatFilterToParams } from '$lib/formatFilter';
 
 export function createExplorerController() {
 
@@ -98,6 +99,11 @@ export function createExplorerController() {
   // newer one has started and discard its stale result instead of overwriting.
   let loadGen = 0;
 
+  /** The `source` Browse's Vinyl / Digital filter adds, where it applies. */
+  function browseSource(): 'discogs' | 'local' | undefined {
+    return explorerState.formatApplies() ? formatSource(explorerState.format) : undefined;
+  }
+
   /**
    * The library request for the current view, one page of it; null when the
    * view is empty by construction (a release-only source in the tracks lens).
@@ -121,6 +127,8 @@ export function createExplorerController() {
     if (explorerState.nav.section === 'sources') {
       params.set('source', explorerState.nav.item);
     }
+    const format = browseSource();
+    if (format) params.set('source', format);
     // Untagged records have no genre to filter by: a leftover filter would
     // only empty the queue while its count says otherwise.
     const untaggedQueue = explorerState.nav.section === 'library' && explorerState.nav.item === 'untagged';
@@ -490,7 +498,7 @@ export function createExplorerController() {
    * multi-source item), so including it here would be such a divergence.
    */
   const libraryQuery = $derived({
-    source: explorerState.nav.section === 'sources' ? explorerState.nav.item : undefined,
+    source: explorerState.nav.section === 'sources' ? explorerState.nav.item : browseSource(),
     q: explorerState.q || undefined,
     sort: explorerState.sort,
     genre: explorerState.nav.section === 'library' && explorerState.nav.item === 'untagged' ? undefined : explorerState.genre,
@@ -693,6 +701,8 @@ export function createExplorerController() {
     return p.toString();
   });
 
+  const formatKey = $derived(`${explorerState.format.vinyl}:${explorerState.format.digital}`);
+
   // A boolean, not the array: refreshing the source list (counts, last sync)
   // must not count as a navigation and reset the list to its first page.
   const sourcesReady = $derived(sources.length > 0);
@@ -706,6 +716,7 @@ export function createExplorerController() {
     currentEntity;
     // A string key, not the object: a new-but-equal filter must not refetch.
     genreKey;
+    formatKey;
     if (!sourcesReady) return; // wait until source meta is loaded
     untrack(() => loadList(true));
   });
@@ -744,6 +755,8 @@ export function createExplorerController() {
     const q = explorerState.q;
     const entity = explorerState.entity;
     const genre = genreKey;
+    const vinyl = explorerState.format.vinyl;
+    const digital = explorerState.format.digital;
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams();
     if (`${navSection}:${navItem}` !== 'library:all') params.set('nav', `${navSection}:${navItem}`);
@@ -751,6 +764,7 @@ export function createExplorerController() {
     if (q) params.set('q', q);
     if (entity !== 'releases') params.set('entity', entity);
     for (const [k, v] of new URLSearchParams(genre)) params.append(k, v);
+    formatFilterToParams({ vinyl, digital }, params);
     const search = params.toString() ? `?${params.toString()}` : '';
     history.replaceState(history.state, '', `${location.pathname}${search}`);
   });

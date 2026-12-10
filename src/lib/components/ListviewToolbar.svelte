@@ -1,6 +1,8 @@
 <script lang="ts">
   import SearchBar from './SearchBar.svelte';
   import SyncChip from './SyncChip.svelte';
+  import FormatToggle from './FormatToggle.svelte';
+  import type { FormatFilter } from '$lib/formatFilter';
   import { DEFAULT_SORT, type SortKey } from '$lib/types';
 
   /**
@@ -33,6 +35,8 @@
     showSort = false,
     sort = DEFAULT_SORT as SortKey,
     onSortChange,
+    format = null,
+    onFormatChange,
   }: {
     query?: string;
     placeholder?: string;
@@ -55,6 +59,9 @@
     showSort?: boolean;
     sort?: SortKey;
     onSortChange?: (s: SortKey) => void;
+    /** Browse's Vinyl / Digital filter; null hides it. */
+    format?: FormatFilter | null;
+    onFormatChange?: (f: FormatFilter) => void;
   } = $props();
 
   // Added-first: the order the toolbar opens in, so it reads left-to-right as
@@ -128,6 +135,9 @@
         >{SORT_LABELS[choice]}</button>
       {/each}
     </div>
+  {/if}
+  {#if format}
+    <FormatToggle value={format} onchange={(f) => onFormatChange?.(f)} />
   {/if}
   <div class="search-wrap">
     <SearchBar

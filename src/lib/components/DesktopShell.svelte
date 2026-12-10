@@ -232,6 +232,8 @@ import RecordingPill from './RecordingPill.svelte';
       showSort={!isAddView && currentEntity !== 'artists'}
       sort={explorerState.sort}
       onSortChange={(s) => { explorerState.setSort(s); loadList(true); }}
+      format={explorerState.formatApplies() ? explorerState.format : null}
+      onFormatChange={(f) => explorerState.setFormat(f)}
     />
 
     {#if !isAddView && currentEntity !== 'artists' && !(isSourcesView && selectedSource?.isStub)
