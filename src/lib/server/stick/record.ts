@@ -8,6 +8,18 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { StickCue, StickGrid } from './stickAnalysis';
+
+/**
+ * What Booth last wrote into a track's analysis files, read back with the same
+ * reader the read-back uses, so a player's change can be told from none.
+ */
+export interface Wrote {
+	cues: StickCue[];
+	grid: StickGrid | null;
+	/** Hashes of your cue set and grid edit as they stood when these files went out; null where you had none. */
+	mine: { cues: string | null; grid: string | null };
+}
 
 export interface StickTrack {
 	fileId: string;
@@ -26,6 +38,8 @@ export interface StickTrack {
 	bitrate?: number;
 	tempoCenti?: number;
 	dateAdded?: string;
+	/** Absent in records written before it existed, and for tracks sent without analysis. */
+	wrote?: Wrote;
 }
 
 export interface StickRecord {

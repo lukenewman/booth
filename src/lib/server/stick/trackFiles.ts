@@ -26,7 +26,11 @@ import { withCues, type Cue } from '../cdj/cues';
 import { mp3Frames, seekHint } from '../cdj/mp3';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import type { PlannedTrack } from './plan';
+import type { DesiredTrack } from './desired';
 import { ffmpegPath } from '../ffmpeg';
+
+/** What building a track's analysis files needs to know about it. */
+export type AnalysisTarget = Pick<PlannedTrack, 'fileId' | 'usbPath' | 'analysisKey'> & { desired: Pick<DesiredTrack, 'trackId' | 'path' | 'durationMs'> };
 
 /** rekordbox's analysis for a file: same name, and a grid ending inside the track (as the spike matched). */
 function rekordboxFor(path: string, durationMs: number | null, rbIndex: Map<string, LocalAnalysis[]>): LocalAnalysis | null {
@@ -103,7 +107,7 @@ function baseAnalysisKey(db: Database, fileId: string, trackId: string, path: st
 }
 
 /** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy. */
-function withTrackCues(db: Database, t: PlannedTrack, stickFile: string, files: { dat: Uint8Array; ext: Uint8Array; tempoCenti: number }) {
+function withTrackCues(db: Database, t: AnalysisTarget, stickFile: string, files: { dat: Uint8Array; ext: Uint8Array; tempoCenti: number }) {
 	const cues = stickCues(db, t.fileId, t.desired.trackId, t.desired.path).cues;
 	if (!cues.length) return files;
 	const frames = /\.mp3$/i.test(stickFile) ? mp3Frames(stickFile) : null;
@@ -162,7 +166,7 @@ async function streamCopy(src: string, dest: string, onBytes?: (copied: number) 
 /** The track's .DAT and .EXT for the stick, or null when it has no analysis. */
 export function analysisFiles(
 	db: Database,
-	t: PlannedTrack,
+	t: AnalysisTarget,
 	stickFile: string,
 	rbIndex: Map<string, LocalAnalysis[]>,
 ): { dat: Uint8Array; ext: Uint8Array; tempoCenti: number } | null {

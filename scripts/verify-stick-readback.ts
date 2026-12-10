@@ -1,7 +1,10 @@
 // Reading a Booth stick's analysis files back (BOO-212): one comparable set of
 // cues and grid per track, order ignored, duplicates counted, the player's nudge
 // kept; missing, half-written and one-sided files told apart from "no cues".
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+// Then, on a scratch stick synced by the engine (needs ffmpeg): the record keeps
+// what Booth wrote and hashes of your edits, and works it out for older records.
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readSections } from '../src/lib/server/cdj/anlz';
@@ -82,10 +85,10 @@ assert(datReordered.listsDisagree === false, 'a reordered .DAT still agrees');
 // missing / no-ext / cut short (Review Focus 2, 3)
 const root = mkdtempSync(join(tmpdir(), 'booth-readback-'));
 const slot = { folder: '/PIONEER/USBANLZ/P001/0000ABCD', stem: 'ANLZ0000' };
-const dir = join(root, slot.folder);
-mkdirSync(dir, { recursive: true });
-const datPath = join(dir, `${slot.stem}.DAT`);
-const extPath = join(dir, `${slot.stem}.EXT`);
+const slotDir = join(root, slot.folder);
+mkdirSync(slotDir, { recursive: true });
+const datPath = join(slotDir, `${slot.stem}.DAT`);
+const extPath = join(slotDir, `${slot.stem}.EXT`);
 writeFileSync(datPath, files.dat);
 writeFileSync(extPath, files.ext);
 const ok = readStickTrack(root, slot);
@@ -101,5 +104,109 @@ writeFileSync(extPath, files.ext.subarray(0, Math.floor(files.ext.length / 2)));
 const cut = readStickTrack(root, slot);
 assert(!cut.ok && cut.reason === 'unreadable', '.EXT cut short → unreadable');
 rmSync(root, { recursive: true, force: true });
+
+// --- The engine: two analysed tracks in one playlist on a scratch stick.
+const dir = mkdtempSync(join(tmpdir(), 'booth-readback-engine-'));
+process.env.BOOTH_ANALYSIS_PATH = join(dir, 'analysis');
+mkdirSync(join(dir, 'analysis'), { recursive: true });
+const { runMigrations } = await import('../src/lib/server/db/migrate');
+const { collate } = await import('../src/lib/server/library/collate');
+const { addTrack, createPlaylist } = await import('../src/lib/server/library/playlists');
+const { saveAnalysis, waveformPath } = await import('../src/lib/server/analysis/store');
+const { encodeWaveforms } = await import('../src/lib/server/analysis/waveform');
+const { syncStick } = await import('../src/lib/server/stick/engine');
+const { readRecord, writeRecord } = await import('../src/lib/server/stick/record');
+const { analysisFiles } = await import('../src/lib/server/stick/trackFiles');
+const { saveBoothCues } = await import('../src/lib/server/grid/cues');
+const { saveGridEdit } = await import('../src/lib/server/grid/edits');
+
+const quiet = { rekordboxRunning: () => false, freeBytes: () => 1e12 };
+const lib = join(dir, 'lib');
+mkdirSync(lib);
+const names = ['one', 'two'];
+for (const [i, k] of names.entries()) {
+	Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `sine=frequency=${300 + i * 100}:duration=8`, '-metadata', `title=${k}`, '-c:a', 'libmp3lame', '-b:a', '128k', join(lib, `${k}.mp3`)]);
+}
+const db = new Database(':memory:');
+db.exec('PRAGMA foreign_keys = ON');
+runMigrations(db);
+collate(db, 'local', {
+	releases: [{ externalId: 'alb', title: 'Tones', artist: 'Synth', year: 2024 }],
+	tracks: names.map((k, i) => ({ externalId: `f-${k}`, title: k, artist: 'Synth', album: 'Tones', position: String(i + 1), filePath: join(lib, `${k}.mp3`), releaseExternalId: 'alb', durationMs: 8000 })),
+});
+const ew = waveforms(new Float32Array(22050 * 8).map((_, i) => Math.sin(i / 9) * 0.6), 22050);
+for (const k of names) {
+	db.prepare(`INSERT OR IGNORE INTO audio_file (id, path) VALUES (?, ?)`).run(`f-${k}`, join(lib, `${k}.mp3`));
+	writeFileSync(waveformPath(`f-${k}`) + '.tmp', encodeWaveforms(ew));
+	saveAnalysis(db, `f-${k}`, { size: 1, mtimeMs: 1 }, { status: 'ok', durationMs: 8000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120, waveforms: ew }, waveformPath(`f-${k}`) + '.tmp');
+}
+const trackId = Object.fromEntries((db.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+const pl = createPlaylist(db, 'Set');
+for (const k of names) addTrack(db, pl.id, trackId[k]);
+const sel = { folderIds: [], playlistIds: [pl.id] };
+const stick = join(dir, 'stick');
+mkdirSync(stick, { recursive: true });
+const fileOne = { id: 'f-one', fingerprint: null };
+const fileTwo = { id: 'f-two', fingerprint: null };
+const trackOf = (fileId: string) => readRecord(stick)!.tracks.find((t) => t.fileId === fileId)!;
+const stickFiles = (t: { anlz: { folder: string; stem: string } }) => ({
+	dat: readFileSync(join(stick, t.anlz.folder, `${t.anlz.stem}.DAT`)),
+	ext: readFileSync(join(stick, t.anlz.folder, `${t.anlz.stem}.EXT`)),
+});
+const matchesStick = (t: ReturnType<typeof trackOf>) => {
+	const r = readStickTrack(stick, t.anlz);
+	return !!t.wrote && r.ok && sameAnalysis(t.wrote, r.analysis);
+};
+
+// first sync records wrote
+const s1 = await syncStick(db, stick, sel, quiet);
+assert(s1.ok && s1.copied === 2, `first sync copies two tracks (${JSON.stringify(s1)})`);
+const rec1 = readRecord(stick)!;
+const analysed = rec1.tracks.filter((t) => t.analysisKey !== 'none');
+assert(analysed.length === 2, 'both tracks carry analysis');
+assert(analysed.every(matchesStick), 'first sync: every analysed track has wrote, equal to reading the stick back');
+assert(analysed.every((t) => t.wrote!.mine.cues === null && t.wrote!.mine.grid === null), 'first sync: no edits of yours, no hashes');
+
+// same files as before: the stick holds what analysisFiles builds (no behaviour change)
+const t1 = trackOf('f-one');
+const built = analysisFiles(db, { fileId: 'f-one', usbPath: t1.usbPath, analysisKey: t1.analysisKey, desired: { trackId: trackId.one, path: join(lib, 'one.mp3'), durationMs: 8000 } }, join(stick, t1.usbPath), new Map())!;
+const onStick1 = stickFiles(t1);
+assert(Buffer.compare(Buffer.from(built.dat), onStick1.dat) === 0 && Buffer.compare(Buffer.from(built.ext), onStick1.ext) === 0, 'the stick files are what analysisFiles builds');
+
+// your edits are hashed
+const twoBefore = JSON.stringify(trackOf('f-two').wrote);
+saveBoothCues(db, fileOne, [{ ms: 1000, num: 0, name: '', rgb: null }]);
+saveGridEdit(db, fileOne, { tempoCenti: 12000, firstBeatMs: 20, firstBeatInBar: 1 }, 'edited', 'booth');
+const s2 = await syncStick(db, stick, sel, quiet);
+assert(s2.ok && s2.reanalysed === 1, `edits rewrite one track (${JSON.stringify(s2)})`);
+const one2 = trackOf('f-one');
+assert(typeof one2.wrote?.mine.cues === 'string' && typeof one2.wrote?.mine.grid === 'string', 'your cue set and grid edit are hashed');
+assert(one2.wrote!.cues.length === 1 && one2.wrote!.cues[0].num === 0 && matchesStick(one2), 'wrote holds the one hot cue, as on the stick');
+assert(JSON.stringify(trackOf('f-two').wrote) === twoBefore, "the other track's wrote is kept as it was");
+
+// not yours, not hashed
+saveBoothCues(db, fileTwo, [{ ms: 2000, num: -1, name: '', rgb: null }], 'imported', 'k1');
+const s3 = await syncStick(db, stick, sel, quiet);
+const two3 = trackOf('f-two');
+assert(s3.ok && two3.wrote?.mine.cues === null && two3.wrote.cues.length === 1 && matchesStick(two3), 'an imported cue set goes out but is not hashed as yours');
+
+// older record worked out
+const stripped = readRecord(stick)!;
+const minesBefore = Object.fromEntries(stripped.tracks.map((t) => [t.fileId, JSON.stringify(t.wrote?.mine)]));
+for (const t of stripped.tracks) delete t.wrote;
+writeRecord(stick, stripped);
+const bytesBefore = stripped.tracks.map((t) => stickFiles(t));
+const s4 = await syncStick(db, stick, sel, quiet);
+assert(s4.ok && s4.copied === 0 && s4.reanalysed === 0, 'nothing to do');
+const rec4 = readRecord(stick)!;
+assert(rec4.tracks.every(matchesStick), 'an older record gets wrote back, equal to reading the stick');
+assert(rec4.tracks.every((t) => JSON.stringify(t.wrote!.mine) === minesBefore[t.fileId]), 'and the same edit hashes');
+assert(
+	stripped.tracks.every((t, i) => {
+		const now = stickFiles(t);
+		return Buffer.compare(now.dat, bytesBefore[i].dat) === 0 && Buffer.compare(now.ext, bytesBefore[i].ext) === 0;
+	}),
+	'working it out rewrites nothing on the stick',
+);
 
 if (failures) process.exit(1);

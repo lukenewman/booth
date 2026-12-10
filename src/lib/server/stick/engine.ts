@@ -26,9 +26,10 @@ import { contentFingerprint, historyEntryRow, readHistory } from '../cdj/pdbRead
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
 import { planSync, type PlannedTrack } from './plan';
-import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack } from './record';
+import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack, type Wrote } from './record';
 import { countLeftovers, findLeftovers, removeLeftovers } from './rekordboxLeftovers';
 import { analysisFiles, analysisKeyFor, copyAudio } from './trackFiles';
+import { wroteFrom, wroteNow } from './wrote';
 import { ffprobePath } from '../ffmpeg';
 
 export type SyncProblem =
@@ -353,9 +354,14 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		return slot;
 	};
 	const tempo = new Map<string, number>();
+	/** What went into each track's analysis files, as the record keeps it (BOO-212). */
+	const wrote = new Map<string, Wrote>();
 	const toAnalyse = [...copied, ...plan.reanalyse];
+	// Kept tracks from a record written before `wrote` existed: their key matches, so what Booth builds now is what it built then.
+	const toWorkOut = plan.keep.filter((p) => p.analysisKey !== 'none' && !byFile.get(p.fileId)?.wrote);
+	const analysisTotal = toAnalyse.length + toWorkOut.length;
 	for (const [i, p] of toAnalyse.entries()) {
-		progress({ phase: 'analysis', done: i, total: toAnalyse.length, current: label(p) });
+		progress({ phase: 'analysis', done: i, total: analysisTotal, current: label(p) });
 		await yieldToServer();
 		const slot = slotFor(p);
 		const at = join(root, slot.folder, slot.stem);
@@ -365,10 +371,21 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 			writeAtomic(`${at}.EXT`, files.ext);
 			rmSync(`${at}.2EX`, { force: true });
 			tempo.set(p.fileId, files.tempoCenti);
+			wrote.set(p.fileId, wroteFrom(db, p.fileId, files));
 		} else {
 			// No analysis: clear any stale files so the player analyses the track itself.
 			for (const ext of ['DAT', 'EXT', '2EX']) rmSync(`${at}.${ext}`, { force: true });
 			tempo.set(p.fileId, 0);
+		}
+	}
+	for (const [i, p] of toWorkOut.entries()) {
+		progress({ phase: 'analysis', done: toAnalyse.length + i, total: analysisTotal, current: label(p) });
+		await yieldToServer();
+		try {
+			const w = wroteNow(db, root, p, rbIndex);
+			if (w) wrote.set(p.fileId, w);
+		} catch {
+			// Can't be worked out (say, rekordbox's files moved): the track goes without, as before.
 		}
 	}
 
@@ -400,6 +417,10 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	}
 
 	// The tracks the stick will hold, as the record will describe them.
+	const wroteFor = (p: PlannedTrack): { wrote?: Wrote } => {
+		const w = tempo.has(p.fileId) ? wrote.get(p.fileId) : (byFile.get(p.fileId)?.wrote ?? wrote.get(p.fileId));
+		return w ? { wrote: w } : {};
+	};
 	const onStick: StickTrack[] = [];
 	for (const p of [...copied, ...plan.reanalyse, ...plan.keep, ...stillOn]) {
 		const was = byFile.get(p.fileId);
@@ -420,6 +441,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 			bitrate: f?.bitrate ?? was?.bitrate ?? 0,
 			tempoCenti: tempo.get(p.fileId) ?? was?.tempoCenti ?? 0,
 			dateAdded: was?.dateAdded ?? today,
+			...wroteFor(p),
 		});
 	}
 	const stickIdOfFile = new Map(onStick.map((t) => [t.fileId, t.stickTrackId]));
