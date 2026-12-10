@@ -126,7 +126,7 @@ export function deckTrack(db: Database, trackId: string, fileId?: string): DeckT
 	// brought over still reads as rekordbox's until you edit it.
 	const set = boothCueRowsFor(db, [file]).get(file.id);
 	if (set) {
-		out.cueSource = set.origin === 'imported' ? 'rekordbox' : 'booth';
+		out.cueSource = set.origin === 'imported' ? 'rekordbox' : set.origin === 'player' ? 'player' : 'booth';
 		out.cues = set.cues;
 	} else {
 		const cues = rekordboxCuesFallback(db, [trackId]).get(trackId);

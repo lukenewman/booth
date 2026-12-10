@@ -105,6 +105,9 @@ function hotColour(c: Cue): number[] {
 	return code === 0x16 ? NO_COLOUR : [code, ...bytes];
 }
 
+/** The colour code a hot cue goes out with (green and no colour both 0). */
+export const hotColourCode = (c: Pick<Cue, 'rgb' | 'colour'>): number => hotColour(c as Cue)[0];
+
 function loopFraction(c: Cue, bpm: number): [number, number] {
 	if (!isLoop(c) || bpm <= 0) return [0, 0];
 	const beats = ((c.end! - c.start) * bpm) / 60;

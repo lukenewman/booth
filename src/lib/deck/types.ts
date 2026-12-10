@@ -38,7 +38,8 @@ export interface DeckTrack {
 	status: DeckStatus;
 	grid: DeckGrid | null;
 	cues: DeckCue[];
-	cueSource: 'booth' | 'rekordbox' | null;
+	/** player: brought back from a player's edit on a Booth stick (counts as yours). */
+	cueSource: 'booth' | 'player' | 'rekordbox' | null;
 	/** Null until the file has stored waveforms. Changes when the analysis does, so it can be cached forever. */
 	waveformUrl: string | null;
 	/** The grid without your edit: what "↺" goes back to (Booth's or rekordbox's, per the setting). */

@@ -54,6 +54,7 @@
       })() });
     }
     if (t.cueSource === 'rekordbox' && t.cues.length) parts.push({ text: `${t.cues.length} ${t.cues.length === 1 ? 'cue' : 'cues'} from rekordbox` });
+    if (t.cueSource === 'player' && t.cues.length) parts.push({ text: `${t.cues.length} ${t.cues.length === 1 ? 'cue' : 'cues'} set on a player` });
     // What's missing before it's gig-ready (grid unsure, no cues…); nothing while it's still analysing.
     if (t.prep && !t.prep.ready && !t.prep.analysing) parts.push({ text: prepSummary(t.prep), unsure: true });
     if (deck.saveError) parts.push({ text: "couldn't save", unsure: true });

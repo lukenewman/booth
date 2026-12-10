@@ -42,7 +42,7 @@ function rekordboxFor(path: string, durationMs: number | null, rbIndex: Map<stri
 }
 
 /** The file's shift onto rekordbox's clock: from its stored start time, else probed. */
-function shiftOf(db: Database, fileId: string, path: string): number {
+export function shiftOf(db: Database, fileId: string, path: string): number {
 	return loadAnalysis(db, fileId, { waveforms: false })?.shiftMs ?? rekordboxShiftMs(path);
 }
 
