@@ -209,4 +209,108 @@ assert(
 	'working it out rewrites nothing on the stick',
 );
 
+// --- Read-back: the four cases, older records, unreadable files, takeover.
+const { readBack } = await import('../src/lib/server/stick/readback');
+const { readCues } = await import('../src/lib/server/cdj/cues');
+const { deletePlaylist } = await import('../src/lib/server/library/playlists');
+const { buildDatabase, Table } = await import('../src/lib/server/cdj/pdb');
+type Rec = NonNullable<ReturnType<typeof readRecord>>;
+const caseOf = (rb: ReturnType<typeof readBack>, fileId: string) => rb.tracks.find((t) => t.fileId === fileId)?.case;
+const cases = (rb: ReturnType<typeof readBack>) => Object.fromEntries(rb.tracks.map((t) => [t.fileId, t.case]));
+const writeStick = (t: { anlz: { folder: string; stem: string } }, files: { dat: Uint8Array; ext: Uint8Array }) => {
+	writeFileSync(join(stick, t.anlz.folder, `${t.anlz.stem}.DAT`), files.dat);
+	writeFileSync(join(stick, t.anlz.folder, `${t.anlz.stem}.EXT`), files.ext);
+};
+const rewriteCues = (fileId: string, change: (cues: Cue[]) => Cue[]) => {
+	const t = trackOf(fileId);
+	const f = stickFiles(t);
+	const cues = change(readCues(f.ext));
+	writeStick(t, { dat: withCues(f.dat, 'DAT', cues, 120), ext: withCues(f.ext, 'EXT', cues, 120) });
+};
+const stripWrote = (r: Rec): Rec => ({ ...r, tracks: r.tracks.map(({ wrote: _, ...t }) => t) });
+
+// Give the second track three cues, so a reorder is a reorder.
+saveBoothCues(db, fileTwo, [
+	{ ms: 2000, num: -1, name: '', rgb: null },
+	{ ms: 3000, num: 1, name: 'b', rgb: [255, 0, 0] },
+	{ ms: 5000, num: 5, name: 'f', rgb: null },
+], 'imported', 'k2');
+assert((await syncStick(db, stick, sel, quiet)).ok, 'set up three cues on the second track');
+
+// nothing changed
+const rb0 = readBack(db, stick, readRecord(stick)!);
+assert(!rb0.takeover && rb0.unreadable.length === 0 && rb0.tracks.length === 2 && rb0.tracks.every((t) => t.case === 'same'), `nothing changed → same (${JSON.stringify(cases(rb0))})`);
+
+// player only / reorder only
+rewriteCues('f-one', (c) => [...c, { start: 3, num: 1, name: '' }]);
+rewriteCues('f-two', (c) => [...c].reverse());
+const rb1 = readBack(db, stick, readRecord(stick)!);
+assert(caseOf(rb1, 'f-one') === 'player', 'a cue added on the player → player');
+assert(caseOf(rb1, 'f-two') === 'same', 'a reorder on the player → same');
+
+// you only / both
+saveBoothCues(db, fileTwo, [{ ms: 4000, num: 0, name: '', rgb: null }]);
+saveBoothCues(db, fileOne, [{ ms: 1500, num: 2, name: '', rgb: null }]);
+const rb2 = readBack(db, stick, readRecord(stick)!);
+assert(caseOf(rb2, 'f-two') === 'booth', 'your new cue set alone → booth');
+assert(caseOf(rb2, 'f-one') === 'both', 'player and you → both');
+
+// nudge only (after a sync puts both sides level again)
+assert((await syncStick(db, stick, sel, quiet)).ok, 'sync levels both tracks');
+assert(readBack(db, stick, readRecord(stick)!).tracks.every((t) => t.case === 'same'), 'after the sync both read same');
+const twoT = trackOf('f-two');
+const twoFiles = stickFiles(twoT);
+const twoDat = new Uint8Array(twoFiles.dat);
+const twoPqtz = readSections(twoDat).sections.find((x) => x.tag === 'PQTZ')!;
+new DataView(twoDat.buffer).setUint32(twoPqtz.bytes.byteOffset - twoDat.byteOffset + 16, 0x0008ff58);
+writeStick(twoT, { dat: twoDat, ext: twoFiles.ext });
+const rb3 = readBack(db, stick, readRecord(stick)!);
+const two3rb = rb3.tracks.find((t) => t.fileId === 'f-two');
+assert(two3rb?.case === 'player' && two3rb.stick.grid?.offsetMs === -168, 'a nudge on the player → player, −168 ms');
+assert(caseOf(rb3, 'f-one') === 'same', 'the other track stays same');
+
+// older record, key unchanged
+const rb4 = readBack(db, stick, stripWrote(readRecord(stick)!));
+assert(JSON.stringify(cases(rb4)) === JSON.stringify(cases(rb3)), `an older record classifies the same when keys match (${JSON.stringify(cases(rb4))})`);
+
+// older record, key moved
+saveGridEdit(db, fileOne, { tempoCenti: 12000, firstBeatMs: 40, firstBeatInBar: 1 }, 'edited', 'booth');
+const rb5 = readBack(db, stick, stripWrote(readRecord(stick)!));
+assert(caseOf(rb5, 'f-one') === 'unknown', "older record, key moved, stick isn't what Booth writes now → unknown");
+const { analysisKeyFor } = await import('../src/lib/server/stick/trackFiles');
+const oneT = trackOf('f-one');
+const nowKey = analysisKeyFor(db, 'f-one', trackId.one, join(lib, 'one.mp3'), 8000, new Map());
+assert(nowKey !== oneT.analysisKey, 'the grid edit moved the key');
+writeStick(oneT, analysisFiles(db, { fileId: 'f-one', usbPath: oneT.usbPath, analysisKey: nowKey, desired: { trackId: trackId.one, path: join(lib, 'one.mp3'), durationMs: 8000 } }, join(stick, oneT.usbPath), new Map())!);
+assert(caseOf(readBack(db, stick, stripWrote(readRecord(stick)!)), 'f-one') === 'booth', "older record, key moved, stick holds Booth's new files → booth");
+
+// dropped from the selection: the record is read, not the selection
+deletePlaylist(db, pl.id);
+const rb6 = readBack(db, stick, readRecord(stick)!);
+assert(rb6.tracks.length === 2 && caseOf(rb6, 'f-two') === 'player', 'tracks no longer selected are still read back');
+
+// analysis 'none'
+const rec7 = readRecord(stick)!;
+const rb7 = readBack(db, stick, { ...rec7, tracks: rec7.tracks.map((t) => (t.fileId === 'f-one' ? { ...t, analysisKey: 'none' } : t)) });
+assert(!rb7.tracks.some((t) => t.fileId === 'f-one') && !rb7.unreadable.some((u) => u.fileId === 'f-one'), "a track sent without analysis isn't read");
+
+// unreadable
+rmSync(join(stick, oneT.anlz.folder, `${oneT.anlz.stem}.EXT`));
+const rb8 = readBack(db, stick, readRecord(stick)!);
+assert(rb8.unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'no-ext') && !rb8.tracks.some((t) => t.fileId === 'f-one'), 'a missing .EXT is unreadable, not a case');
+assert(caseOf(rb8, 'f-two') === 'player', "and the other track's result doesn't change");
+
+// older record, Booth can't build the track's files now (its stick audio is gone): can't tell, and nothing else changes
+rmSync(join(stick, twoT.usbPath));
+const rb8b = readBack(db, stick, stripWrote(readRecord(stick)!));
+assert(caseOf(rb8b, 'f-two') === 'unknown', "a track Booth can't rebuild reads as unknown, not a crash");
+assert(rb8b.unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'no-ext'), 'the other track is still reported');
+
+// takeover
+const pdbPath = join(stick, 'PIONEER/rekordbox/export.pdb');
+writeFileSync(pdbPath, buildDatabase(Object.values(Table).map((type) => ({ type, rows: [] }))));
+const rb9 = readBack(db, stick, readRecord(stick)!);
+assert(rb9.takeover && rb9.tracks.length === 0 && rb9.unreadable.length === 0, 'a database rewritten elsewhere → takeover, no read-back');
+
+rmSync(dir, { recursive: true, force: true });
 if (failures) process.exit(1);

@@ -188,7 +188,7 @@ function prepare(db: Database, root: string, sel: StickSelection, record: StickR
 }
 
 /** True when the stick's database was written by something other than Booth (or the player adding history). */
-function rewrittenElsewhere(pdbPath: string, record: StickRecord | null): false | 'rekordbox-export' | 'rekordbox-changed' {
+export function rewrittenElsewhere(pdbPath: string, record: StickRecord | null): false | 'rekordbox-export' | 'rekordbox-changed' {
 	const sha = sha1File(pdbPath);
 	if (!sha) return false;
 	// No record, or one set up but never synced: the export isn't Booth's.
