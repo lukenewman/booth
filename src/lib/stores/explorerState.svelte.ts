@@ -12,55 +12,10 @@ import { DEFAULT_SORT, type SortKey } from '$lib/types';
 import { parseGenreFilter, genreFilterToParams, type GenreFilter } from '$lib/genreFilter';
 import { ALL_FORMATS, parseFormatFilter, formatFilterToParams, type FormatFilter } from '$lib/formatFilter';
 
-export type NavSection = 'hub' | 'library' | 'sources' | 'add' | 'playlist' | 'stick';
-export interface NavValue { section: NavSection; item: string; }
-
-export type EntityKind = 'releases' | 'tracks' | 'artists';
+import { DEFAULT_NAV, parseNav, navEntityHint, navToString, type NavSection, type NavValue, type EntityKind } from '$lib/nav';
+export { parseNav, navEntityHint, navToString, type NavSection, type NavValue, type EntityKind };
 
 const ENTITY_CYCLE: EntityKind[] = ['releases', 'tracks', 'artists'];
-
-const DEFAULT_NAV: NavValue = { section: 'library', item: 'all' };
-
-/**
- * Parse a `?nav=section:item` value. Old `library:all-releases` /
- * `library:all-tracks` URLs redirect to the consolidated `library:all` item
- * and carry their entity-kind forward via the returned `entityHint`.
- */
-export function parseNav(raw: string | null): { nav: NavValue; entityHint: EntityKind | null } {
-  if (!raw) return { nav: { ...DEFAULT_NAV }, entityHint: null };
-  const [section, item] = raw.split(':');
-  if (section !== 'hub' && section !== 'library' && section !== 'sources' && section !== 'add' && section !== 'playlist' && section !== 'stick') {
-    return { nav: { ...DEFAULT_NAV }, entityHint: null };
-  }
-  if (!item) return { nav: { ...DEFAULT_NAV }, entityHint: null };
-  if (section === 'library' && item === 'all-releases') {
-    return { nav: { section: 'library', item: 'all' }, entityHint: 'releases' };
-  }
-  if (section === 'library' && item === 'all-tracks') {
-    return { nav: { section: 'library', item: 'all' }, entityHint: 'tracks' };
-  }
-  const nav: NavValue = { section, item };
-  return { nav, entityHint: navEntityHint(nav) };
-}
-
-/**
- * Rail items that only make sense under one entity lens. `library:starred` is
- * a tracks concept and `library:unvetted` a releases concept, so landing on
- * either with the wrong lens active shows an empty or nonsensical list.
- *
- * This only sets the lens on arrival — `Tab` still switches it afterward.
- */
-export function navEntityHint(nav: NavValue): EntityKind | null {
-  if (nav.section !== 'library') return null;
-  if (nav.item === 'starred') return 'tracks';
-  if (nav.item === 'unvetted') return 'releases';
-  if (nav.item === 'untagged') return 'releases';
-  return null;
-}
-
-export function navToString(nav: NavValue): string {
-  return `${nav.section}:${nav.item}`;
-}
 
 class ExplorerState {
   nav = $state<NavValue>({ ...DEFAULT_NAV });
@@ -81,11 +36,14 @@ class ExplorerState {
   // in Add means nothing as a library filter, and the reverse. Each section
   // keeps the last query it had while you're elsewhere. Not persisted — only
   // the current section's query is in the URL.
+  /** Set by `hydrate` from an old Add → Discogs link; the controller runs the Discogs search once and clears it. */
+  discogsOnArrival = false;
   private queries = new Map<NavSection, string>();
 
   hydrate(params: URLSearchParams) {
     const parsed = parseNav(params.get('nav'));
     this.nav = parsed.nav;
+    this.discogsOnArrival = parsed.openDiscogs;
     this.id = params.get('id');
     this.q = params.get('q') ?? '';
     const entity = params.get('entity');

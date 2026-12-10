@@ -96,9 +96,6 @@
         focusSearch: () => {
           document.querySelector<HTMLInputElement>('input.search')?.focus();
         },
-        openScanner: () => {
-          document.querySelector<HTMLButtonElement>('button[title^="Scan barcode"]')?.click();
-        },
         moveDown: () => {
           const rows = Array.from(
             document.querySelectorAll<HTMLButtonElement>('.body button.row-btn'),
@@ -255,8 +252,8 @@
           const trackId = active.dataset.id;
           if (!trackId) return;
           // Only meaningful for track rows: the tracks lens, or inside a playlist.
-          // Add → Discogs rows are search hits whatever the stored lens says.
-          if (explorerState.nav.section === 'add') return;
+          // Discogs result rows are search hits whatever the lens says.
+          if (active.dataset.discogsHit !== undefined) return;
           if (explorerState.entity !== 'tracks' && explorerState.nav.section !== 'playlist') return;
           pickerTarget = { kind: 'track', id: trackId };
         },
@@ -266,7 +263,8 @@
           if (!(active instanceof HTMLElement) || !active.matches('.row-btn, .card-btn')) return;
           const releaseId = active.dataset.id;
           // Library release rows only: in the tracks lens or a playlist data-id
-          // is a track, and in Add → Discogs it is a Discogs search hit.
+          // is a track, and on a Discogs result row it is a Discogs search hit.
+          if (active.dataset.discogsHit !== undefined) return;
           if (!releaseId || explorerState.entity !== 'releases' || explorerState.nav.section !== 'library') return;
           pickerTarget = { kind: 'release', id: releaseId };
         },
@@ -295,10 +293,6 @@
         },
       },
       {
-        isScannerOpen: () => !!document.querySelector('.scanner-overlay'),
-        // The scan button only renders in Add → Discogs, so its presence is
-        // what tells `s` which of its two meanings applies.
-        isScannerAvailable: () => !!document.querySelector('button[title^="Scan barcode"]'),
         // The toolbar omits the toggle for rail items that have no
         // tracks-side concept (Add → Discogs today). The toolbar's `.toggle`
         // element going missing is the DOM-driven signal — Tab becomes a

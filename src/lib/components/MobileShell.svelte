@@ -83,7 +83,7 @@
     explorerState.setEntity(null);
     sourcesOpen = false;
     if (t === 'add') {
-      explorerState.setNav({ section: 'add', item: 'discogs' });
+      explorerState.setNav({ section: 'library', item: 'all' }); // the Add tab leaves in the phone task
       return;
     }
     if (t === 'playlists') {
@@ -109,7 +109,7 @@
     return onCloudChange(() => {
       void c.reloadCounts();
       void genresStore.load(true);
-      if (explorerState.nav.section === 'add') return;
+      if (c.discogsOpen) return;
       void c.reloadListInPlace();
       if (explorerState.id) void c.reloadDetail();
       void playlists.loadList();

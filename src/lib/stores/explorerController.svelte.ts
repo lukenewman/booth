@@ -84,10 +84,16 @@ export function createExplorerController() {
   // match count while a query is typed; null until the unfiltered load lands.
   let unfilteredTotal = $state<number | null>(null);
 
-  // Add → Discogs: raw search hits (with masterId) + which master is drilled
-  // into. The displayed list is derived from these via groupByMaster, so it's
-  // kept separate from `listItems` (which serves library/sources views).
+  // Searching Discogs from Browse: raw search hits (with masterId) + which
+  // master is drilled into. The displayed rows are derived from these via
+  // groupByMaster, kept apart from `listItems` (the library rows above them).
+  // Discogs is searched only on request (the row, ⌘↩, a scan, an old Add
+  // link), never per keystroke: `discogsQuery` is the text last searched, and
+  // the block shows only while the search box still says exactly that.
   let searchHits = $state<SearchHit[]>([]);
+  let discogsQuery = $state<string | null>(null);
+  let discogsLoading = $state(false);
+  let discogsGen = 0;
   let drillMasterId = $state<number | null>(null);
   // Filters a drilled master's versions by what's etched in the dead wax.
   // Belongs to one drill-in: entering or leaving a version list clears it.
@@ -205,7 +211,7 @@ export function createExplorerController() {
    * load it is dropped, since that load fetches the list anew.
    */
   async function reloadListInPlace() {
-    if (explorerState.nav.section === 'add' || explorerState.nav.section === 'playlist' || explorerState.nav.section === 'stick' || explorerState.nav.section === 'hub' || isAttentionView) return;
+    if (explorerState.nav.section === 'playlist' || explorerState.nav.section === 'stick' || explorerState.nav.section === 'hub' || isAttentionView) return;
     if (listLoading) { if (!loadingFresh) reloadAfterPage = true; return; }
     if (reloadRunning) { reloadAgain = true; return; }
     reloadRunning = true;
@@ -250,7 +256,6 @@ export function createExplorerController() {
     return 'done';
   }
 
-  // Add → Discogs uses the Discogs search API; everything else uses library endpoints.
   async function loadList(reset: boolean) {
     // Pagination loads (reset=false) still guard against concurrency.
     // Reset loads always proceed — they capture the current generation so any
@@ -271,24 +276,6 @@ export function createExplorerController() {
     const offset = reset ? 0 : listItems.length;
 
     try {
-      if (explorerState.nav.section === 'add' && explorerState.nav.item === 'discogs') {
-        // A fresh search resets any master drill-down. The displayed list is
-        // derived from `searchHits` (see `addItems` below), so we only store
-        // the raw hits here. /api/discogs/search wraps results as {results:[…]}.
-        drillMasterId = null;
-        runoutQuery = '';
-        const q = explorerState.q.trim();
-        if (!q) {
-          searchHits = [];
-          listHasMore = false;
-          return;
-        }
-        const res = await fetch(`/api/discogs/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
-        searchHits = res?.error ? [] : ((res?.results ?? []) as SearchHit[]);
-        listHasMore = false;
-        return;
-      }
-
       const q = explorerState.q;
       if (reset && !q) unfilteredTotal = null;
       const request = listRequest(offset, 200);
@@ -358,7 +345,12 @@ export function createExplorerController() {
   // While a session is open it can be minimized to a floating pill so the user
   // can keep browsing; the recorder store keeps capturing regardless.
 
+  // Bumped by every detail load: a slower, older load (the library probe can
+  // take three requests) must not land on top of a newer one.
+  let detailGen = 0;
+
   async function loadDetail() {
+    const gen = ++detailGen;
     if (!explorerState.id) {
       detailKind = null;
       detailData = null;
@@ -373,8 +365,12 @@ export function createExplorerController() {
       return;
     }
 
-    if (explorerState.nav.section === 'add' && explorerState.nav.item === 'discogs') {
-      // Detail comes from the in-memory search result, not a library fetch.
+    // A Discogs hit's detail comes from the in-memory search result, not a
+    // library fetch. Library ids are ULIDs and Discogs ids numbers, so an id
+    // found among the hits is never a library row.
+    // Untracked: the detail effect must not rerun on every keystroke (`discogsOpen` reads the query).
+    const id = explorerState.id;
+    if (untrack(() => discogsOpen && searchHits.some((h) => String(h.id) === id))) {
       // Look in every hit, not just the rows on screen: a version folded into
       // an undrilled master row (a deep link, or a reload) is still a valid
       // selection, and reading the displayed rows would also re-run this on
@@ -437,12 +433,16 @@ export function createExplorerController() {
     const endpoints = orderedDetailEndpoints(currentEntity, explorerState.id);
     for (const { kind, url } of endpoints) {
       const res = await fetch(url);
+      if (gen !== detailGen) return;
       if (res.ok) {
+        const data = await res.json();
+        if (gen !== detailGen) return;
         detailKind = kind;
-        detailData = await res.json();
+        detailData = data;
         return;
       }
     }
+    if (gen !== detailGen) return;
     detailKind = null;
     detailData = null;
   }
@@ -480,10 +480,36 @@ export function createExplorerController() {
   // the view hides the toggle, so it always reads as releases. The stored lens
   // is left alone (and stays in the URL), so leaving Add restores it — but
   // honouring it here showed the library's tracks with no switcher to escape.
-  const isAddView = $derived(explorerState.nav.section === 'add');
-  const currentEntity = $derived<'releases' | 'tracks' | 'artists'>(
-    isAddView ? 'releases' : explorerState.entity,
+  const currentEntity = $derived<'releases' | 'tracks' | 'artists'>(explorerState.entity);
+  // Shells still read this until the Discogs block lands in the Browse list.
+  const isAddView = false;
+
+  /** The Search Discogs row shows on Browse → All whenever the search box has text. */
+  const discogsAvailable = $derived(
+    explorerState.nav.section === 'library' && explorerState.nav.item === 'all' && explorerState.q.trim() !== '',
   );
+  /** The Discogs block is open while the search box still holds the text last searched on Discogs. */
+  const discogsOpen = $derived(discogsAvailable && discogsQuery !== null && discogsQuery === explorerState.q.trim());
+
+  /**
+   * One Discogs search for what's in the search box. Results are releases, so
+   * the lens switches to releases. A fresh search resets any drill-down.
+   */
+  async function searchDiscogs(): Promise<void> {
+    if (!discogsAvailable) return;
+    if (explorerState.entity !== 'releases') explorerState.setEntityKind('releases');
+    drillMasterId = null;
+    runoutQuery = '';
+    const q = explorerState.q.trim();
+    discogsQuery = q;
+    discogsLoading = true;
+    const gen = ++discogsGen;
+    // /api/discogs/search wraps results as {results:[…]}; an error shows as no results.
+    const res = await fetch(`/api/discogs/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => null);
+    if (gen !== discogsGen) return;
+    searchHits = !res || res.error ? [] : ((res.results ?? []) as SearchHit[]);
+    discogsLoading = false;
+  }
   const isSourcesView = $derived(explorerState.nav.section === 'sources');
   const isPlaylistView = $derived(explorerState.nav.section === 'playlist');
   const isAttentionView = $derived(explorerState.nav.section === 'library' && explorerState.nav.item === 'attention');
@@ -616,7 +642,7 @@ export function createExplorerController() {
   // few characters are typed most of the list is ready. Leaving the list, or
   // the add view, stops the load (what's loaded stays cached).
   const drilledVersionIds = $derived(
-    isAddView && drilledMaster ? drilledMaster.versions.map((v) => v.id) : null,
+    discogsOpen && drilledMaster ? drilledMaster.versions.map((v) => v.id) : null,
   );
   $effect(() => {
     const ids = drilledVersionIds;
@@ -645,11 +671,9 @@ export function createExplorerController() {
     };
   });
 
-  // The toggle is suppressed only for rail items where tracks aren't a
-  // meaningful concept at all — currently just Add → Discogs (the Discogs
-  // search API returns releases only). Stub sources still show the toggle
-  // (greys out the EmptyState below, not the chip).
-  const showEntityToggle = $derived(!isAddView);
+  // Always shown: Discogs results are releases, and pressing Search Discogs
+  // switches the lens to releases itself.
+  const showEntityToggle = true;
 
   /**
    * When a tracks-mode listview lands on a source that doesn't contribute
@@ -665,7 +689,6 @@ export function createExplorerController() {
   );
 
   const toolbarPlaceholder = $derived.by(() => {
-    if (isAddView) return 'Search Discogs…';
     const n = unfilteredTotal;
     const noun = currentEntity === 'tracks' ? 'track' : currentEntity === 'artists' ? 'artist' : 'release';
     if (n === null) return `Search ${noun}s…`;
@@ -673,19 +696,12 @@ export function createExplorerController() {
   });
 
   const discogsSearchUrl = $derived.by(() => {
-    if (!isAddView) return null;
+    if (!discogsOpen) return null;
     const q = explorerState.q.trim();
-    if (!q) return null;
     return `https://www.discogs.com/search?q=${encodeURIComponent(q)}&type=all`;
   });
 
   const toolbarMeta = $derived.by(() => {
-    if (isAddView) {
-      const q = explorerState.q.trim();
-      if (!q) return '';
-      const n = addItems.length;
-      return `${n} result${n === 1 ? '' : 's'}`;
-    }
     const noun =
       currentEntity === 'tracks'  ? 'tracks'
       : currentEntity === 'artists' ? 'artists'
@@ -738,7 +754,7 @@ export function createExplorerController() {
   $effect(() => {
     explorerState.nav.section;
     explorerState.nav.item;
-    untrack(() => { plDetail = null; });
+    untrack(() => { plDetail = null; discogsQuery = null; });
   });
 
   // ----- URL sync ------------------------------------------------------------
@@ -774,6 +790,15 @@ export function createExplorerController() {
   onMount(async () => {
     explorerState.hydrate(page.url.searchParams);
     await Promise.all([loadSourcesAndCounts(), collection.load(), playlists.loadList(), genresStore.load()]);
+    // An old Add → Discogs link was a Discogs search: run it once on arrival,
+    // then reload the detail so a `?id=` hit is selected once its hit exists.
+    if (explorerState.discogsOnArrival) {
+      explorerState.discogsOnArrival = false;
+      if (discogsAvailable) {
+        await searchDiscogs();
+        await loadDetail();
+      }
+    }
   });
 
   // ----- Add → Discogs CTA ---------------------------------------------------
@@ -939,7 +964,7 @@ export function createExplorerController() {
   /**
    * Unified CTA payload for ReleaseDetail. Three states:
    *  - Already in Discogs collection → quiet "✓ In your Discogs collection — undo" row.
-   *  - Add → Discogs search hit not yet owned → primary "+ Add to Discogs collection".
+   *  - Discogs search hit not yet owned → primary "+ Add to Discogs collection".
    *  - Otherwise → null.
    */
   const releaseDetailCta = $derived.by(() => {
@@ -956,7 +981,7 @@ export function createExplorerController() {
         onClick: () => handleRemove(discogsReleaseId),
       };
     }
-    if (isAddView && detailData._isDiscogsSearchHit) {
+    if (detailData._isDiscogsSearchHit) {
       return {
         variant: 'primary' as const,
         label: '+ Add to Discogs collection',
@@ -1160,6 +1185,10 @@ export function createExplorerController() {
     get selectedSource() { return selectedSource; },
     get currentEntity() { return currentEntity; },
     get isAddView() { return isAddView; },
+    get discogsQuery() { return discogsQuery; },
+    get discogsOpen() { return discogsOpen; },
+    get discogsAvailable() { return discogsAvailable; },
+    get discogsLoading() { return discogsLoading; },
     get isSourcesView() { return isSourcesView; },
     get isPlaylistView() { return isPlaylistView; },
     get isAttentionView() { return isAttentionView; },
@@ -1188,6 +1217,7 @@ export function createExplorerController() {
     openReleaseFromPlayer,
     onAddRowSelect,
     popDrill,
+    searchDiscogs,
     handleUndo,
     handleSync,
     reloadAfterSync,

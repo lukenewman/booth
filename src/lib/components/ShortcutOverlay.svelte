@@ -10,7 +10,7 @@
   const shortcuts: { key: string; label: string }[] = [
     { key: '[  ]', label: 'Previous / next rail item' },
     { key: '/', label: 'Focus search' },
-    { key: 's', label: 'Star selected track  •  scan barcode in Add → Discogs' },
+    { key: 's', label: 'Star selected track' },
     { key: 'v', label: 'Mark release vetted (advances in Unvetted)' },
     { key: 'g', label: 'Edit genres & styles (advances in Untagged)' },
     { key: 'tab', label: 'Toggle tracks / releases' },
