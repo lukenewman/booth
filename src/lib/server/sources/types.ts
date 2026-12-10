@@ -71,6 +71,8 @@ export interface IngestReport {
   alreadyHaveNames?: string[];
   /** Zips whose tracks all went in, moved to the Trash (BOO-290). Absent on older runs. */
   unzipped?: string[];
+  /** Dropped folders whose tracks all went in, moved to the Trash with their leftovers (BOO-292). Absent on older runs. */
+  cleared?: string[];
 }
 
 export interface SyncResult {

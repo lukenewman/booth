@@ -12,7 +12,7 @@ export interface HubLive {
   storage: Pick<StorageSummary, 'path' | 'chosen' | 'hasFiles'>;
 }
 
-interface RunIngest { ingested?: number; added?: DropAdded[]; alreadyHaveNames?: string[]; alreadyHave?: number; failed?: { path: string; error: string; zip?: string }[]; unzipped?: string[] }
+interface RunIngest { ingested?: number; added?: DropAdded[]; alreadyHaveNames?: string[]; alreadyHave?: number; failed?: { path: string; error: string; zip?: string }[]; unzipped?: string[]; cleared?: string[] }
 
 /** The ingest part of a run's summary, parsed; old runs lack `added` and `alreadyHaveNames`, which read as empty. */
 function parseRun(row: { at: string; ingest: string }): DropRun & { ingested: number } {
@@ -26,6 +26,7 @@ function parseRun(row: { at: string; ingest: string }): DropRun & { ingested: nu
     // A track from a zip is named with its zip; a zip that couldn't be unpacked is its own name.
     failed: (Array.isArray(ingest.failed) ? ingest.failed : []).map((f) => ({ name: f.zip && f.zip !== basename(f.path) ? `${f.zip} › ${basename(f.path)}` : basename(f.path), error: f.error })),
     unzipped: Array.isArray(ingest.unzipped) ? ingest.unzipped : [],
+    cleared: Array.isArray(ingest.cleared) ? ingest.cleared : [],
   };
 }
 

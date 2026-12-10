@@ -95,6 +95,7 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
       added: ingest.added,
       alreadyHaveNames: ingest.alreadyHaveNames,
       unzipped: ingest.unzipped,
+      cleared: ingest.cleared,
     },
   };
 }

@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { readTags, type FileTags } from '../../library/tags';
 import type { FileRow } from '../../library/fileList';
 import { WRITABLE } from '../../library/migration';
@@ -7,7 +7,7 @@ import type { BoothTrackFacts } from '../../library/tag_schema';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import type { SourceRelease, SourceTrack } from '../types';
 import { isSingleReleaseKey } from './release_key';
-import { dedupePath, ingestTargetPath, isAudioFile, pickStable, updateSeen, type Seen } from './ingest_paths';
+import { dedupePath, ingestTargetPath, isAudioFile, pickStable, SETTLE_MIN_MS, updateSeen, type Seen } from './ingest_paths';
 import { freeBytes, freshDir, gb, holdsFiles, isStuck, isZip, readZipIndex, rememberStuck, unpackedSize, unpackZip, UNZIP_DIR, zipProblem, ZipProblem, zipTools } from './zip_drop';
 import {
   DATE_ADDED_KEY,
@@ -40,6 +40,8 @@ export interface IngestSummary {
   alreadyHaveNames: string[];
   /** Zips whose every track is now in Booth, moved to the Trash with what was left of them. */
   unzipped: string[];
+  /** Dropped folders whose every track is now in Booth, moved to the Trash with what was left in them (cover art, PDFs). */
+  cleared: string[];
 }
 
 export interface AddedItem { artist: string; album: string | null; tracks: number }
@@ -156,7 +158,7 @@ export async function runInboxIngest(
   libraryRoot: string,
   deps?: IngestDeps,
 ): Promise<IngestSummary> {
-  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0, added: [], alreadyHaveNames: [], unzipped: [] };
+  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0, added: [], alreadyHaveNames: [], unzipped: [], cleared: [] };
 
   // Create the inbox rather than skipping: a folder you are supposed to drop
   // files into has to exist before anyone can drop anything into it.
@@ -176,11 +178,16 @@ export async function runInboxIngest(
   const ctx: PassContext = { inboxRoot, libraryRoot, deps, summary, filedThisPass: new Set() };
   summary.waiting = current.size - ready.size + (zips.size - readyZips.length - stuckCount);
 
+  // The dropped folders (top level of the drop folder) a track was dealt with from this pass.
+  const touched = new Set<string>();
   for (const path of ready) {
-    await importFile(path, ctx, { park: true });
+    const out = await importFile(path, ctx, { park: true });
     current.delete(path);
+    const top = topFolder(inboxRoot, path);
+    if (top && out.kind !== 'failed') touched.add(top);
   }
   for (const zip of readyZips) await importZip(zip, ctx);
+  for (const dir of [...touched].sort()) await clearLeftovers(dir, ctx);
 
   // Filed and failed files drop out of the memory; the rest keep their first-seen times.
   for (const path of [...seenNow.keys()]) if (!current.has(path)) seenNow.delete(path);
@@ -322,6 +329,67 @@ async function importZip(zip: string, ctx: PassContext): Promise<void> {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/** How long a leftover must have sat unchanged before its folder can go; a verify script sets 0. */
+export const leftoverRules = { minAgeMs: SETTLE_MIN_MS };
+
+/** The drop folder's top-level folder `path` sits in, or null for a file at the top. */
+function topFolder(inboxRoot: string, path: string): string | null {
+  const rel = relative(inboxRoot, path);
+  const first = rel.split(sep)[0];
+  return rel.includes(sep) && first !== '..' ? join(inboxRoot, first) : null;
+}
+
+/**
+ * BOO-292: a dropped folder a track came out of this pass, once it holds no
+ * music, goes to the Trash with what's left in it (cover art, PDFs, logs), the
+ * same way a zip's leftovers do (BOO-290). It stays while anything in it is
+ * still on its way in: audio of any kind (waiting, failed, empty), a zip, a
+ * download in progress, or a file that changed in the last few seconds (a copy
+ * still landing). Never Booth's own folders, nor a folder that holds Booth's
+ * folder. Loose files at the top of the drop folder aren't touched: nothing
+ * says what they belong to.
+ */
+async function clearLeftovers(dir: string, ctx: PassContext): Promise<void> {
+  const name = basename(dir);
+  if (name.startsWith('.') || name === ALREADY_IN_BOOTH || name === 'Booth Backup') return;
+  const lib = resolve(ctx.libraryRoot);
+  if (lib === resolve(dir) || lib.startsWith(resolve(dir) + sep)) return;
+  if (!existsSync(dir) || stillArriving(dir, Date.now())) return;
+  try {
+    await zipTools.trash(dir);
+    ctx.summary.cleared.push(name);
+  } catch (err) {
+    console.warn(`[ingest] leftovers in ${name} couldn’t go to the Trash; they stay in the drop folder:`, err);
+  }
+}
+
+/** Does anything under `dir` say it's still on its way in? See `clearLeftovers`. */
+function stillArriving(dir: string, now: number): boolean {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return true;
+  }
+  for (const e of entries) {
+    const path = join(dir, e.name);
+    const lower = e.name.toLowerCase();
+    if (isPartialDownloadDir(e.name) || lower.endsWith('.part') || lower.endsWith('.crdownload')) return true;
+    if (e.isDirectory()) {
+      if (e.name === 'Booth Backup' || stillArriving(path, now)) return true;
+      continue;
+    }
+    if (isAudioFile(path) || isZip(path)) return true;
+    try {
+      const st = lstatSync(path);
+      if (now - Math.max(st.ctimeMs, st.birthtimeMs) < leftoverRules.minAgeMs) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Count a filed track under its album, or as a loose single of its own. */

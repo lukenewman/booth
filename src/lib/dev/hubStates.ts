@@ -87,7 +87,7 @@ const zipDrop: HubSummary['drop'] = { ...emptyDrop, stuck: [{ name: 'Example Alb
 const importedDrop: HubSummary['drop'] = {
   ...emptyDrop,
   lastImport: { at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }, { artist: 'Another Artist – A Single', album: null, tracks: 1 }] },
-  recent: [{ at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }], alreadyHave: ['already-have.mp3'], failed: [{ name: 'broken.mp3', error: 'unreadable' }], unzipped: ['Example Album.zip'] }],
+  recent: [{ at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }], alreadyHave: ['already-have.mp3'], failed: [{ name: 'broken.mp3', error: 'unreadable' }], unzipped: ['Example Album.zip'], cleared: ['Example Artist - Example Album'] }],
 };
 const emptyStorage: HubSummary['storage'] = { path: '~/Music/Booth/Library', chosen: false, hasFiles: false, releases: 0, bytes: 0 };
 const fullStorage: HubSummary['storage'] = { path: '~/Music/Booth/Library', chosen: true, hasFiles: true, releases: 900, bytes: 48e9 };

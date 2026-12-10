@@ -10,8 +10,8 @@ export interface FilesState { releases: number; managed: number; handedOver: num
 export interface DropAdded { artist: string; album: string | null; tracks: number }
 /** A zip left in the drop folder, and why; `failed` lists its tracks that couldn't be added, when that's why. */
 export interface DropStuckZip { name: string; problem: string; failed: { name: string; error: string }[] }
-/** `unzipped`: zips whose tracks all went in, moved to the Trash. Older runs read as none. */
-export interface DropRun { at: string; added: DropAdded[]; alreadyHave: string[]; failed: { name: string; error: string }[]; unzipped: string[] }
+/** `unzipped`: zips whose tracks all went in, moved to the Trash; `cleared`: dropped folders whose leftovers went there too. Older runs read as none. */
+export interface DropRun { at: string; added: DropAdded[]; alreadyHave: string[]; failed: { name: string; error: string }[]; unzipped: string[]; cleared: string[] }
 /** The Add to Library drop folder: where it is, what waits in it, and what the last drops brought in. Paths are tilde paths. */
 export interface DropSummary {
   path: string;

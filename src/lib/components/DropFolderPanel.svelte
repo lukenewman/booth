@@ -73,6 +73,9 @@
         {#each run.unzipped as z, u (u)}
           <div class="item muted">{z} unpacked and moved to the Trash</div>
         {/each}
+        {#each run.cleared as c, v (v)}
+          <div class="item muted">What was left in “{c}” moved to the Trash</div>
+        {/each}
         {#each run.failed as f, m (m)}
           <div class="item fail">{f.name} <span class="why">{f.error}</span></div>
         {/each}
