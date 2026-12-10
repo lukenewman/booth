@@ -36,12 +36,12 @@ export function yourEdits(db: Database, fileId: string): Wrote['mine'] {
 }
 
 export function wroteFrom(db: Database, fileId: string, files: { dat: Uint8Array; ext: Uint8Array }): Wrote {
-	const { cues, grid } = readStickAnalysis(files);
-	return { cues, grid, mine: yourEdits(db, fileId) };
+	const { cues, grid, listsDisagree } = readStickAnalysis(files);
+	return { cues, grid, mine: yourEdits(db, fileId), ...(listsDisagree ? { listsDisagree } : {}) };
 }
 
-/** What Booth would write for this track now, read back; null when it would write no analysis. */
+/** What Booth would write for this track now, read back; null when it would write no analysis. Reads no stick audio. */
 export function wroteNow(db: Database, root: string, target: AnalysisTarget, rbIndex: Map<string, LocalAnalysis[]>): Wrote | null {
-	const files = analysisFiles(db, target, join(root, target.usbPath), rbIndex);
+	const files = analysisFiles(db, target, join(root, target.usbPath), rbIndex, { fingerprintOnly: true });
 	return files ? wroteFrom(db, target.fileId, files) : null;
 }

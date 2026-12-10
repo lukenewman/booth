@@ -4,7 +4,7 @@
 // Then, on a scratch stick synced by the engine (needs ffmpeg): the record keeps
 // what Booth wrote and hashes of your edits, and works it out for older records.
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readSections } from '../src/lib/server/cdj/anlz';
@@ -325,6 +325,63 @@ const two3rb = rb3.tracks.find((t) => t.fileId === 'f-two');
 assert(two3rb?.case === 'player' && two3rb.stick.grid?.offsetMs === -168, 'a nudge on the player → player, −168 ms');
 assert(caseOf(rb3, 'f-one') === 'same', 'the other track stays same');
 
+// --- BOO-297: loose ends before the read-back acts.
+const { wroteNow } = await import('../src/lib/server/stick/wrote');
+const targetOf = (fileId: string, k: string) => {
+	const t = trackOf(fileId);
+	return { fileId, usbPath: t.usbPath, analysisKey: t.analysisKey, desired: { trackId: trackId[k], path: join(lib, `${k}.mp3`), durationMs: 8000 } };
+};
+// fingerprint without the audio
+const oneMp3 = join(stick, trackOf('f-one').usbPath);
+const oneNow = wroteNow(db, stick, targetOf('f-one', 'one'), new Map());
+assert(!!oneNow && sameAnalysis(oneNow, trackOf('f-one').wrote!), "fingerprint without the audio: same as what went out");
+renameSync(oneMp3, `${oneMp3}.away`);
+let noAudio: ReturnType<typeof wroteNow> = null;
+threw = false;
+try {
+	noAudio = wroteNow(db, stick, targetOf('f-one', 'one'), new Map());
+} catch {
+	threw = true;
+}
+renameSync(`${oneMp3}.away`, oneMp3);
+assert(!threw && !!noAudio && sameAnalysis(noAudio, trackOf('f-one').wrote!), "fingerprinting doesn't read the stick's MP3");
+
+// disagreeing lists from Booth aren't news
+const oneT0 = trackOf('f-one');
+const oneSaved = stickFiles(oneT0);
+writeStick(oneT0, { dat: withCues(oneSaved.dat, 'DAT', [...readCues(oneSaved.ext), { start: 6, num: 1, name: '' }], 120), ext: oneSaved.ext });
+const ldOf = (rb: ReturnType<typeof readBack>) => rb.tracks.find((t) => t.fileId === 'f-one')?.listsChanged;
+assert(ldOf(readBack(db, stick, readRecord(stick)!)) === true, "the stick's lists disagree and Booth's didn't → listsChanged");
+const recLD = readRecord(stick)!;
+recLD.tracks.find((t) => t.fileId === 'f-one')!.wrote!.listsDisagree = true;
+assert(ldOf(readBack(db, stick, recLD)) === false, 'Booth wrote disagreeing lists → not listsChanged');
+// the dry run says listsChanged (on a file copy of the library)
+const dbFile = join(dir, 'lib.db');
+const dryRun = () => {
+	rmSync(dbFile, { force: true });
+	writeFileSync(dbFile, db.serialize());
+	const p = Bun.spawnSync(['bun', 'scripts/stick-readback.ts', '--root', stick, '--db', dbFile], { env: { ...process.env, BOOTH_ANALYSIS_PATH: join(dir, 'analysis') } });
+	return p.stdout.toString() + p.stderr.toString();
+};
+const dry1 = dryRun();
+assert(/listsChanged/.test(dry1) && !/listsDisagree/.test(dry1), `the dry run prints listsChanged (${dry1.split('\n').filter((l) => /lists/.test(l)).join(' | ')})`);
+writeStick(oneT0, oneSaved);
+
+// unreadable, missing, not in the library
+const oneDat = join(stick, oneT0.anlz.folder, `${oneT0.anlz.stem}.DAT`);
+writeFileSync(oneDat, oneSaved.dat.subarray(0, Math.floor(oneSaved.dat.length / 2)));
+assert(readBack(db, stick, readRecord(stick)!).unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'unreadable'), '.DAT cut short → unreadable');
+rmSync(oneDat);
+assert(readBack(db, stick, readRecord(stick)!).unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'missing'), 'no .DAT → missing');
+writeStick(oneT0, oneSaved);
+const recG = readRecord(stick)!;
+const withGone = { ...recG, tracks: [...recG.tracks, { ...recG.tracks.find((t) => t.fileId === 'f-two')!, fileId: 'f-gone' }] };
+assert(readBack(db, stick, withGone).unreadable.some((u) => u.fileId === 'f-gone' && u.reason === 'not-in-library'), 'a record track with no file row → not-in-library');
+// trackOf wins when it answers; the read-back's own lookup covers the rest
+const rbT = readBack(db, stick, withGone, { trackOf: (id) => (id === 'f-gone' ? { trackId: trackId.two, path: join(lib, 'two.mp3'), durationMs: 8000 } : undefined) });
+assert(rbT.tracks.some((t) => t.fileId === 'f-gone') && !rbT.unreadable.some((u) => u.fileId === 'f-gone'), 'trackOf answers for a file the library lookup misses');
+assert(caseOf(rbT, 'f-one') === 'same' && caseOf(rbT, 'f-two') === 'player', 'tracks trackOf leaves out are still looked up');
+
 // older record, key unchanged
 const rb4 = readBack(db, stick, stripWrote(readRecord(stick)!));
 assert(JSON.stringify(cases(rb4)) === JSON.stringify(cases(rb3)), `an older record classifies the same when keys match (${JSON.stringify(cases(rb4))})`);
@@ -356,11 +413,24 @@ const rb8 = readBack(db, stick, readRecord(stick)!);
 assert(rb8.unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'no-ext') && !rb8.tracks.some((t) => t.fileId === 'f-one'), 'a missing .EXT is unreadable, not a case');
 assert(caseOf(rb8, 'f-two') === 'player', "and the other track's result doesn't change");
 
-// older record, Booth can't build the track's files now (its stick audio is gone): can't tell, and nothing else changes
+// older record, the stick audio is gone: the fingerprint doesn't need it
 rmSync(join(stick, twoT.usbPath));
+const rb8a = readBack(db, stick, stripWrote(readRecord(stick)!));
+assert(caseOf(rb8a, 'f-two') === 'player', 'an older record is worked out without the stick audio');
+// older record, Booth can't build the track's files now (its analysis is gone): can't tell, and nothing else changes
+const twoWave = waveformPath('f-two');
+renameSync(twoWave, `${twoWave}.away`);
 const rb8b = readBack(db, stick, stripWrote(readRecord(stick)!));
-assert(caseOf(rb8b, 'f-two') === 'unknown', "a track Booth can't rebuild reads as unknown, not a crash");
+const two8b = rb8b.tracks.find((t) => t.fileId === 'f-two');
+assert(two8b?.case === 'unknown' && two8b.wrote === null, "a track Booth can't rebuild reads as unknown with nothing to compare, not a crash");
 assert(rb8b.unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'no-ext'), 'the other track is still reported');
+const recBefore8 = readRecord(stick)!;
+writeRecord(stick, stripWrote(recBefore8));
+const dry8 = dryRun();
+const dryTwo = dry8.split('\n').find((l) => l.includes(twoT.usbPath)) ?? '';
+assert(/unknown/.test(dryTwo) && !/→/.test(dryTwo), `the dry run prints unknown, not a cue count (${dryTwo.trim()})`);
+writeRecord(stick, recBefore8);
+renameSync(`${twoWave}.away`, twoWave);
 
 // takeover
 const pdbPath = join(stick, 'PIONEER/rekordbox/export.pdb');

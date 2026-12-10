@@ -106,11 +106,11 @@ function baseAnalysisKey(db: Database, fileId: string, trackId: string, path: st
 	return row.grid_period_ms != null ? `booth:${row.version}:${row.analysed_at}:s${shiftOf(db, fileId, path).toFixed(1)}` : `booth:${row.version}:${row.analysed_at}`;
 }
 
-/** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy. */
-function withTrackCues(db: Database, t: AnalysisTarget, stickFile: string, files: { dat: Uint8Array; ext: Uint8Array; tempoCenti: number }) {
+/** Fills the files' cue lists (both are built or copied with empty ones). MP3 cues carry a seek hint into the stick copy, unless only fingerprinting. */
+function withTrackCues(db: Database, t: AnalysisTarget, stickFile: string | null, files: { dat: Uint8Array; ext: Uint8Array; tempoCenti: number }) {
 	const cues = stickCues(db, t.fileId, t.desired.trackId, t.desired.path).cues;
 	if (!cues.length) return files;
-	const frames = /\.mp3$/i.test(stickFile) ? mp3Frames(stickFile) : null;
+	const frames = stickFile && /\.mp3$/i.test(stickFile) ? mp3Frames(stickFile) : null;
 	const seek = frames ? (s: number) => seekHint(frames, s) : undefined;
 	const bpm = files.tempoCenti / 100;
 	return { dat: withCues(files.dat, 'DAT', cues, bpm, seek), ext: withCues(files.ext, 'EXT', cues, bpm, seek), tempoCenti: files.tempoCenti };
@@ -163,13 +163,19 @@ async function streamCopy(src: string, dest: string, onBytes?: (copied: number) 
 	}
 }
 
-/** The track's .DAT and .EXT for the stick, or null when it has no analysis. */
+/**
+ * The track's .DAT and .EXT for the stick, or null when it has no analysis.
+ * fingerprintOnly: for reading back what Booth writes, not for the stick. No stick
+ * audio is read: an empty VBR index and no seek hints, which the reader ignores anyway.
+ */
 export function analysisFiles(
 	db: Database,
 	t: AnalysisTarget,
 	stickFile: string,
 	rbIndex: Map<string, LocalAnalysis[]>,
+	opts: { fingerprintOnly?: boolean } = {},
 ): { dat: Uint8Array; ext: Uint8Array; tempoCenti: number } | null {
+	const audio = opts.fingerprintOnly ? null : stickFile;
 	const e = t.analysisKey.includes(':grid:') ? editOf(db, t.fileId) : null;
 	const editBeats = (e: StoredGridEdit, durationMs: number) => beatsFromStored(storedFromSpec(e, shiftOf(db, t.fileId, t.desired.path)), durationMs);
 	if (t.analysisKey.startsWith('rekordbox:')) {
@@ -181,15 +187,15 @@ export function analysisFiles(
 				const beats = editBeats(e, t.desired.durationMs ?? rb.grid?.beats.at(-1)?.timeMs ?? 0);
 				dat = withBeatGrid(dat, beats);
 				ext = withBeatGrid(ext, beats);
-				return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: e.tempoCenti });
+				return withTrackCues(db, t, audio, { dat, ext, tempoCenti: e.tempoCenti });
 			}
-			return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: rb.grid?.beats[0]?.tempoCenti ?? 0 });
+			return withTrackCues(db, t, audio, { dat, ext, tempoCenti: rb.grid?.beats[0]?.tempoCenti ?? 0 });
 		}
 	}
 	const a = loadAnalysis(db, t.fileId);
 	if (!a?.waveforms) return null;
 	const durationMs = a.durationMs ?? t.desired.durationMs ?? 0;
 	const beats = e ? editBeats(e, durationMs) : a.grid ? beatsFromStored(a.grid, durationMs) : [];
-	const { dat, ext } = buildAnalysisFiles({ usbPath: t.usbPath, beats, waveforms: a.waveforms, vbr: vbrIndex(stickFile) });
-	return withTrackCues(db, t, stickFile, { dat, ext, tempoCenti: beats[0]?.tempoCenti ?? 0 });
+	const { dat, ext } = buildAnalysisFiles({ usbPath: t.usbPath, beats, waveforms: a.waveforms, vbr: audio ? vbrIndex(audio) : new Uint8Array(4 * 401) });
+	return withTrackCues(db, t, audio, { dat, ext, tempoCenti: beats[0]?.tempoCenti ?? 0 });
 }

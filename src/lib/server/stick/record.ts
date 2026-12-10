@@ -19,6 +19,8 @@ export interface Wrote {
 	grid: StickGrid | null;
 	/** Hashes of your cue set and grid edit as they stood when these files went out; null where you had none. */
 	mine: { cues: string | null; grid: string | null };
+	/** Booth's own two lists already disagreed (absent means they agreed), so a stick that disagrees the same way isn't a player's doing. */
+	listsDisagree?: boolean;
 }
 
 export interface StickTrack {

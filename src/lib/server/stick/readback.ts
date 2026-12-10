@@ -27,8 +27,14 @@ export interface ReadBackTrack {
 	usbPath: string;
 	case: ReadBackCase;
 	stick: StickAnalysis;
-	wrote: Wrote;
+	/** What the stick is measured against; null for 'unknown' with nothing to compare (Booth can't build the track's files now). */
+	wrote: Wrote | null;
+	/** The stick's two cue lists disagree and Booth's didn't: a player that wrote only one of them. */
+	listsChanged: boolean;
 }
+
+/** The library track behind a stick file, as the sync's selection knows it. */
+export type TrackOf = (fileId: string) => { trackId: string; path: string; durationMs: number | null } | undefined;
 
 export interface ReadBack {
 	takeover: boolean;
@@ -36,7 +42,8 @@ export interface ReadBack {
 	unreadable: { fileId: string; usbPath: string; reason: 'missing' | 'no-ext' | 'unreadable' | 'not-in-library' }[];
 }
 
-export function readBack(db: Database, root: string, record: StickRecord, opts: { rbIndex?: Map<string, LocalAnalysis[]> } = {}): ReadBack {
+/** trackOf, when it answers, says which track a file plays (the sync's selection); otherwise the read-back looks it up. */
+export function readBack(db: Database, root: string, record: StickRecord, opts: { rbIndex?: Map<string, LocalAnalysis[]>; trackOf?: TrackOf } = {}): ReadBack {
 	const out: ReadBack = { takeover: false, tracks: [], unreadable: [] };
 	// The stick holds rekordbox's data, not Booth's: the takeover warning covers it.
 	if (rewrittenElsewhere(join(root, 'PIONEER/rekordbox/export.pdb'), record) !== false) return { ...out, takeover: true };
@@ -44,6 +51,11 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 	const recorded = record.tracks.filter((t) => t.analysisKey !== 'none');
 	const trackOf = new Map<string, { trackId: string; path: string; durationMs: number | null }>();
 	for (const t of recorded) {
+		const given = opts.trackOf?.(t.fileId);
+		if (given) {
+			trackOf.set(t.fileId, given);
+			continue;
+		}
 		const trackId = tracksPlaying(db, t.fileId)[0];
 		const f = db.prepare(`SELECT path FROM audio_file WHERE id = ?`).get(t.fileId) as { path: string } | null;
 		if (!trackId || !f) continue;
@@ -68,7 +80,8 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 		const stick = read.analysis;
 		const target = (analysisKey: string): AnalysisTarget => ({ fileId: t.fileId, usbPath: t.usbPath, analysisKey, desired: lib });
 		const mine = yourEdits(db, t.fileId);
-		const push = (c: ReadBackCase, wrote: Wrote) => out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote });
+		const push = (c: ReadBackCase, wrote: Wrote | null) =>
+			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged: stick.listsDisagree && !wrote?.listsDisagree });
 		const classify = (wrote: Wrote, boothChanged: boolean) => {
 			const playerChanged = !sameAnalysis(stick, wrote);
 			push(playerChanged ? (boothChanged ? 'both' : 'player') : boothChanged ? 'booth' : 'same', wrote);
@@ -92,7 +105,7 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 			now = null;
 		}
 		if (!now) {
-			push('unknown', { cues: [], grid: null, mine });
+			push('unknown', null);
 			continue;
 		}
 		if (nowKey === t.analysisKey) classify(now, false);
