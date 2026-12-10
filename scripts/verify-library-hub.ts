@@ -115,7 +115,7 @@ db.prepare(`INSERT INTO sync_run (id, source, summary) VALUES ('r1', 'local', ?)
 );
 
 const live = {
-	drop: { path: '~/Music/Booth/Add to Library', lastCheckedAt: null, waiting: 0, zips: 0, syncing: false },
+	drop: { path: '~/Music/Booth/Add to Library', lastCheckedAt: null, waiting: 0, stuck: [], syncing: false },
 	storage: { path: '~/Music/Booth/Library', chosen: false, hasFiles: false },
 };
 const s = libraryHub(db, { itunesXml: '/x/Library.xml', rekordboxXml: null, discogsToken: false, bandcampUser: null }, live);

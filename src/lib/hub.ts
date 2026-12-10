@@ -8,13 +8,17 @@ export interface FilesState { releases: number; managed: number; handedOver: num
 
 /** What a drop brought in: one entry per album, or per loose track. */
 export interface DropAdded { artist: string; album: string | null; tracks: number }
-export interface DropRun { at: string; added: DropAdded[]; alreadyHave: string[]; failed: { name: string; error: string }[] }
+/** A zip left in the drop folder, and why; `failed` lists its tracks that couldn't be added, when that's why. */
+export interface DropStuckZip { name: string; problem: string; failed: { name: string; error: string }[] }
+/** `unzipped`: zips whose tracks all went in, moved to the Trash. Older runs read as none. */
+export interface DropRun { at: string; added: DropAdded[]; alreadyHave: string[]; failed: { name: string; error: string }[]; unzipped: string[] }
 /** The Add to Library drop folder: where it is, what waits in it, and what the last drops brought in. Paths are tilde paths. */
 export interface DropSummary {
   path: string;
   lastCheckedAt: string | null;
   waiting: number;
-  zips: number;
+  /** Zips that stay in the drop folder, with why. */
+  stuck: DropStuckZip[];
   syncing: boolean;
   lastImport: { at: string; added: DropAdded[] } | null;
   /** The last five local runs with drop activity, newest first. */
@@ -203,7 +207,8 @@ export function dropAddedCount(added: DropAdded[]): string {
 /** The "Add to Library" row's status, most urgent first. */
 export function dropStatus(d: DropSummary, ago: (iso: string) => string): string {
   if (d.syncing) return d.waiting > 0 ? `adding ${d.waiting}…` : 'adding…';
-  if (d.zips > 0) return `${d.zips} zip${d.zips === 1 ? '' : 's'} waiting, unzip to add`;
+  if (d.stuck.length === 1) return `${d.stuck[0].name} ${d.stuck[0].problem}`;
+  if (d.stuck.length > 1) return `${d.stuck.length} zips couldn’t be added`;
   if (d.waiting > 0) return `waiting for ${d.waiting} file${d.waiting === 1 ? '' : 's'} to finish copying`;
   const parts: string[] = [];
   if (d.lastCheckedAt) parts.push(`checked ${ago(d.lastCheckedAt)}`);

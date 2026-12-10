@@ -40,8 +40,23 @@
       <button class="button secondary" disabled={busy} onclick={change}>{busy ? 'Choosing…' : 'Change…'}</button>
     </div>
     {#if problem}<p class="problem">{problem}</p>{/if}
-    <p>Zips need unzipping first. Booth takes audio files only.</p>
+    <p>Booth takes audio files, and unpacks zips. Once every track from a zip is in, the zip and what's left of it go to the Trash.</p>
   </section>
+
+  {#if drop.stuck.length}
+    <section class="stuck">
+      <div class="line"><span class="label">left in the folder</span></div>
+      {#each drop.stuck as z, i (i)}
+        <div class="run">
+          <div class="item fail">{z.name} <span class="why">{z.problem}</span></div>
+          {#each z.failed as f, j (j)}
+            <div class="item muted">{f.name} <span class="why">{f.error}</span></div>
+          {/each}
+        </div>
+      {/each}
+      <p>Fix or replace the zip and Booth tries again; tracks that went in stay in.</p>
+    </section>
+  {/if}
 
   <section class="recent">
     <div class="line"><span class="label">recent</span></div>
@@ -55,6 +70,9 @@
           <div class="sub">Already in Booth</div>
           {#each run.alreadyHave as n, k (k)}<div class="item muted">{n}</div>{/each}
         {/if}
+        {#each run.unzipped as z, u (u)}
+          <div class="item muted">{z} unpacked and moved to the Trash</div>
+        {/each}
         {#each run.failed as f, m (m)}
           <div class="item fail">{f.name} <span class="why">{f.error}</span></div>
         {/each}
@@ -68,7 +86,7 @@
 {/if}
 
 <style>
-  .where { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .where, .stuck { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
   .line { line-height: 1.6; }
   .label { color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; }
   .folder { display: flex; gap: 8px; align-items: center; line-height: 1.6; }

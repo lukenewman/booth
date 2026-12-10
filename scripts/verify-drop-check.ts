@@ -24,6 +24,7 @@ const root = mkdtempSync(join(tmpdir(), 'booth-dropcheck-'));
 let n = 0;
 function fresh(): { inbox: string; library: string } {
   settleState.previous = new Map();
+  settleState.zips = new Map();
   const dir = join(root, `case${n++}`);
   const inbox = join(dir, 'inbox');
   mkdirSync(inbox, { recursive: true });
@@ -81,7 +82,8 @@ const none = new Map<string, number>();
   writeFileSync(join(inbox, 'Already in Booth', 'old.zip'), 'x');
   chk(inbox, none);
   const c = chk(inbox, none);
-  assert(c.ready === 0 && c.waiting === 0 && c.zips === 1, `non-audio: ${JSON.stringify(c)}`);
+  // The settled zip is ready (it gets unpacked, BOO-290); the one in "Already in Booth", the .part and the text file are not.
+  assert(c.ready === 1 && c.waiting === 0 && c.stuck.length === 0, `non-audio: ${JSON.stringify(c)}`);
 }
 
 // Zero-byte audio never ready.
@@ -97,7 +99,7 @@ const none = new Map<string, number>();
   const { inbox } = fresh();
   rmSync(inbox, { recursive: true });
   const c = chk(inbox, none);
-  assert(c.ready === 0 && c.waiting === 0 && c.zips === 0 && !existsSync(inbox), 'missing inbox is empty, not created');
+  assert(c.ready === 0 && c.waiting === 0 && c.stuck.length === 0 && !existsSync(inbox), 'missing inbox is empty, not created');
 }
 
 // A drop folder around Booth's folder: library files are never drops, in the check or the ingest.

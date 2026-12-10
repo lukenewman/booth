@@ -7,13 +7,14 @@ import { legacyInboxRoot, moveLegacyInbox } from './legacy_inbox';
 import { SETTLE_MIN_MS } from './ingest_paths';
 import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
 import { getDb } from '$lib/server/db';
+import type { StuckZip } from './zip_drop';
 import { runSync, syncInFlight } from '$lib/server/library/sync_run';
 
 export interface DropStatus {
   path: string;
   lastCheckedAt: string | null;
   waiting: number;
-  zips: number;
+  stuck: StuckZip[];
   syncing: boolean;
 }
 
@@ -45,7 +46,7 @@ const DEFAULT_TIMING: DropTiming = { pollMs: 30_000, debounceMs: 1_500, settleMs
 export interface DropCarry {
   started: boolean;
   failed: Map<string, number>;
-  last: { lastCheckedAt: string | null; waiting: number; zips: number };
+  last: { lastCheckedAt: string | null; waiting: number; stuck: StuckZip[] };
 }
 
 /**
@@ -63,7 +64,9 @@ export function createDropWatcher(deps: DropWatcherDeps, timing: DropTiming = DE
   let own: Promise<void> | undefined;
   let waitingOnBusy = false;
   let readyKeyOfLastCheck: string | undefined;
-  let last = { lastCheckedAt: null as string | null, waiting: 0, zips: 0, ...carry?.last };
+  let last = { lastCheckedAt: null as string | null, waiting: 0, stuck: [] as StuckZip[], ...carry?.last };
+  // A watcher carried over from a build before zips were unpacked has no list of stuck zips.
+  if (!Array.isArray(last.stuck)) last.stuck = [];
   // Back-off for a sync that keeps throwing: no new try before `holdUntil`, unless the ready files change or someone asks outright.
   let throws = 0;
   let holdUntil = 0;
@@ -151,7 +154,7 @@ export function createDropWatcher(deps: DropWatcherDeps, timing: DropTiming = DE
       schedule(timing.pollMs);
       return status();
     }
-    last = { lastCheckedAt: result.checkedAt, waiting: result.waiting, zips: result.zips };
+    last = { lastCheckedAt: result.checkedAt, waiting: result.waiting, stuck: result.stuck };
     readyKeyOfLastCheck = result.readyKey;
     if (result.ready > 0) {
       if (throws > 0 && clock() < holdUntil && result.readyKey === heldKey) {

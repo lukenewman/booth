@@ -60,7 +60,7 @@ export interface IngestReport {
   ingested: number;
   /** Files still settling — picked up on a later pass. */
   waiting: number;
-  failed: { path: string; error: string }[];
+  failed: { path: string; error: string; zip?: string }[];
   /** Total ingested files the library tree now holds. */
   tracked: number;
   /** Drops whose audio Booth already had, left in the drop folder's "Already in Booth" folder. */
@@ -69,6 +69,8 @@ export interface IngestReport {
   added?: { artist: string; album: string | null; tracks: number }[];
   /** Base names of the drops Booth already had. Absent on older runs. */
   alreadyHaveNames?: string[];
+  /** Zips whose tracks all went in, moved to the Trash (BOO-290). Absent on older runs. */
+  unzipped?: string[];
 }
 
 export interface SyncResult {

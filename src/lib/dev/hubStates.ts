@@ -81,13 +81,13 @@ function analysis(a: Partial<AnalysisStatus>): AnalysisStatus {
 }
 
 const dropPath = '~/Music/Booth/Add to Library';
-const emptyDrop: HubSummary['drop'] = { path: dropPath, lastCheckedAt: today, waiting: 0, zips: 0, syncing: false, lastImport: null, recent: [] };
+const emptyDrop: HubSummary['drop'] = { path: dropPath, lastCheckedAt: today, waiting: 0, stuck: [], syncing: false, lastImport: null, recent: [] };
 const waitingDrop: HubSummary['drop'] = { ...emptyDrop, waiting: 4 };
-const zipDrop: HubSummary['drop'] = { ...emptyDrop, zips: 1 };
+const zipDrop: HubSummary['drop'] = { ...emptyDrop, stuck: [{ name: 'Example Album.zip', problem: 'has 2 of its 10 tracks Booth couldn’t add', failed: [{ name: '03 Track.flac', error: 'unreadable' }, { name: '07 Track.flac', error: 'unreadable' }] }] };
 const importedDrop: HubSummary['drop'] = {
   ...emptyDrop,
   lastImport: { at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }, { artist: 'Another Artist – A Single', album: null, tracks: 1 }] },
-  recent: [{ at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }], alreadyHave: ['already-have.mp3'], failed: [{ name: 'broken.mp3', error: 'unreadable' }] }],
+  recent: [{ at: today, added: [{ artist: 'Example Artist', album: 'Example Album', tracks: 8 }], alreadyHave: ['already-have.mp3'], failed: [{ name: 'broken.mp3', error: 'unreadable' }], unzipped: ['Example Album.zip'] }],
 };
 const emptyStorage: HubSummary['storage'] = { path: '~/Music/Booth/Library', chosen: false, hasFiles: false, releases: 0, bytes: 0 };
 const fullStorage: HubSummary['storage'] = { path: '~/Music/Booth/Library', chosen: true, hasFiles: true, releases: 900, bytes: 48e9 };

@@ -225,7 +225,7 @@ function scenario(opts: { syncMs?: number; failIt?: boolean } = {}) {
   process.env.BOOTH_DB_PATH = join(root, 'data', 'booth.db');
   const g = globalThis as { __boothDropWatcher?: any };
   const mkOld = (started: boolean) => {
-    const o = { stops: 0, stop() { o.stops++; }, snapshot: () => ({ started, failed: new Map([['/x.mp3', 7]]), last: { lastCheckedAt: 'then', waiting: 2, zips: 1 } }) };
+    const o = { stops: 0, stop() { o.stops++; }, snapshot: () => ({ started, failed: new Map([['/x.mp3', 7]]), last: { lastCheckedAt: 'then', waiting: 2, stuck: [] } }) };
     return o;
   };
   const oldStarted = mkOld(true);

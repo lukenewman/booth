@@ -22,7 +22,7 @@ runMigrations(db);
 
 const settings = { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: null };
 const live = {
-  drop: { path: '~/Music/Booth/Add to Library', lastCheckedAt: null, waiting: 0, zips: 0, syncing: false },
+  drop: { path: '~/Music/Booth/Add to Library', lastCheckedAt: null, waiting: 0, stuck: [], syncing: false },
   storage: { path: '~/Music/Booth/Library', chosen: false, hasFiles: false },
 };
 const hub = () => libraryHub(db, settings, live);

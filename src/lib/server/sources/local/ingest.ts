@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { readTags, type FileTags } from '../../library/tags';
 import type { FileRow } from '../../library/fileList';
@@ -8,6 +8,7 @@ import { bandcampHostFrom } from '../../genres/bandcampHost';
 import type { SourceRelease, SourceTrack } from '../types';
 import { isSingleReleaseKey } from './release_key';
 import { dedupePath, ingestTargetPath, isAudioFile, pickStable, updateSeen, type Seen } from './ingest_paths';
+import { freeBytes, freshDir, gb, holdsFiles, isStuck, isZip, readZipIndex, rememberStuck, unpackedSize, unpackZip, UNZIP_DIR, zipProblem, ZipProblem, zipTools } from './zip_drop';
 import {
   DATE_ADDED_KEY,
   DATE_ADDED_ORIGIN_KEY,
@@ -29,14 +30,16 @@ export interface IngestSummary {
   ingested: number;
   /** Files seen but still settling — they will be picked up next pass. */
   waiting: number;
-  /** Files that could not be ingested, with the reason. */
-  failed: { path: string; error: string }[];
+  /** Files that could not be ingested, with the reason; `zip` names the zip a track came from, or a zip that couldn't be unpacked. */
+  failed: { path: string; error: string; zip?: string }[];
   /** Files whose audio is already in the library, left in the drop folder's "Already in Booth" folder. */
   alreadyHave: number;
   /** What this pass brought in, by album (a loose track on its own, named "Artist – Title" with no album). */
   added: AddedItem[];
-  /** Base names of the files left in "Already in Booth". */
+  /** Base names of the drops Booth already had: left in "Already in Booth", or (from a zip) sent to the Trash with it. */
   alreadyHaveNames: string[];
+  /** Zips whose every track is now in Booth, moved to the Trash with what was left of them. */
+  unzipped: string[];
 }
 
 export interface AddedItem { artist: string; album: string | null; tracks: number }
@@ -67,7 +70,10 @@ export interface IngestDeps {
  * restart costs one extra pass before a half-copied file is ingested, which is
  * the safe direction to fail.
  */
-export const settleState: { previous: Map<string, Seen>; now: () => number } = { previous: new Map(), now: () => Date.now() };
+export const settleState: { previous: Map<string, Seen>; zips: Map<string, Seen>; now: () => number } = { previous: new Map(), zips: new Map(), now: () => Date.now() };
+
+/** Leave this much free beyond what a zip unpacks to. */
+const UNPACK_HEADROOM = 200e6;
 
 /** Folders a browser is still filling (Safari's `name.ext.download` package holds the partial file under its real name). */
 export const isPartialDownloadDir = (name: string) => name.toLowerCase().endsWith('.download');
@@ -89,8 +95,21 @@ export function inboxSizes(inboxRoot: string, skip: string[] = []): Map<string, 
   return current;
 }
 
-/** Every audio file under `root` in walk order, minus any folder in `skip`; one set of rules for listing and for asking whether any exist. */
-function* walkAudioFiles(root: string, skipPaths: string[]): Generator<string> {
+/** Current size of every zip under the inbox, by the same walk rules as its audio. */
+export function inboxZipSizes(inboxRoot: string, skip: string[] = []): Map<string, number> {
+  const current = new Map<string, number>();
+  for (const path of walkAudioFiles(inboxRoot, skip, isZip)) {
+    try {
+      current.set(path, statSync(path).size);
+    } catch {
+      // Vanished between listing and stat.
+    }
+  }
+  return current;
+}
+
+/** Every audio file (or whatever `match` takes) under `root` in walk order, minus any folder in `skip`; one set of rules for listing and for asking whether any exist. */
+function* walkAudioFiles(root: string, skipPaths: string[], match: (path: string) => boolean = isAudioFile): Generator<string> {
   if (!existsSync(root)) return;
   const skip = new Set(skipPaths.map((p) => resolve(p)));
   function* walk(dir: string): Generator<string> {
@@ -112,7 +131,7 @@ function* walkAudioFiles(root: string, skipPaths: string[]): Generator<string> {
       if (entry.isDirectory()) {
         // The drop folder can sit inside Booth's folder; its files are not tracks yet.
         if (!skip.has(resolve(path))) yield* walk(path);
-      } else if (entry.isFile() && isAudioFile(path)) yield path;
+      } else if (entry.isFile() && match(path)) yield path;
     }
   }
   yield* walk(root);
@@ -137,65 +156,37 @@ export async function runInboxIngest(
   libraryRoot: string,
   deps?: IngestDeps,
 ): Promise<IngestSummary> {
-  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0, added: [], alreadyHaveNames: [] };
+  const summary: IngestSummary = { ingested: 0, waiting: 0, failed: [], alreadyHave: 0, added: [], alreadyHaveNames: [], unzipped: [] };
 
   // Create the inbox rather than skipping: a folder you are supposed to drop
   // files into has to exist before anyone can drop anything into it.
   mkdirSync(inboxRoot, { recursive: true });
+  // Whatever an earlier pass left unpacked (a crash mid-zip) is cleared: the zip it came from is still there.
+  rmSync(join(inboxRoot, UNZIP_DIR), { recursive: true, force: true });
 
   const current = inboxSizes(inboxRoot, [libraryRoot]);
+  const zips = inboxZipSizes(inboxRoot, [libraryRoot]);
 
   const now = settleState.now();
   const ready = new Set(pickStable(settleState.previous, current, now));
   const seenNow = updateSeen(settleState.previous, current, now);
-  const filedThisPass = new Set<string>();
-  summary.waiting = current.size - ready.size;
+  const readyZips = pickStable(settleState.zips, zips, now).filter((z) => !isStuck(z));
+  const stuckCount = [...zips.keys()].filter(isStuck).length;
+  settleState.zips = updateSeen(settleState.zips, zips, now);
+  const ctx: PassContext = { inboxRoot, libraryRoot, deps, summary, filedThisPass: new Set() };
+  summary.waiting = current.size - ready.size + (zips.size - readyZips.length - stuckCount);
 
   for (const path of ready) {
-    try {
-      // Audio Booth already has isn't filed again (duplicates are found by
-      // audio, not name). It isn't deleted either: it waits in a folder of its
-      // own inside the drop folder, so a deliberate drop is never lost.
-      const fingerprint = deps ? await deps.fingerprint(path) : undefined;
-      if (deps && fingerprint && (deps.known(fingerprint) || filedThisPass.has(fingerprint))) {
-        const parked = dedupePath(join(inboxRoot, ALREADY_IN_BOOTH, basename(path)), existsSync);
-        mkdirSync(dirname(parked), { recursive: true });
-        moveFile(path, parked);
-        summary.alreadyHave++;
-        summary.alreadyHaveNames.push(basename(path));
-        current.delete(path);
-        continue;
-      }
-      const tags = await readTags(path);
-      const target = dedupePath(ingestTargetPath(libraryRoot, tags, path), existsSync);
-      mkdirSync(dirname(target), { recursive: true });
-      moveFile(path, target);
-      if (fingerprint) filedThisPass.add(fingerprint);
-      summary.ingested++;
-      noteAdded(summary.added, tags, path);
-      current.delete(path);
-      // Booth's tags on arrival: the file says when it came and where from,
-      // from the moment it lands. A file Booth can't tag (WAV) is filed as it is.
-      if (deps && WRITABLE.has(extname(target).toLowerCase())) {
-        try {
-          await deps.writeTags(target, { dateAdded: acquiredAt(target), dateAddedOrigin: 'witnessed', origin: 'download', fingerprint, originalComment: tags.comment });
-        } catch (err) {
-          summary.failed.push({ path: target, error: `filed, but its tags couldn’t be written: ${err instanceof Error ? err.message : String(err)}` });
-        }
-      }
-    } catch (err) {
-      // Leave the file in the inbox: it stays visible and gets retried, which
-      // is better than a silent quarantine nobody thinks to look in.
-      summary.failed.push({ path, error: err instanceof Error ? err.message : String(err) });
-      current.delete(path);
-    }
+    await importFile(path, ctx, { park: true });
+    current.delete(path);
   }
+  for (const zip of readyZips) await importZip(zip, ctx);
 
   // Filed and failed files drop out of the memory; the rest keep their first-seen times.
   for (const path of [...seenNow.keys()]) if (!current.has(path)) seenNow.delete(path);
   settleState.previous = seenNow;
+  if (summary.ingested > 0 || readyZips.length > 0) pruneEmptyDirs(inboxRoot);
   if (summary.ingested > 0) {
-    pruneEmptyDirs(inboxRoot);
     try {
       ingestHooks.filedInto?.(libraryRoot);
     } catch (e) {
@@ -203,6 +194,134 @@ export async function runInboxIngest(
     }
   }
   return summary;
+}
+
+interface PassContext {
+  inboxRoot: string;
+  libraryRoot: string;
+  deps?: IngestDeps;
+  summary: IngestSummary;
+  /** Fingerprints filed this pass, so the same audio twice in one drop is filed once. */
+  filedThisPass: Set<string>;
+}
+
+type Outcome = { kind: 'filed' } | { kind: 'already' } | { kind: 'failed'; error: string };
+
+/**
+ * File one settled audio file into Booth's folder. `park` says where audio
+ * Booth already has goes: the drop folder's "Already in Booth" folder for a
+ * loose drop; for a track from a zip it stays put and goes to the Trash with
+ * the zip, which is the copy that can be recovered.
+ */
+async function importFile(path: string, ctx: PassContext, opts: { park: boolean; zip?: string }): Promise<Outcome> {
+  const { deps, summary, filedThisPass } = ctx;
+  const zip = opts.zip ? { zip: opts.zip } : {};
+  try {
+    // Audio Booth already has isn't filed again (duplicates are found by
+    // audio, not name). It isn't deleted either: it waits in a folder of its
+    // own inside the drop folder, so a deliberate drop is never lost.
+    const fingerprint = deps ? await deps.fingerprint(path) : undefined;
+    if (deps && fingerprint && (deps.known(fingerprint) || filedThisPass.has(fingerprint))) {
+      if (opts.park) {
+        const parked = dedupePath(join(ctx.inboxRoot, ALREADY_IN_BOOTH, basename(path)), existsSync);
+        mkdirSync(dirname(parked), { recursive: true });
+        moveFile(path, parked);
+      }
+      summary.alreadyHave++;
+      summary.alreadyHaveNames.push(basename(path));
+      return { kind: 'already' };
+    }
+    const tags = await readTags(path);
+    const target = dedupePath(ingestTargetPath(ctx.libraryRoot, tags, path), existsSync);
+    mkdirSync(dirname(target), { recursive: true });
+    moveFile(path, target);
+    if (fingerprint) filedThisPass.add(fingerprint);
+    summary.ingested++;
+    noteAdded(summary.added, tags, path);
+    // Booth's tags on arrival: the file says when it came and where from,
+    // from the moment it lands. A file Booth can't tag (WAV) is filed as it is.
+    if (deps && WRITABLE.has(extname(target).toLowerCase())) {
+      try {
+        await deps.writeTags(target, { dateAdded: acquiredAt(target), dateAddedOrigin: 'witnessed', origin: 'download', fingerprint, originalComment: tags.comment });
+      } catch (err) {
+        summary.failed.push({ path: target, error: `filed, but its tags couldn’t be written: ${err instanceof Error ? err.message : String(err)}`, ...zip });
+      }
+    }
+    return { kind: 'filed' };
+  } catch (err) {
+    // Leave the file in the inbox: it stays visible and gets retried, which
+    // is better than a silent quarantine nobody thinks to look in.
+    const error = err instanceof Error ? err.message : String(err);
+    summary.failed.push({ path, error, ...zip });
+    return { kind: 'failed', error };
+  }
+}
+
+/**
+ * One settled zip (BOO-290): unpack it into the drop folder's hidden unpack
+ * folder, folders inside it kept, and import its music like any drop. When
+ * every track is in Booth (filed now, or already there), the zip and what's
+ * left of it (cover art, PDFs, tracks Booth already had) go to the Trash. Any
+ * failure leaves the zip where it is with the reason, and it isn't tried again
+ * until it changes (see `rememberStuck`); the unpacked copy is removed, since
+ * the zip still holds it.
+ */
+async function importZip(zip: string, ctx: PassContext): Promise<void> {
+  const name = basename(zip);
+  const stay = (problem: string, failed: { name: string; error: string }[] = []) => {
+    rememberStuck(zip, problem, failed);
+    if (!failed.length) ctx.summary.failed.push({ path: zip, error: problem, zip: name });
+  };
+
+  let entries;
+  try {
+    entries = readZipIndex(zip);
+  } catch (err) {
+    stay(err instanceof ZipProblem ? err.message : `couldn’t be read: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const problem = zipProblem(entries);
+  if (problem) return stay(problem);
+  const need = unpackedSize(entries);
+  const free = freeBytes(ctx.inboxRoot);
+  if (free !== null && need + UNPACK_HEADROOM > free) return stay(`needs ${gb(need + UNPACK_HEADROOM)} free to unpack, and the disk has ${gb(free)}`);
+
+  const work = freshDir(join(ctx.inboxRoot, UNZIP_DIR), `${basename(name, extname(name))} (unpacked)`);
+  try {
+    mkdirSync(work, { recursive: true });
+    await unpackZip(zip, work);
+    const tracks = listAudioFiles(work);
+    if (!tracks.length) return stay('has no music in it');
+
+    const failed: { name: string; error: string }[] = [];
+    for (const track of tracks) {
+      const out = await importFile(track, ctx, { park: false, zip: name });
+      if (out.kind === 'failed') failed.push({ name: basename(track), error: out.error });
+    }
+    if (failed.length) {
+      const n = failed.length;
+      return stay(n === 1 ? `has a track Booth couldn’t add: ${failed[0].name} (${failed[0].error})` : `has ${n} of its ${tracks.length} tracks Booth couldn’t add`, failed);
+    }
+
+    // Every track is in. The zip goes first: if it can't, it stays with the reason, and its leftovers are only a copy of what it holds.
+    try {
+      await zipTools.trash(zip);
+    } catch (err) {
+      return stay(`was added, but couldn’t be moved to the Trash (${err instanceof Error ? err.message : String(err)})`);
+    }
+    ctx.summary.unzipped.push(name);
+    if (holdsFiles(work)) {
+      try {
+        await zipTools.trash(work);
+      } catch (err) {
+        console.warn(`[ingest] leftovers of ${name} couldn’t go to the Trash; the zip there holds them:`, err);
+      }
+    }
+  } catch (err) {
+    stay(err instanceof ZipProblem ? err.message : `couldn’t be unpacked: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 /** Count a filed track under its album, or as a loose single of its own. */
