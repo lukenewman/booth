@@ -2,7 +2,9 @@
   /**
    * On a release's detail: "Managed" with a way back once Booth manages the
    * release, or "Linked" with where its files live and "let Booth manage
-   * this release". While copying it checks back until the copy lands.
+   * this release". While copying it checks back until the copy lands. A
+   * release that came in through the drop folder has no original, so it is
+   * Managed with no way back and no hand-over.
    */
   import { onDestroy } from 'svelte';
   import ManagedWhy from './ManagedWhy.svelte';
@@ -11,7 +13,7 @@
 
   let { releaseId, onState }: { releaseId: string; onState?: (s: { owned: number; inPlace: number }) => void } = $props();
 
-  interface State { owned: number; inPlace: number; missing: number; linkedAt: string[]; folder: string; undo: { files: { copy: string; original: string }[]; lost: string[] } | null }
+  interface State { owned: number; copies: number; inPlace: number; missing: number; linkedAt: string[]; folder: string; undo: { files: { copy: string; original: string }[]; lost: string[] } | null }
   let s = $state<State | null>(null);
   let confirming = $state(false);
   let busy = $state(false);
@@ -74,7 +76,9 @@
   <div class="takeover-control">
     {#if s.owned && !s.inPlace}
       <span class="badge managed" title={`Booth manages these files, in ${s.folder}`}>Managed</span>
-      {#if confirming}
+      {#if s.copies < s.owned}
+        <span class="muted">added through Add to Library</span>
+      {:else if confirming}
         <span class="confirm">Go back to the linked files? Booth deletes its {s.owned} cop{s.owned === 1 ? 'y' : 'ies'}; stars, notes and playlists stay.{#if s.undo?.lost.length}{" "}Names you changed go back: {s.undo.lost.join(', ')}.{/if}
           <button disabled={busy} onclick={goBack}>Go back</button>
           <button class="link" onclick={() => (confirming = false)}>cancel</button></span>
@@ -95,7 +99,7 @@
       onChosen={() => { askFolder = null; void manage(); }} onCancel={() => (askFolder = null)} /></div>{/if}
     {#if problem}<span class="problem">{problem}</span>{/if}
     {#if showWhy}<div class="why-box"><ManagedWhy /></div>{/if}
-    {#if s.owned && !s.inPlace}<div class="why-box"><HandoverControl unit={releaseId} /></div>{/if}
+    {#if s.owned && !s.inPlace && s.copies === s.owned}<div class="why-box"><HandoverControl unit={releaseId} /></div>{/if}
   </div>
 {/if}
 

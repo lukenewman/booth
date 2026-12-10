@@ -7,10 +7,19 @@ export interface TakeoverStatus {
   lastRun: { runId: string; state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
   /** A stopped run with releases left to do. */
   resumable: { runId: string; pending: number } | null;
-  /** Releases whose files are Booth's copies now, newest first. */
-  /** Releases, and loose tracks (`track:<id>`, `loose`), Booth manages. */
-  owned: { releaseId: string; title: string; artist: string; files: number; loose?: true }[];
+  /**
+   * Releases, and loose tracks (`track:<id>`, `loose`), Booth manages, newest
+   * first: its copies of originals, or files that came in through the drop
+   * folder (`copies` < `files`; those have no original to go back to).
+   */
+  owned: { releaseId: string; title: string; artist: string; files: number; copies: number; loose?: true }[];
 }
+
+/**
+ * A file Booth manages: a copy it made of an original, or a file the drop
+ * folder filed into Booth's folder (Booth's own, with no original).
+ */
+export const BOOTHS = `(c.copy_of IS NOT NULL OR c.ownership = 'booth')`;
 
 export function takeoverStatus(db: Database): TakeoverStatus {
   const run = db.prepare(`SELECT * FROM takeover_run ORDER BY started_at DESC, rowid DESC LIMIT 1`).get() as
@@ -28,22 +37,23 @@ export function takeoverStatus(db: Database): TakeoverStatus {
   }
   const owned = db
     .prepare(
-      `SELECT r.id AS releaseId, r.title, a.name AS artist, COUNT(*) AS files, MAX(c.first_seen_at) AS at
+      `SELECT r.id AS releaseId, r.title, a.name AS artist, COUNT(*) AS files, COUNT(c.copy_of) AS copies, MAX(c.first_seen_at) AS at
          FROM audio_file c
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
          JOIN track t ON t.id = sl.entity_id
          JOIN release r ON r.id = t.release_id
          JOIN artist a ON a.id = r.artist_id
-        WHERE c.copy_of IS NOT NULL
+        WHERE ${BOOTHS}
         GROUP BY r.id
        UNION ALL
        -- A managed track with no release is its own unit.
-       SELECT 'track:' || t.id, t.title, a.name, 1, c.first_seen_at
+       SELECT 'track:' || t.id, t.title, a.name, 1, COUNT(c.copy_of), c.first_seen_at
          FROM audio_file c
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = c.id
          JOIN track t ON t.id = sl.entity_id
          JOIN artist a ON a.id = t.artist_id
-        WHERE c.copy_of IS NOT NULL AND t.release_id IS NULL
+        WHERE ${BOOTHS} AND t.release_id IS NULL
+        GROUP BY t.id
         ORDER BY at DESC`,
     )
     .all() as (TakeoverStatus['owned'][number] & { at: string })[];
@@ -51,21 +61,26 @@ export function takeoverStatus(db: Database): TakeoverStatus {
   return status;
 }
 
-/** One release: how many of its files are Booth's copies, how many are read in place, and where those live. */
-export function releaseTakeoverState(db: Database, releaseId: string): { owned: number; inPlace: number; missing: number; linkedAt: string[] } {
+/**
+ * One release: how many of its files Booth manages (`owned`), how many of
+ * those are copies of an original (`copies`; the rest came in through the drop
+ * folder), how many are read in place, and where those live.
+ */
+export function releaseTakeoverState(db: Database, releaseId: string): { owned: number; copies: number; inPlace: number; missing: number; linkedAt: string[] } {
   const [where, param] = unitFilter(releaseId);
   const rows = db
     .prepare(
-      `SELECT f.copy_of IS NOT NULL AS owned, f.present, f.path
+      `SELECT ${BOOTHS} AS owned, c.copy_of IS NOT NULL AS copy, c.present, c.path
          FROM track t
          JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id
-         JOIN audio_file f ON f.id = sl.external_id
+         JOIN audio_file c ON c.id = sl.external_id
         WHERE ${where}`,
     )
-    .all(param) as { owned: number; present: number; path: string }[];
+    .all(param) as { owned: number; copy: number; present: number; path: string }[];
   const folders = (db.prepare(`SELECT path FROM folder_source`).all() as { path: string }[]).map((r) => r.path);
   return {
     owned: rows.filter((r) => r.owned).length,
+    copies: rows.filter((r) => r.copy).length,
     inPlace: rows.filter((r) => !r.owned).length,
     missing: rows.filter((r) => !r.owned && !r.present).length,
     linkedAt: linkedPlaces(rows.filter((r) => !r.owned).map((r) => r.path), folders),

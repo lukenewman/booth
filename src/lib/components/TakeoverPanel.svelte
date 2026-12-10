@@ -16,7 +16,7 @@
     running: { sample: boolean; releasesTotal: number; releasesDone: number; bytesTotal: number; bytesDone: number } | null;
     lastRun: { state: string; finishedAt: string | null; done: number; failed: { releaseId: string; title: string; error: string }[]; error: string | null } | null;
     resumable: { runId: string; pending: number } | null;
-    owned: { releaseId: string; title: string; artist: string; files: number; loose?: true }[];
+    owned: { releaseId: string; title: string; artist: string; files: number; copies: number; loose?: true }[];
     /** Are your changes saved in Booth's files: how many are waiting, which couldn't be saved. */
     fileWrites: { pending: number; offline: boolean; failed: { title: string; error: string }[] };
   }
@@ -140,7 +140,9 @@
       {#each status.owned as o (o.releaseId)}
         <div class="owned">
           <span class="rtitle">{o.title}</span> <span class="sub">— {o.artist}{o.loose ? ' · track' : ''}</span>
-          {#if undoing?.releaseId === o.releaseId}
+          {#if o.copies < o.files}
+            <span class="sub right">added through Add to Library</span>
+          {:else if undoing?.releaseId === o.releaseId}
             <span class="confirm">{o.loose ? 'The track goes back to its linked file' : 'The tracks go back to the linked files'} and Booth deletes its {o.files} cop{o.files === 1 ? 'y' : 'ies'}. Stars, notes and playlists stay.
               <button class="button secondary" disabled={busy} onclick={() => undo(o.releaseId)}>Go back</button>
               <button class="link" onclick={() => (undoing = null)}>cancel</button></span>

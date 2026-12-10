@@ -4,14 +4,15 @@ import { lastRekordboxImport } from './rekordbox';
 import { tildePath } from '../sources/local/music_library';
 import { basename } from 'node:path';
 import { ATTENTION_ORDER, type AttentionKind, type AttentionRow, type DropAdded, type DropRun, type DropSummary, type HubSummary, type StorageSummary } from '$lib/hub';
+import { BOOTHS } from '../takeover/status';
 
 /** What only the running process knows: the drop watcher's state and Booth's folder, with tilde paths. */
 export interface HubLive {
-  drop: Pick<DropSummary, 'path' | 'lastCheckedAt' | 'waiting' | 'zips' | 'syncing'>;
+  drop: Pick<DropSummary, 'path' | 'lastCheckedAt' | 'waiting' | 'stuck' | 'syncing'>;
   storage: Pick<StorageSummary, 'path' | 'chosen' | 'hasFiles'>;
 }
 
-interface RunIngest { ingested?: number; added?: DropAdded[]; alreadyHaveNames?: string[]; alreadyHave?: number; failed?: { path: string; error: string }[] }
+interface RunIngest { ingested?: number; added?: DropAdded[]; alreadyHaveNames?: string[]; alreadyHave?: number; failed?: { path: string; error: string; zip?: string }[]; unzipped?: string[] }
 
 /** The ingest part of a run's summary, parsed; old runs lack `added` and `alreadyHaveNames`, which read as empty. */
 function parseRun(row: { at: string; ingest: string }): DropRun & { ingested: number } {
@@ -22,7 +23,9 @@ function parseRun(row: { at: string; ingest: string }): DropRun & { ingested: nu
     ingested: ingest.ingested ?? 0,
     added: Array.isArray(ingest.added) ? ingest.added : [],
     alreadyHave: Array.isArray(ingest.alreadyHaveNames) ? ingest.alreadyHaveNames : [],
-    failed: (Array.isArray(ingest.failed) ? ingest.failed : []).map((f) => ({ name: basename(f.path), error: f.error })),
+    // A track from a zip is named with its zip; a zip that couldn't be unpacked is its own name.
+    failed: (Array.isArray(ingest.failed) ? ingest.failed : []).map((f) => ({ name: f.zip && f.zip !== basename(f.path) ? `${f.zip} › ${basename(f.path)}` : basename(f.path), error: f.error })),
+    unzipped: Array.isArray(ingest.unzipped) ? ingest.unzipped : [],
   };
 }
 
@@ -81,7 +84,7 @@ export function libraryHub(
   const localTracks = `FROM track t JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id`;
   const files = {
     releases: count(db, `SELECT COUNT(DISTINCT t.release_id) AS n ${localTracks} WHERE t.release_id IS NOT NULL`),
-    managed: count(db, `SELECT COUNT(DISTINCT t.release_id) AS n ${localTracks} JOIN audio_file c ON c.id = sl.external_id WHERE t.release_id IS NOT NULL AND c.copy_of IS NOT NULL`),
+    managed: count(db, `SELECT COUNT(DISTINCT t.release_id) AS n ${localTracks} JOIN audio_file c ON c.id = sl.external_id WHERE t.release_id IS NOT NULL AND ${BOOTHS}`),
     handedOver: count(db, `SELECT COUNT(DISTINCT unit) AS n FROM handover_file WHERE place = 'kept' AND complete = 1 AND unit NOT LIKE 'track:%'`),
     keptOriginals: count(db, `SELECT COUNT(*) AS n FROM handover_file WHERE place = 'kept'`),
   };
