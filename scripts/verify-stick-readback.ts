@@ -103,6 +103,32 @@ assert(!noExt.ok && noExt.reason === 'no-ext', 'no .EXT beside a good .DAT → n
 writeFileSync(extPath, files.ext.subarray(0, Math.floor(files.ext.length / 2)));
 const cut = readStickTrack(root, slot);
 assert(!cut.ok && cut.reason === 'unreadable', '.EXT cut short → unreadable');
+// cut exactly on a section boundary (the header still names the full length), or missing the cue/grid sections
+const sectionsOf = (f: Uint8Array) => readSections(f).sections;
+const extNoPco2 = sectionsOf(files.ext).find((x) => x.tag === 'PCO2')!;
+const cutAt = extNoPco2.bytes.byteOffset - files.ext.byteOffset;
+writeFileSync(extPath, files.ext.subarray(0, cutAt));
+const boundary = readStickTrack(root, slot);
+assert(!boundary.ok && boundary.reason === 'unreadable', '.EXT cut on a section boundary → unreadable, not "no cues"');
+const rebuilt = (f: Uint8Array, drop: string[]) => {
+	const { header, sections } = readSections(f);
+	const parts = sections.filter((x) => !drop.includes(x.tag)).map((x) => x.bytes);
+	const out = new Uint8Array(header.length + parts.reduce((n, x) => n + x.length, 0));
+	out.set(header);
+	new DataView(out.buffer).setUint32(8, out.length);
+	let at = header.length;
+	for (const x of parts) (out.set(x, at), (at += x.length));
+	return out;
+};
+let threw = false;
+try { readStickAnalysis({ dat: files.dat, ext: rebuilt(files.ext, ['PCO2']) }); } catch { threw = true; }
+assert(threw, 'an .EXT without its cue lists will not decode');
+threw = false;
+try { readStickAnalysis({ dat: rebuilt(files.dat, ['PQTZ']), ext: files.ext }); } catch { threw = true; }
+assert(threw, 'a .DAT without its grid will not decode');
+threw = false;
+try { readStickAnalysis({ dat: rebuilt(files.dat, ['PCOB']), ext: files.ext }); } catch { threw = true; }
+assert(threw, 'a .DAT without its cue lists will not decode');
 rmSync(root, { recursive: true, force: true });
 
 // --- The engine: two analysed tracks in one playlist on a scratch stick.
@@ -209,6 +235,26 @@ assert(
 	'working it out rewrites nothing on the stick',
 );
 
+// an edit saved while the sync works out an older record's fingerprint isn't recorded as on the stick
+const midRec = readRecord(stick)!;
+for (const t of midRec.tracks) delete t.wrote;
+writeRecord(stick, midRec);
+let edited = false;
+const sMid = await syncStick(db, stick, sel, {
+	...quiet,
+	onProgress: (pr) => {
+		if (pr.phase === 'analysis' && !edited) {
+			edited = true;
+			saveBoothCues(db, fileTwo, [{ ms: 2500, num: 3, name: '', rgb: null }]);
+		}
+	},
+});
+assert(sMid.ok && edited, 'sync ran while a cue was saved');
+assert(trackOf('f-two').wrote === undefined, "a track edited mid-sync gets no fingerprint (the stick doesn't hold the edit)");
+assert(matchesStick(trackOf('f-one')), 'the other track is still worked out');
+saveBoothCues(db, fileTwo, [{ ms: 2000, num: -1, name: '', rgb: null }], 'imported', 'k1');
+assert((await syncStick(db, stick, sel, quiet)).ok && matchesStick(trackOf('f-two')), 'the next sync writes it and records it');
+
 // --- Read-back: the four cases, older records, unreadable files, takeover.
 const { readBack } = await import('../src/lib/server/stick/readback');
 const { readCues } = await import('../src/lib/server/cdj/cues');
@@ -240,6 +286,16 @@ assert((await syncStick(db, stick, sel, quiet)).ok, 'set up three cues on the se
 // nothing changed
 const rb0 = readBack(db, stick, readRecord(stick)!);
 assert(!rb0.takeover && rb0.unreadable.length === 0 && rb0.tracks.length === 2 && rb0.tracks.every((t) => t.case === 'same'), `nothing changed → same (${JSON.stringify(cases(rb0))})`);
+
+// the same cues re-saved as yours (an undo, a restore): Booth's output didn't change, so neither did Booth's side
+const twoCues = [
+	{ ms: 2000, num: -1, name: '', rgb: null },
+	{ ms: 3000, num: 1, name: 'b', rgb: [255, 0, 0] as [number, number, number] },
+	{ ms: 5000, num: 5, name: 'f', rgb: null },
+];
+saveBoothCues(db, fileTwo, twoCues);
+assert(caseOf(readBack(db, stick, readRecord(stick)!), 'f-two') === 'same', 'the same cues re-saved as yours → same, not booth');
+saveBoothCues(db, fileTwo, twoCues, 'imported', 'k2');
 
 // player only / reorder only
 rewriteCues('f-one', (c) => [...c, { start: 3, num: 1, name: '' }]);

@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readBeatGrid } from '../cdj/anlz';
+import { readBeatGrid, readSections } from '../cdj/anlz';
 import { readCues, readDatCues, type Cue } from '../cdj/cues';
 
 /** colour: rekordbox's colour code byte, null for memory cues. */
@@ -63,8 +63,22 @@ const listKey = (cues: Cue[]) =>
 		.sort()
 		.join(',');
 
+/**
+ * Booth always writes every one of these, so a file without them (or one cut short
+ * on a section boundary, which the header's length gives away) won't decode,
+ * rather than reading as "no cues" or "no grid".
+ */
+function checkWhole(file: Uint8Array, kind: string, needs: string[]) {
+	const v = new DataView(file.buffer, file.byteOffset, file.byteLength);
+	if (file.length < 12 || v.getUint32(8) !== file.length) throw new Error(`${kind} cut short`);
+	const tags = new Set(readSections(file).sections.map((s) => s.tag));
+	for (const t of needs) if (!tags.has(t)) throw new Error(`${kind} has no ${t}`);
+}
+
 /** Throws on a file that won't decode. */
 export function readStickAnalysis(files: { dat: Uint8Array; ext: Uint8Array }): StickAnalysis {
+	checkWhole(files.dat, '.DAT', ['PQTZ', 'PCOB']);
+	checkWhole(files.ext, '.EXT', ['PCO2']);
 	const extCues = readCues(files.ext);
 	const datCues = readDatCues(files.dat);
 	const beats = readBeatGrid(files.dat);

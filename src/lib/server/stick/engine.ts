@@ -371,7 +371,11 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 			writeAtomic(`${at}.EXT`, files.ext);
 			rmSync(`${at}.2EX`, { force: true });
 			tempo.set(p.fileId, files.tempoCenti);
-			wrote.set(p.fileId, wroteFrom(db, p.fileId, files));
+			try {
+				wrote.set(p.fileId, wroteFrom(db, p.fileId, files));
+			} catch {
+				// Booth's reader can't read these files back: the track goes without a fingerprint rather than failing the sync.
+			}
 		} else {
 			// No analysis: clear any stale files so the player analyses the track itself.
 			for (const ext of ['DAT', 'EXT', '2EX']) rmSync(`${at}.${ext}`, { force: true });
@@ -382,6 +386,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		progress({ phase: 'analysis', done: toAnalyse.length + i, total: analysisTotal, current: label(p) });
 		await yieldToServer();
 		try {
+			// An edit saved since the plan was made isn't on the stick: no fingerprint, so the read-back's older-record path decides.
+			if (analysisKeyFor(db, p.fileId, p.desired.trackId, p.desired.path, p.desired.durationMs, rbIndex) !== p.analysisKey) continue;
 			const w = wroteNow(db, root, p, rbIndex);
 			if (w) wrote.set(p.fileId, w);
 		} catch {

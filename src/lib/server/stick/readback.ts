@@ -75,7 +75,9 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 		};
 
 		if (t.wrote) {
-			classify(t.wrote, mine.cues !== t.wrote.mine.cues || mine.grid !== t.wrote.mine.grid);
+			// Your edits changed, and so did what Booth would write: a set re-saved as yours with the same cues (an undo, a restore) changes neither.
+			const editsMoved = mine.cues !== t.wrote.mine.cues || mine.grid !== t.wrote.mine.grid;
+			classify(t.wrote, editsMoved && analysisKeyFor(db, t.fileId, lib.trackId, lib.path, lib.durationMs, index()) !== t.analysisKey);
 			continue;
 		}
 		// A record from before the fingerprint: work it out where the key still matches.
