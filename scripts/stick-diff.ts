@@ -129,10 +129,22 @@ function diffAnlz(a: Uint8Array | null, b: Uint8Array | null, ext: string): stri
 		const ga = a ? safe(() => describeGrid(a), 'unreadable') : '-';
 		const gb = b ? safe(() => describeGrid(b), 'unreadable') : '-';
 		if (ga !== gb) lines.push(`grid: ${ga}`, `   →  ${gb}`);
+		// The XDJ-700 records a grid nudge here, in the low 16 bits (signed), leaving the beats alone.
+		const field = (m: Map<string, Uint8Array>) => {
+			const q = [...m.entries()].find(([k]) => k.startsWith('PQTZ#'))?.[1];
+			return q ? new DataView(q.buffer, q.byteOffset).getUint32(16) : null;
+		};
+		const fa = field(sa);
+		const fb = field(sb);
+		if (fa !== fb) {
+			const low = (x: number | null) => (x === null ? '-' : ((x & 0xffff) << 16) >> 16);
+			lines.push(`grid header field: ${fa?.toString(16) ?? '-'} → ${fb?.toString(16) ?? '-'} (low 16 bits signed: ${low(fa)} → ${low(fb)})`);
+		}
 	}
 	const ca = a ? safe(() => describeCues(a, ext), ['unreadable']) : [];
 	const cb = b ? safe(() => describeCues(b, ext), ['unreadable']) : [];
-	if (ca.join('|') !== cb.join('|')) {
+	// Players rewrite lists in their own order; only a change in the set counts.
+	if ([...ca].sort().join('|') !== [...cb].sort().join('|')) {
 		lines.push('cues before:', ...(ca.length ? ca.map((c) => `   ${c}`) : ['   none']));
 		lines.push('cues after:', ...(cb.length ? cb.map((c) => `   ${c}`) : ['   none']));
 	}
