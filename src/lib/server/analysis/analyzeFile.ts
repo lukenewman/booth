@@ -5,7 +5,7 @@
  */
 import { decodeWhole } from './decode';
 import { BEAT_RATE, logMelSpectrogram, pickBeats, trackLogits, type BeatModel } from './beats';
-import { fitGrid, gridConfidence, probeDurationMs, probeStartMs, shiftFromStart, storedBpm, storedGrid, type StoredGrid } from './grid';
+import { fitGrid, gridConfidence, probeDurationMs, probeStartMs, shiftFromStart, snapToWholeBpm, storedBpm, storedGrid, type StoredGrid } from './grid';
 import { waveforms, type Waveforms } from './waveform';
 
 /**
@@ -49,6 +49,8 @@ export async function analyzeFile(path: string, model: BeatModel | null): Promis
 	const beatMs = beats.map((b) => b * 1000);
 	const fitted = fitGrid(beatMs);
 	if (!fitted || fitted.inliers < MIN_INLIERS) return { status: 'no_pulse', durationMs, grid: null, bpm: null, startMs, confidence: fitted ? gridConfidence(fitted, beatMs) : null, waveforms: w };
-	const grid = storedGrid(fitted, downbeats.map((d) => d * 1000), shiftFromStart(startMs, path));
-	return { status: 'ok', durationMs, grid, bpm: storedBpm(grid), startMs, confidence: gridConfidence(fitted, beatMs), waveforms: w };
+	const downbeatMs = downbeats.map((d) => d * 1000);
+	const snapped = snapToWholeBpm(fitted, beatMs, downbeatMs);
+	const grid = storedGrid(snapped, downbeatMs, shiftFromStart(startMs, path));
+	return { status: 'ok', durationMs, grid, bpm: storedBpm(grid), startMs, confidence: gridConfidence(snapped, beatMs), waveforms: w };
 }

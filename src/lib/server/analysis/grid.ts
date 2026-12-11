@@ -63,6 +63,41 @@ export function fitGrid(beats: number[]): Grid | null {
 	return { periodMs: period, offsetMs: offset, inliers: used.length / beats.length };
 }
 
+/** How far from a whole BPM a fitted tempo may sit and still be tried at the whole one. */
+const SNAP_WITHIN_BPM = 0.1;
+/** The whole BPM may lose at most this share of the tracker's beats from within 25 ms of the grid. */
+const SNAP_MAX_LOSS = 0.005;
+
+/**
+ * Most music is made at a whole BPM, but the fitted tempo carries the tracker's
+ * jitter: 124.97 for a track made at 125, which drifts the grid by the end of
+ * the track. When the nearest whole BPM (after folding into rekordbox's range,
+ * where tempos are read) keeps as many of the tracker's beats on the grid, use
+ * it, with the phase refitted at that tempo. Live-played records that really
+ * sit between whole numbers lose beats at the whole one and keep their own.
+ */
+export function snapToWholeBpm(fitted: Grid, beatsMs: number[], downbeatsMs: number[]): Grid {
+	const folded = foldGrid(fitted, downbeatsMs);
+	const fold = folded.periodMs / fitted.periodMs;
+	const bpm = 60000 / folded.periodMs;
+	const whole = Math.round(bpm);
+	// Already whole to the hundredth (what's stored and shown): nothing to gain, and refitting would only nudge the phase.
+	if (Math.round(bpm * 100) === whole * 100 || Math.abs(bpm - whole) > SNAP_WITHIN_BPM) return fitted;
+	const period = 60000 / whole / fold;
+	// Least-squares phase at the fixed tempo, over the beats within a quarter beat, pinned mid-track so the refit centres the small tempo change.
+	const mid = beatsMs[Math.floor(beatsMs.length / 2)];
+	let anchor = fitted.offsetMs + Math.round((mid - fitted.offsetMs) / fitted.periodMs) * fitted.periodMs;
+	for (let pass = 0; pass < 3; pass++) {
+		const res = beatsMs
+			.map((b) => b - (anchor + Math.round((b - anchor) / period) * period))
+			.filter((d) => Math.abs(d) < period / 4);
+		if (!res.length) return fitted;
+		anchor += res.reduce((s, d) => s + d, 0) / res.length;
+	}
+	const snapped = { ...fitted, periodMs: period, offsetMs: ((anchor % period) + period) % period };
+	return gridConfidence(snapped, beatsMs) >= gridConfidence(fitted, beatsMs) - SNAP_MAX_LOSS ? snapped : fitted;
+}
+
 /** How well a tracker's beats fit a fitted (unfolded) grid: the share within 25 ms of a grid line. beat_this works in 20 ms frames. */
 export function gridConfidence(g: Grid, beatsMs: number[]): number {
 	if (!beatsMs.length) return 0;
