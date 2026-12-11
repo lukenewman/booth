@@ -25,6 +25,8 @@
   interface Track {
     id: string;
     title: string;
+    /** The track's own artist, which on a compilation differs from the release's. */
+    artist?: string | null;
     position: string | null;
     starred_at?: string | null;
     duration_ms: number | null;
@@ -237,6 +239,15 @@
     sources.find((s) => s.source === 'discogs')?.external_url ?? null,
   );
 
+  // A compilation's tracks each have their own artist; name it on the row
+  // when it isn't the release's, so a various-artists release doesn't read
+  // as if every track were by the label or "Various".
+  function trackArtistIfDifferent(t: Track): string | null {
+    const a = t.artist?.trim();
+    if (!a) return null;
+    return a.toLocaleLowerCase() === release.artist.trim().toLocaleLowerCase() ? null : a;
+  }
+
   function durationLabel(ms: number | null): string {
     if (!ms) return '—';
     const s = Math.round(ms / 1000);
@@ -421,6 +432,7 @@
       {#each tracks as t}
         {@const playState = trackPlayState(t.id, player.nowPlaying?.trackId, player.isPlaying)}
         {@const isLoaded = playState !== 'idle'}
+        {@const ownArtist = trackArtistIfDifferent(t)}
         {@const canPlay = !CLOUD && t.canPlay /* the cloud has no music files */}
         <div class="track">
         <button
@@ -476,7 +488,7 @@
                   e.stopPropagation();
                   if (playState === 'playing') player.pause();
                   else if (playState === 'paused') player.resume();
-                  else player.playFrom(releaseCtx, t.id, { trackId: t.id, title: t.title, artist: release.artist, thumbUrl: release.thumb_url, releaseId: release.id, bpm: t.bpm ?? null }, releaseSeed);
+                  else player.playFrom(releaseCtx, t.id, { trackId: t.id, title: t.title, artist: t.artist || release.artist, thumbUrl: release.thumb_url, releaseId: release.id, bpm: t.bpm ?? null }, releaseSeed);
                 }
               : undefined}
             onkeydown={canPlay
@@ -489,7 +501,7 @@
               <span class="idx-transport">{transportGlyph(playState)}</span>
             {/if}
           </span>
-          <span class="track-title" title={t.title}><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark />{/if}</span>
+          <span class="track-title" title={ownArtist ? `${t.title} — ${ownArtist}` : t.title}><span class="title-text">{t.title}{#if ownArtist}<span class="track-artist">{` — ${ownArtist}`}</span>{/if}</span>{#if t.missing}<MissingMark />{/if}</span>
           {#if anyRekordbox}
             {@const rb = t.rekordbox}
             {#if rb && onTrackSelect}
@@ -964,6 +976,7 @@
     min-width: 0;
   }
   .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track-artist { color: var(--text-muted); }
   .track-dur {
     color: var(--text-subtle);
     font-family: var(--font-mono);
