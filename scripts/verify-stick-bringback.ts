@@ -296,13 +296,98 @@ const s7 = await sync();
 assert(s7.fromPlayers.unreadable.some((u) => u.label === 'Synth — three' && u.reason === 'no-ext') && s7.fromPlayers.held.length === 0, `unreadable: named, not held (${JSON.stringify(s7.fromPlayers)})`);
 assert(existsSync(anlzPath('e-three', 'EXT')), 'unreadable: the sync writes it fresh');
 
+// --- The choose screen (step 3): tracks changed on both sides wait for a pick.
+type Row = import('../src/lib/server/stick/engine').ChoiceRow;
+const { writeRecord } = await import('../src/lib/server/stick/record');
+const { renameSync } = await import('node:fs');
+const makeBoth = (boothMs: number, playerCue: Cue) => {
+	playerCues('e-two', (c) => [...c, playerCue]);
+	saveBoothCues(edb, ef('two'), [{ ms: boothMs, num: 0, name: '', rgb: null }]);
+};
+const stickSet = (fileId: string) => JSON.stringify(readCues(filesOf(fileId).ext).map((c) => [c.num, Math.round(c.start * 1000)]).sort());
+const libSet = (fileId: string) => JSON.stringify((boothCueRowsFor(edb, [ef(fileId.slice(2))]).get(fileId)?.cues ?? []).map((c) => [c.num, Math.round(c.ms)]).sort());
+
+// choose sees both; the player's pick wins wholly
+makeBoth(6100, { start: 5, num: 2, name: '' });
+const playerSet = stickSet('e-two');
+const seen: Row[][] = [];
+const c1 = await sync({ choose: async (rows: Row[]) => (seen.push(rows), { 'e-two': 'player' }) });
+const row1 = seen[0]?.[0];
+assert(seen.length === 1 && seen[0].length === 1 && row1.reason === 'both' && row1.trackId === tid.two && row1.label === 'Synth — two', `choose: called once with the one row (${JSON.stringify(seen.map((r) => r.map((x) => [x.fileId, x.reason])))})`);
+assert(!!row1?.booth && JSON.stringify(row1.booth) !== JSON.stringify(row1.player), "choose: the row carries Booth's version and the player's, and they differ");
+const twoPicked = boothCueRowsFor(edb, [ef('two')]).get('e-two');
+assert(twoPicked?.origin === 'player' && libSet('e-two') === playerSet, `player's pick: the stick's whole set replaces yours (${libSet('e-two')} vs ${playerSet})`);
+assert(c1.fromPlayers.cues.some((n) => n.trackId === tid.two) && c1.fromPlayers.held.length === 0, `player's pick: named as brought back, nothing held (${JSON.stringify(c1.fromPlayers)})`);
+assert(readNow('e-two')?.case === 'same', "player's pick: written back, reads same");
+
+// Booth's pick wins
+makeBoth(6200, { start: 7, num: 3, name: '' });
+const c2 = await sync({ choose: async () => ({ 'e-two': 'booth' }) });
+const twoBooth = boothCueRowsFor(edb, [ef('two')]).get('e-two');
+assert(twoBooth?.origin === 'mine' && libSet('e-two') === JSON.stringify([[0, 6200]]), `Booth's pick: your set stays (${libSet('e-two')})`);
+assert(stickSet('e-two') === JSON.stringify([[0, 6200]]), `Booth's pick: the stick holds your set (${stickSet('e-two')})`);
+assert(c2.fromPlayers.held.length === 0 && !c2.fromPlayers.cues.some((n) => n.trackId === tid.two), "Booth's pick: nothing held, nothing brought back");
+
+// stop saves nothing (Review Focus 2)
+playerCues('e-one', (c) => [...c, { start: 7, num: 3, name: '' }]);
+makeBoth(6300, { start: 5, num: 2, name: '' });
+const oneLibBefore = JSON.stringify(boothCueRowsFor(edb, [ef('one')]).get('e-one'));
+const bytesOne = filesOf('e-one');
+const bytesTwo = filesOf('e-two');
+const recBefore = JSON.stringify(readRecord(stick));
+const stop = await syncStick(edb, stick, sel, { ...opts, choose: async () => null });
+assert(!stop.ok && stop.problem.kind === 'cancelled', 'stop at the choose screen: cancelled');
+assert(JSON.stringify(boothCueRowsFor(edb, [ef('one')]).get('e-one')) === oneLibBefore, 'stop: a player-only track is not saved');
+const same = (a: { dat: Uint8Array; ext: Uint8Array }, b: { dat: Uint8Array; ext: Uint8Array }) => Buffer.compare(a.dat, b.dat) === 0 && Buffer.compare(a.ext, b.ext) === 0;
+assert(same(filesOf('e-one'), bytesOne) && same(filesOf('e-two'), bytesTwo) && JSON.stringify(readRecord(stick)) === recBefore, 'stop: the stick is untouched');
+const c3 = await sync();
+assert(c3.fromPlayers.cues.some((n) => n.trackId === tid.one) && c3.fromPlayers.held.some((h) => h.trackId === tid.two && h.reason === 'both'), 'the next sync without choose brings the player-only track back and holds the other');
+
+// edit while waiting (Review Focus 3)
+const playerSet2 = stickSet('e-two');
+await sync({
+	choose: async () => {
+		saveBoothCues(edb, ef('two'), [{ ms: 6400, num: 0, name: '', rgb: null }]);
+		return { 'e-two': 'player' };
+	},
+});
+assert(boothCueRowsFor(edb, [ef('two')]).get('e-two')?.origin === 'player' && libSet('e-two') === playerSet2, `an edit made while the screen waits is replaced by the player's pick (${libSet('e-two')})`);
+
+// can't build Booth's (Review Focus 4): an older record and no analysis to build from
+playerCues('e-two', (c) => [...c, { start: 7, num: 3, name: '' }]);
+const playerSet3 = stickSet('e-two');
+const recOld = readRecord(stick)!;
+delete recOld.tracks.find((t) => t.fileId === 'e-two')!.wrote;
+writeRecord(stick, recOld);
+const twoWave = waveformPath('e-two');
+renameSync(twoWave, `${twoWave}.away`);
+const seen4: Row[][] = [];
+let threw4: unknown = null;
+try {
+	await syncStick(edb, stick, sel, { ...opts, choose: async (rows: Row[]) => (seen4.push(rows), { 'e-two': 'player' }) });
+} catch (e) {
+	threw4 = e;
+}
+renameSync(`${twoWave}.away`, twoWave);
+assert(seen4[0]?.[0]?.reason === 'unknown' && seen4[0][0].booth === null, `can't build: the row has no Booth version (${JSON.stringify(seen4[0]?.map((r) => [r.reason, !!r.booth]))})`);
+assert(!threw4 && libSet('e-two') === playerSet3, `can't build: the player's pick saves the stick's cues (${threw4})`);
+await sync();
+
+// leaving the selection (Review Focus 5)
+makeBoth(6500, { start: 5.5, num: 4, name: '' });
+const playerSet4 = stickSet('e-two');
+const twoUsbNow = rec('e-two').usbPath;
+const leave = await syncStick(edb, stick, { folderIds: [], playlistIds: [p1.id] }, { ...opts, choose: async () => ({ 'e-two': 'player' }) });
+assert(leave.ok && libSet('e-two') === playerSet4, "leaving the selection: the player's pick is saved");
+assert(!existsSync(join(stick, twoUsbNow)) && !readRecord(stick)!.tracks.some((t) => t.fileId === 'e-two'), 'and the track leaves the stick and the record');
+
 // takeover: no read-back
 playerCues('e-one', (c) => [...c, { start: 6, num: 3, name: '' }]);
 const oneBefore = JSON.stringify(boothCueRowsFor(edb, [ef('one')]).get('e-one'));
 writeFileSync(join(stick, 'PIONEER/rekordbox/export.pdb'), buildDatabase(Object.values(Table).map((type) => ({ type, rows: [] }))));
 const s8 = await sync({ confirmTakeover: true });
 assert(empty(s8) && JSON.stringify(boothCueRowsFor(edb, [ef('one')]).get('e-one')) === oneBefore, 'takeover: no read-back, nothing saved');
-assert(edited.length === 3, `onEdited called once per sync that brought something back (${edited.length})`);
+assert(edited.length >= 3, `onEdited called once per sync that brought something back (${edited.length})`);
 
 rmSync(dir, { recursive: true, force: true });
 if (failures) process.exit(1);

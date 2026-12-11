@@ -1,8 +1,9 @@
 /**
  * Syncing a stick. In this order, so a stick pulled at any moment still works:
  *  1. checks (rekordbox not running, writable, takeover), then the read-back:
- *     what players changed on a Booth stick comes home as your edits, and
- *     tracks Booth can't settle yet are held exactly as they are (BOO-212);
+ *     what players changed on a Booth stick comes home as your edits; tracks
+ *     changed on both sides wait for a choice (`choose`), and what's left
+ *     unsettled is held exactly as it is (BOO-212);
  *     then space and file sizes;
  *  2. copy new and changed audio (each through a .part file);
  *  3. write analysis files where players look for them;
@@ -30,6 +31,7 @@ import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { tracksPlaying } from '../grid/edits';
 import { playerVersion, saveBroughtBack, type BroughtBack } from './bringBack';
 import { readBack, type HoldReason, type ReadBack } from './readback';
+import type { StickCue, StickGrid } from './stickAnalysis';
 import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
 import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack, type Wrote } from './record';
@@ -93,7 +95,28 @@ export interface SyncOptions {
 	freeBytes?: (root: string) => number;
 	/** Tracks whose managed copies need their tags rewritten after a bring-back. */
 	onEdited?: (trackIds: string[]) => void;
+	/**
+	 * Tracks changed on the player and in Booth (or that Booth can't judge): which version each keeps, keyed by fileId.
+	 * Awaited before anything is saved or written; null stops the sync. Without it, or for a row left without a pick, the track is held.
+	 */
+	choose?: (rows: ChoiceRow[]) => Promise<Record<string, ChoicePick> | null>;
 }
+
+export interface ChoiceVersion {
+	cues: StickCue[];
+	grid: StickGrid | null;
+}
+export interface ChoiceRow {
+	fileId: string;
+	trackId: string;
+	label: string;
+	reason: 'both' | 'unknown';
+	/** What Booth would write now, on the stick's clock; null when Booth can't build it. */
+	booth: ChoiceVersion | null;
+	/** The stick's version, with what the player can't show put back. */
+	player: ChoiceVersion;
+}
+export type ChoicePick = 'booth' | 'player';
 
 const FAT_MAX = 4 * 1024 ** 3 - 1;
 /** Room kept free beyond the audio: analysis files, artwork and the database. */
@@ -344,17 +367,57 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const rbIndexAll = rekordboxIndexFor(db, [...[...desired0.tracks.values()].map((d) => d.trackId), ...recordedTrackIds]);
 	const fromPlayers: FromPlayers = { cues: [], grids: [], notPinned: [], held: [], unreadable: [] };
 	let back: ReadBack | null = null;
+	/** Tracks picked on the choose screen: written fresh in Booth's form whatever the plan says. */
+	const chosen = new Set<string>();
 	if (record && !rewritten) {
 		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
 		back = readBack(db, root, record, { rbIndex: rbIndexAll, trackOf: (id) => desired0.tracks.get(id) });
+		// Changed on both sides, or Booth can't tell: ask which version each keeps, before anything is saved.
+		const rows: ChoiceRow[] = [];
+		for (const t of back.tracks) {
+			if (t.hold !== 'both' && t.hold !== 'unknown') continue;
+			const lib = libOf(t.fileId);
+			if (!lib) continue;
+			rows.push({
+				fileId: t.fileId,
+				trackId: lib.trackId,
+				label: trackLabel(db, lib.trackId),
+				reason: t.hold,
+				booth: t.boothNow ? { cues: t.boothNow.cues, grid: t.boothNow.grid } : null,
+				player: { cues: t.stick.cues, grid: t.stick.grid },
+			});
+		}
+		let picks: Record<string, ChoicePick> = {};
+		if (rows.length && opts.choose) {
+			const answer = await opts.choose(rows);
+			if (!answer || opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
+			picks = answer;
+		}
 		const keyOf = new Map(record.tracks.map((t) => [t.fileId, t.analysisKey]));
 		const brought: (BroughtBack & { trackId: string })[] = [];
 		for (const t of back.tracks) {
+			const pick = (t.hold === 'both' || t.hold === 'unknown') && rows.some((r) => r.fileId === t.fileId) ? picks[t.fileId] : undefined;
+			if (pick === 'booth') {
+				// Booth's version goes out; the stick's is overwritten and nothing is saved.
+				t.hold = null;
+				chosen.add(t.fileId);
+				continue;
+			}
+			if (pick === 'player') {
+				// The writer can't put a nudge onto rekordbox's variable-tempo grid yet.
+				t.hold = t.stick.grid?.variable && t.stick.grid.offsetMs !== 0 ? 'variable-nudge' : null;
+				if (t.hold) continue;
+				chosen.add(t.fileId);
+				const lib = libOf(t.fileId);
+				// Worked out now, after the choice: it wholly replaces anything you edited while the screen waited.
+				if (lib) brought.push({ ...playerVersion(db, t, lib, keyOf.get(t.fileId) ?? '', { whole: true }), trackId: lib.trackId });
+				continue;
+			}
 			if (t.case !== 'player' || t.hold) continue;
 			const lib = libOf(t.fileId);
 			if (lib) brought.push({ ...playerVersion(db, t, lib, keyOf.get(t.fileId) ?? ''), trackId: lib.trackId });
 		}
-		const changed = brought.filter((b) => b.cues || b.grid);
+		const changed = brought.filter((b) => b.cues || b.grid || b.clearGrid);
 		const tagged = changed.length ? saveBroughtBack(db, changed) : [];
 		if (tagged.length) opts.onEdited?.(tagged);
 		const named = (trackId: string): Named => ({ trackId, label: trackLabel(db, trackId) });
@@ -383,7 +446,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	plan.bytesFreed = plan.remove.reduce((n, t) => n + t.size, 0);
 	plan.conversions = plan.copy.filter((p) => p.convert).length;
 	// Guarded tracks (a player dropped what it can't show) and unreadable ones are rewritten, so the stick holds Booth's full set again.
-	const rewrite = new Set([...(back?.tracks ?? []).filter((t) => t.guarded && !t.hold).map((t) => t.fileId), ...(back?.unreadable ?? []).map((u) => u.fileId)]);
+	const rewrite = new Set([...(back?.tracks ?? []).filter((t) => t.guarded && !t.hold).map((t) => t.fileId), ...(back?.unreadable ?? []).map((u) => u.fileId), ...chosen]);
 	plan.reanalyse.push(...plan.keep.filter((p) => rewrite.has(p.fileId)));
 	plan.keep = plan.keep.filter((p) => !rewrite.has(p.fileId));
 	if (plan.bytesToCopy + MARGIN > free) return { ok: false, problem: { kind: 'no-space', needed: plan.bytesToCopy + MARGIN, free } };
