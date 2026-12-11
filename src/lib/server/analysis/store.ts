@@ -37,6 +37,10 @@ export interface StoredAnalysis {
 	startMs: number | null;
 	/** How well Booth's beats fit its grid, 0–1; null before version 2. */
 	confidence: number | null;
+	/** Booth's key ("Am", "F#"); null for files analysed before BOO-143, a mix, or too little to tell. */
+	key: string | null;
+	/** Correlation with the winning key's profile, −1–1 (BOO-143). */
+	keyConfidence: number | null;
 	/** The shift onto rekordbox's clock: worked out from the start time and format when known, else as stored. */
 	shiftMs: number | null;
 	error: string | null;
@@ -63,14 +67,15 @@ export function saveAnalysis(
 	const r = db
 		.prepare(
 			`INSERT INTO file_analysis (file_id, version, status, file_size, file_mtime_ms, duration_ms, bpm,
-			   grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, start_ms, grid_confidence, has_waveform, error, attempts, analysed_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			   grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, start_ms, grid_confidence, key, key_confidence, has_waveform, error, attempts, analysed_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 			 ON CONFLICT (file_id) DO UPDATE SET
 			   version = excluded.version, status = excluded.status, file_size = excluded.file_size,
 			   file_mtime_ms = excluded.file_mtime_ms, duration_ms = excluded.duration_ms, bpm = excluded.bpm,
 			   grid_period_ms = excluded.grid_period_ms, grid_offset_ms = excluded.grid_offset_ms,
 			   grid_bar_phase = excluded.grid_bar_phase, grid_shift_ms = excluded.grid_shift_ms,
 			   start_ms = excluded.start_ms, grid_confidence = excluded.grid_confidence,
+			   key = excluded.key, key_confidence = excluded.key_confidence,
 			   has_waveform = excluded.has_waveform, error = excluded.error,
 			   attempts = CASE WHEN excluded.status = 'failed' THEN file_analysis.attempts ELSE 0 END,
 			   analysed_at = excluded.analysed_at`,
@@ -78,7 +83,7 @@ export function saveAnalysis(
 		.run(
 			fileId, ANALYSIS_VERSION, a ? a.status : 'failed', file.size, file.mtimeMs, a?.durationMs ?? null, a?.bpm ?? null,
 			a?.grid?.periodMs ?? null, a?.grid?.offsetMs ?? null, a?.grid?.barPhase ?? null, a?.grid?.shiftMs ?? null,
-			a?.startMs ?? null, a?.confidence ?? null, hasWaveform, 'failed' in result ? result.failed : null,
+			a?.startMs ?? null, a?.confidence ?? null, a?.key?.key ?? null, a?.key?.confidence ?? null, hasWaveform, 'failed' in result ? result.failed : null,
 		);
 	noteQuietChanges(r.changes);
 }
@@ -102,7 +107,8 @@ export function noteWorkerDeath(db: Database, fileId: string, file: { size: numb
 interface Row {
 	file_id: string; version: number; status: AnalysisStatus; file_size: number | null; file_mtime_ms: number | null;
 	duration_ms: number | null; bpm: number | null; grid_period_ms: number | null; grid_offset_ms: number | null;
-	grid_bar_phase: number | null; grid_shift_ms: number | null; start_ms: number | null; grid_confidence: number | null; has_waveform: number; error: string | null; attempts: number;
+	grid_bar_phase: number | null; grid_shift_ms: number | null; start_ms: number | null; grid_confidence: number | null;
+	key?: string | null; key_confidence?: number | null; has_waveform: number; error: string | null; attempts: number;
 }
 
 export function loadAnalysis(db: Database, fileId: string, opts: { waveforms?: boolean } = {}): StoredAnalysis | null {
@@ -122,7 +128,8 @@ export function loadAnalysis(db: Database, fileId: string, opts: { waveforms?: b
 	return {
 		fileId: r.file_id, version: r.version, status: r.status, fileSize: r.file_size, fileMtimeMs: r.file_mtime_ms,
 		durationMs: r.duration_ms, bpm: r.bpm, error: r.error, attempts: r.attempts, waveforms,
-		startMs: r.start_ms ?? null, confidence: r.grid_confidence ?? null, shiftMs: shiftMs ?? null,
+		startMs: r.start_ms ?? null, confidence: r.grid_confidence ?? null,
+		key: r.key ?? null, keyConfidence: r.key_confidence ?? null, shiftMs: shiftMs ?? null,
 		grid: r.grid_period_ms != null
 			? { periodMs: r.grid_period_ms, offsetMs: r.grid_offset_ms!, barPhase: r.grid_bar_phase!, shiftMs: shiftMs ?? 0 }
 			: null,

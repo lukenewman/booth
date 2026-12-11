@@ -26,6 +26,8 @@ export interface FileTags {
   durationMs?: number;
   bpm?: number;
   comment?: string;
+  /** The key a tagger or DJ app wrote (TKEY, INITIALKEY), as written: "Am", "8A", "Bbmin". */
+  key?: string;
   /** 0..100, matching the scale Music.app and Booth's facets already use. */
   rating?: number;
   /** Booth's custom fields, prefix stripped. Empty for a file Booth has not tagged. */
@@ -37,10 +39,13 @@ export async function readTags(filePath: string): Promise<FileTags> {
   const c = meta.common;
 
   const booth: Record<string, string> = {};
+  let initialKey: string | undefined;
   for (const tags of Object.values(meta.native)) {
     for (const tag of tags) {
       const key = boothKey(tag.id);
       if (key && typeof tag.value === 'string') booth[key] = tag.value;
+      // MP4 files carry it as a free-form iTunes atom that music-metadata doesn't map.
+      if (/initialkey$/i.test(tag.id) && typeof tag.value === 'string') initialKey ??= tag.value;
     }
   }
 
@@ -55,6 +60,7 @@ export async function readTags(filePath: string): Promise<FileTags> {
     durationMs: meta.format.duration != null ? Math.round(meta.format.duration * 1000) : undefined,
     bpm: c.bpm,
     comment: pickComment(c.comment),
+    key: c.key?.trim() || initialKey?.trim() || undefined,
     rating: firstRating(c.rating),
     booth,
   };

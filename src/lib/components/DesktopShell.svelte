@@ -396,6 +396,7 @@ import RecordingPill from './RecordingPill.svelte';
         facets={detailData.facets}
         release={detailData.release}
         bpm={detailData.bpm}
+        musicalKey={detailData.key ?? null}
         sourceMeta={sourceMetaForDetail}
         onReleaseSelect={(id) => explorerState.setEntity(id)}
         onRename={c.renameTrack}

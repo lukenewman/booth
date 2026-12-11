@@ -7,6 +7,7 @@
   import { bpmProviderLabel, formatBpm, formatBpmRange, type ResolvedBpm } from '$lib/bpm';
   import { facetLabel, facetValue } from '$lib/facetLabel';
   import { analyse, fromBoothAnalysis } from '$lib/analysis';
+  import { keyProviderLabel, type ResolvedKey } from '$lib/musicalKey';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Facet { source: string; key: string; value: string; }
@@ -29,6 +30,7 @@
     facets,
     release,
     bpm = null,
+    musicalKey = null,
     sourceMeta,
     onReleaseSelect,
     onRename,
@@ -38,6 +40,8 @@
     facets: Facet[];
     release: ParentRelease | null;
     bpm?: ResolvedBpm | null;
+    /** The key shown: Booth's, else rekordbox's, else the file tag's (BOO-143). */
+    musicalKey?: ResolvedKey | null;
     sourceMeta: SourceMeta[];
     onReleaseSelect?: (releaseId: string) => void;
     /** Rename a managed track (written into its file). Resolves to the reason when it couldn't be done. */
@@ -183,10 +187,16 @@
   {#if !CLOUD && !fromBoothAnalysis(shownBpm?.provider)}
     <button type="button" class="analyse" title="Booth works out the BPM, beat grid and waveform" onclick={() => void analyse({ kind: 'track', id: track.id })}>Analyse this track</button>
   {/if}
+  {#if musicalKey}
+    <div class="key-line">
+      <span>key <strong>{musicalKey.key}</strong></span>
+      <span class="tempo-src">{keyProviderLabel(musicalKey.provider)}</span>
+    </div>
+  {/if}
   {#if rekordbox}
     <div class="rekordbox-line">
       <span class="tempo-src">rekordbox</span>
-      {#if rekordbox.key}<span>key <strong>{rekordbox.key}</strong></span>{/if}
+      {#if rekordbox.key && rekordbox.key !== musicalKey?.key}<span>key <strong>{rekordbox.key}</strong></span>{/if}
       {#if rekordbox.grid}<span>beat grid</span>{/if}
       {#if rekordbox.cues}<span>{rekordbox.cues} cue{rekordbox.cues === 1 ? '' : 's'}</span>{/if}
     </div>
@@ -269,6 +279,8 @@
   .tempo-src { margin-left: auto; font-size: 10px; color: var(--text-subtle); }
   .rekordbox-line { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--text-muted); margin: -4px 0 14px; }
   .rekordbox-line .tempo-src { margin-left: 0; text-transform: uppercase; letter-spacing: 0.06em; }
+  .key-line { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--text-muted); margin: -4px 0 8px; }
+  .key-line strong { color: var(--text); }
   .tempo-row {
     display: flex;
     justify-content: space-between;

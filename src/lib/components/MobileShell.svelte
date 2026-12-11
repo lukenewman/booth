@@ -250,6 +250,7 @@
           facets={detailData.facets}
           release={detailData.release}
           bpm={detailData.bpm}
+          musicalKey={detailData.key ?? null}
           sourceMeta={sourceMetaForDetail}
           onReleaseSelect={(id) => explorerState.setEntity(id)}
           onRename={CLOUD ? undefined : c.renameTrack}

@@ -57,6 +57,8 @@ import { genreWhere, stylesByRelease } from '../genres/filter';
 import type { GenreFilter } from '$lib/genreFilter';
 import type { GenreOrigin } from '../genres/resolve';
 import { bpmWhere, resolveBpmForTracks, type ResolvedBpm } from './bpm';
+import { resolveKeyForTracks } from './musicalKey';
+import type { ResolvedKey } from '$lib/musicalKey';
 import { prepForTracks } from '../deck/prep';
 import type { Prep } from '$lib/deck/prep';
 
@@ -480,7 +482,7 @@ export function getReleaseDetail(
   release: ReleaseRow & { artist_id: string };
   sources: SourceLinkRow[];
   facets: SourceFacetRow[];
-  tracks: Array<TrackRow & { sources: string[]; canPlay: boolean; rekordbox: { key: string | null; grid: boolean } | null }>;
+  tracks: Array<TrackRow & { sources: string[]; canPlay: boolean; rekordbox: { key: string | null; grid: boolean } | null; key: ResolvedKey | null }>;
   genres: string[];
   styles: string[];
   genreOrigin: GenreOrigin | null;
@@ -544,6 +546,7 @@ export function getReleaseDetail(
   const trackBpm = resolveBpmForTracks(db, trackIds);
   const missing = missingFileTrackIds(db, trackIds);
   const trackRekordbox = rekordboxSummaryForTracks(db, trackIds);
+  const trackKey = resolveKeyForTracks(db, trackIds);
 
   const genreRows = db
     .prepare(`SELECT kind, name, origin FROM release_genre WHERE release_id = ? ORDER BY kind, position`)
@@ -565,6 +568,7 @@ export function getReleaseDetail(
         missing: missing.has(t.id),
         bpm: trackBpm.get(t.id) ?? null,
         rekordbox: trackRekordbox.get(t.id) ?? null,
+        key: trackKey.get(t.id) ?? null,
       };
     }),
   };
@@ -579,6 +583,7 @@ export function getTrackDetail(
   facets: SourceFacetRow[];
   release: ReleaseRow | null;
   bpm: ResolvedBpm | null;
+  key: ResolvedKey | null;
 } | null {
   const track = db
     .prepare(
@@ -627,6 +632,7 @@ export function getTrackDetail(
     facets,
     release,
     bpm: resolveBpmForTracks(db, [track.id]).get(track.id) ?? null,
+    key: resolveKeyForTracks(db, [track.id]).get(track.id) ?? null,
   };
 }
 

@@ -20,6 +20,7 @@
   import type { PlaybackContext } from '$lib/queue';
   import { CLOUD } from '$lib/cloudMode';
   import { analyse, fromBoothAnalysis } from '$lib/analysis';
+  import { keyProviderLabel, type ResolvedKey } from '$lib/musicalKey';
 
   interface SourceLink { source: string; external_id: string; external_url: string | null; match_method: string; }
   interface Track {
@@ -38,6 +39,8 @@
     bpm?: ResolvedBpm | null;
     /** rekordbox's key and whether it has a beat grid. Null when rekordbox has never seen the track. */
     rekordbox?: { key: string | null; grid: boolean } | null;
+    /** The key shown: Booth's, else rekordbox's, else the file tag's (BOO-143). */
+    key?: ResolvedKey | null;
   }
   interface Release {
     id: string;
@@ -209,11 +212,11 @@
    */
   const anyBpm = $derived(tappable || tracks.some((t) => t.bpm != null));
   /**
-   * rekordbox's key and grid otherwise only show on the track's own pane, which
-   * nothing here led to. The cell is that way in: it opens the track's detail,
-   * whose breadcrumb comes back here. Only shown when rekordbox knows a track.
+   * The key (Booth's, else rekordbox's, else the file tag's) and whether
+   * rekordbox has a grid. The cell is also the way into the track's detail,
+   * whose breadcrumb comes back here. Shown when any track has either.
    */
-  const anyRekordbox = $derived(tracks.some((t) => t.rekordbox));
+  const anyRekordbox = $derived(tracks.some((t) => t.rekordbox || t.key));
   const trackGrid = $derived(
     ['var(--star-col)', '22px', 'minmax(0, 1fr)', anyRekordbox ? '34px' : null, anyBpm ? '40px' : null, '44px', onAddTrack ? '24px' : null].filter(Boolean).join(' '),
   );
@@ -504,18 +507,20 @@
           <span class="track-title" title={ownArtist ? `${t.title} — ${ownArtist}` : t.title}><span class="title-text">{t.title}{#if ownArtist}<span class="track-artist">{` — ${ownArtist}`}</span>{/if}</span>{#if t.missing}<MissingMark trackId={t.id} />{/if}</span>
           {#if anyRekordbox}
             {@const rb = t.rekordbox}
-            {#if rb && onTrackSelect}
+            {@const k = t.key}
+            {@const keyTitle = [k ? `key ${k.key}, ${keyProviderLabel(k.provider)}` : null, rb?.grid ? 'rekordbox beat grid' : null].filter(Boolean).join(' · ')}
+            {#if (rb || k) && onTrackSelect}
               <span
                 class="track-key opens"
                 role="button"
                 tabindex="-1"
                 aria-label="Open {t.title}'s detail"
-                title="rekordbox{rb.key ? ` · key ${rb.key}` : ''}{rb.grid ? ' · beat grid' : ''} — open the track"
+                title="{keyTitle} — open the track"
                 onclick={(e) => { e.stopPropagation(); onTrackSelect(t.id); }}
                 onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onTrackSelect(t.id); } }}
-              >{rb.key ?? ''}{#if rb.grid}<span class="grid-mark" aria-hidden="true"></span>{/if}</span>
-            {:else if rb}
-              <span class="track-key" title="rekordbox{rb.key ? ` · key ${rb.key}` : ''}{rb.grid ? ' · beat grid' : ''}">{rb.key ?? ''}{#if rb.grid}<span class="grid-mark" aria-hidden="true"></span>{/if}</span>
+              >{k?.key ?? ''}{#if rb?.grid}<span class="grid-mark" aria-hidden="true"></span>{/if}</span>
+            {:else if rb || k}
+              <span class="track-key" title={keyTitle}>{k?.key ?? ''}{#if rb?.grid}<span class="grid-mark" aria-hidden="true"></span>{/if}</span>
             {:else}
               <span class="track-key"></span>
             {/if}
