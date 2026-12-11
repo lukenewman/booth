@@ -64,6 +64,7 @@ const rbt = (cues: SC[], g: SG | null = grid(), wroteCues = boothOut, wroteGrid:
 	listsChanged: false,
 	guarded: false,
 	hold: null,
+	boothNow: null,
 });
 const KEY = 'booth:2:x:s26.0';
 const cueAt = (b: ReturnType<typeof playerVersion>, num: number) => b.cues?.find((c) => c.num === num);
@@ -129,6 +130,26 @@ assert(JSON.stringify(ids) === JSON.stringify([trackId]), 'returns the tracks wh
 const deck = deckTrack(db, trackId)!;
 assert(deck.cueSource === 'player', `the deck says set on a player (${deck.cueSource})`);
 assert(deck.grid?.source === 'edit' && deck.prep?.ready === true, 'the track reads as ready (pinned grid plus cues)');
+
+// whole: the player's version replaces yours entirely (the choose screen's player pick)
+saveBoothCues(db, file, [{ ms: 6000, num: 0, name: '', rgb: null }]);
+saveGridEdit(db, file, { tempoCenti: 12000, firstBeatMs: 240, firstBeatInBar: 1 }, 'edited', 'booth');
+const whole = playerVersion(db, rbt(boothOut), lib, KEY, { whole: true });
+assert(whole.cues?.length === 2 && cueAt(whole, 0)?.ms === 1000 && cueAt(whole, 1)?.ms === 2000, `whole: the stick's cues only, on the decoded clock (${JSON.stringify(whole.cues)})`);
+assert(whole.grid?.kind === 'confirmed' && whole.grid.spec.firstBeatMs === 250 && !whole.clearGrid, `whole: the stick's grid, confirmed (${JSON.stringify(whole.grid)})`);
+const wholeVar = playerVersion(db, rbt(boothOut, grid({ variable: true })), lib, KEY, { whole: true });
+assert(wholeVar.grid === null && wholeVar.clearGrid === true && wholeVar.notPinned, `whole, variable grid: your grid edit is cleared, not pinned (${JSON.stringify(wholeVar)})`);
+saveBroughtBack(db, [wholeVar]);
+assert(gridEditFor(db, file) === null && boothCueRowsFor(db, [file]).get('f-one')?.origin === 'player', 'whole, variable grid: saved with no grid edit, player cues');
+const noPrint = { ...rbt(boothOut), wrote: null };
+let wholeThrew = false;
+let wholeNoPrint: ReturnType<typeof playerVersion> | null = null;
+try {
+	wholeNoPrint = playerVersion(db, noPrint, lib, KEY, { whole: true });
+} catch {
+	wholeThrew = true;
+}
+assert(!wholeThrew && wholeNoPrint?.cues?.length === 2, 'whole without a fingerprint: no throw, the stick\'s cues');
 
 // --- Inside the sync: a scratch stick (needs ffmpeg). Track one in one playlist, two in another; three joins later.
 const { addTrack, createPlaylist, removeTrack } = await import('../src/lib/server/library/playlists');

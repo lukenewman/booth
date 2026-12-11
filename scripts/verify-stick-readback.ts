@@ -320,6 +320,18 @@ const rb2 = readBack(db, stick, readRecord(stick)!);
 assert(caseOf(rb2, 'f-two') === 'booth', 'your new cue set alone → booth');
 assert(caseOf(rb2, 'f-one') === 'both', 'player and you → both');
 
+// Booth's version for the choose screen (step 3)
+{
+	const { wroteNow: wn } = await import('../src/lib/server/stick/wrote');
+	const { analysisKeyFor: akf } = await import('../src/lib/server/stick/trackFiles');
+	const oneBoth = rb2.tracks.find((t) => t.fileId === 'f-one')!;
+	const t = trackOf('f-one');
+	const key = akf(db, 'f-one', trackId.one, join(lib, 'one.mp3'), 8000, new Map());
+	const now = wn(db, stick, { fileId: 'f-one', usbPath: t.usbPath, analysisKey: key, desired: { trackId: trackId.one, path: join(lib, 'one.mp3'), durationMs: 8000 } }, new Map());
+	assert(!!oneBoth.boothNow && !!now && sameAnalysis(oneBoth.boothNow, now), "both: Booth's version now is kept for the choose screen");
+	assert(rb0.tracks.every((x) => x.boothNow === null), 'same: no Booth version kept');
+}
+
 // nudge only (after a sync puts both sides level again)
 // A track changed on both sides is now held by the sync (BOO-212): undo the player's cue so Booth's version goes out.
 rewriteCues('f-one', (c) => c.filter((x) => !(x.num === 1 && x.start === 3)));
@@ -461,6 +473,7 @@ saveGridEdit(db, fileOne, { tempoCenti: 12000, firstBeatMs: 40, firstBeatInBar: 
 const rb5 = readBack(db, stick, stripWrote(readRecord(stick)!));
 assert(caseOf(rb5, 'f-one') === 'unknown', "older record, key moved, stick isn't what Booth writes now → unknown");
 assert(rb5.tracks.find((t) => t.fileId === 'f-one')?.hold === 'unknown', 'unknown → held');
+assert(!!rb5.tracks.find((t) => t.fileId === 'f-one')?.boothNow, "unknown with Booth's files buildable: Booth's version kept");
 const { analysisKeyFor } = await import('../src/lib/server/stick/trackFiles');
 const oneT = trackOf('f-one');
 const nowKey = analysisKeyFor(db, 'f-one', trackId.one, join(lib, 'one.mp3'), 8000, new Map());
@@ -494,6 +507,7 @@ renameSync(twoWave, `${twoWave}.away`);
 const rb8b = readBack(db, stick, stripWrote(readRecord(stick)!));
 const two8b = rb8b.tracks.find((t) => t.fileId === 'f-two');
 assert(two8b?.case === 'unknown' && two8b.wrote === null, "a track Booth can't rebuild reads as unknown with nothing to compare, not a crash");
+assert(two8b?.boothNow === null, "can't build: no Booth version for the choose screen");
 assert(rb8b.unreadable.some((u) => u.fileId === 'f-one' && u.reason === 'no-ext'), 'the other track is still reported');
 const recBefore8 = readRecord(stick)!;
 writeRecord(stick, stripWrote(recBefore8));

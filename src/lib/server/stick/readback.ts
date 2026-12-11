@@ -35,9 +35,11 @@ export interface ReadBackTrack {
 	guarded: boolean;
 	/** Leave this track exactly as it is on the stick this sync. */
 	hold: HoldReason | null;
+	/** For the choose screen: what Booth would write now, read back. Only for 'both' and 'unknown'; null when Booth can't build the files. */
+	boothNow: Wrote | null;
 }
 
-/** both / unknown: the choose screen's (step 3). lists-changed: a player saved something Booth can't follow yet. variable-nudge: Booth can't write a nudge onto rekordbox's variable-tempo grid yet. */
+/** both / unknown: the choose screen's. lists-changed: a player saved something Booth can't follow yet. variable-nudge: Booth can't write a nudge onto rekordbox's variable-tempo grid yet. */
 export type HoldReason = 'both' | 'unknown' | 'lists-changed' | 'variable-nudge';
 
 /** The library track behind a stick file, as the sync's selection knows it. */
@@ -90,7 +92,7 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 		let guarded = false;
 		/** Measure against `wrote`: first put back what the player can't show and dropped. */
 		const against = (wrote: Wrote) => ({ stick, guarded } = guard(read.analysis, wrote));
-		const push = (c: ReadBackCase, wrote: Wrote | null) => {
+		const push = (c: ReadBackCase, wrote: Wrote | null, boothNow: Wrote | null = null) => {
 			const listsChanged = stick.listsDisagree && !wrote?.listsDisagree;
 			const hold: HoldReason | null =
 				c === 'both' || c === 'unknown'
@@ -100,7 +102,8 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 						: c === 'player' && stick.grid?.variable && stick.grid.offsetMs !== 0
 							? 'variable-nudge'
 							: null;
-			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged, guarded, hold });
+			const keep = c === 'both' || c === 'unknown' ? boothNow : null;
+			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged, guarded, hold, boothNow: keep });
 		};
 		const nowKey = () => analysisKeyFor(db, t.fileId, lib.trackId, lib.path, lib.durationMs, index());
 
@@ -119,7 +122,7 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 				} catch {
 					// Can't build it: leave it on hold.
 				}
-				push(now && samePlayerView(stick, now) ? 'booth' : 'both', t.wrote);
+				push(now && samePlayerView(stick, now) ? 'booth' : 'both', t.wrote, now);
 			} else push(playerChanged ? 'player' : boothChanged ? 'booth' : 'same', t.wrote);
 			continue;
 		}
@@ -141,7 +144,7 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 		against(now);
 		const playerChanged = !sameAnalysis(stick, now);
 		if (key === t.analysisKey) push(playerChanged ? 'player' : 'same', now);
-		else push(playerChanged ? 'unknown' : 'booth', now);
+		else push(playerChanged ? 'unknown' : 'booth', now, now);
 	}
 	return out;
 }
