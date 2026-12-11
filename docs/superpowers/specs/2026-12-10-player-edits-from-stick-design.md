@@ -1,6 +1,6 @@
 # Bringing player cues and grid nudges back from a Booth stick (BOO-212)
 
-Status: draft for review, 2026-12-10. The decisions come from the ticket (2026-12-04). What the player writes comes from the XDJ-700 check (BOO-213, see "What the XDJ-700 writes when you prep on it" in `docs/CONTEXT.md`). Friends' players are still to be checked.
+Status: steps 1–3 built (step 3, the choose screen, 2026-12-11); first drafted 2026-12-10. The decisions come from the ticket (2026-12-04). What the player writes comes from the XDJ-700 check (BOO-213, see "What the XDJ-700 writes when you prep on it" in `docs/CONTEXT.md`). Friends' players are still to be checked.
 
 ## The problem
 
