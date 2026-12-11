@@ -344,7 +344,8 @@
             {/if}
             {#if heldBy(f, 'both').length}<p class="muted">Changed on the player and in Booth since the last sync: {n(heldBy(f, 'both').length, 'track')}, left as they are on the stick for now.</p>{/if}
             {#if heldBy(f, 'unknown').length}<p class="muted">Booth can’t tell which side changed: {n(heldBy(f, 'unknown').length, 'track')}, left as they are.</p>{/if}
-            {#if heldBy(f, 'lists-changed').length}<p class="muted">A player saved something Booth can’t read yet on {n(heldBy(f, 'lists-changed').length, 'track')}, left as they are.</p>{/if}
+            {@const unreadYet = [...heldBy(f, 'unknown-sections'), ...heldBy(f, 'lists-changed')]}
+            {#if unreadYet.length}<p class="muted">A player saved something Booth can’t read yet on {n(unreadYet.length, 'track')}, left as they are: {unreadYet.map((h) => h.label).join(', ')}.</p>{/if}
             {#if heldBy(f, 'variable-nudge').length}<p class="muted">Grid nudged on a variable-tempo grid: {n(heldBy(f, 'variable-nudge').length, 'track')}, left as they are on the stick for now.</p>{/if}
             {#if f.notPinned.length}<p class="muted">Grid not pinned (variable tempo): {n(f.notPinned.length, 'track')}.</p>{/if}
             {#if f.unreadable.length}<p class="muted">Couldn’t read from the stick: {n(f.unreadable.length, 'track')} ({f.unreadable.map((u) => u.label).join(', ')}).</p>{/if}

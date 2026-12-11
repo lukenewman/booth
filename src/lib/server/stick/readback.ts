@@ -7,6 +7,7 @@
 import type { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { indexLocalAnalysis, type LocalAnalysis } from '../cdj/anlz';
+import { BUILT_SECTIONS } from '../cdj/anlzBuild';
 import { tracksPlaying } from '../grid/edits';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { rewrittenElsewhere } from './engine';
@@ -31,6 +32,8 @@ export interface ReadBackTrack {
 	wrote: Wrote | null;
 	/** The stick's two cue lists disagree and Booth's didn't: a player that wrote only one of them. */
 	listsChanged: boolean;
+	/** What the stick's files hold that Booth didn't write and doesn't read ('.EXT PSSI', '.2EX'): a player's work Booth would overwrite. */
+	unknownSections: string[];
 	/** Pads, colours or names Booth wrote and the player dropped were put back into `stick`. */
 	guarded: boolean;
 	/** Leave this track exactly as it is on the stick this sync. */
@@ -39,8 +42,11 @@ export interface ReadBackTrack {
 	boothNow: Wrote | null;
 }
 
-/** both / unknown: the choose screen's. lists-changed: a player saved something Booth can't follow yet. variable-nudge: Booth can't write a nudge onto rekordbox's variable-tempo grid yet. */
-export type HoldReason = 'both' | 'unknown' | 'lists-changed' | 'variable-nudge';
+/**
+ * unknown-sections: a player saved sections Booth can't read, which rewriting would lose; ahead of the choose screen, since either pick rewrites the files.
+ * both / unknown: the choose screen's. lists-changed: a player saved something Booth can't follow yet. variable-nudge: Booth can't write a nudge onto rekordbox's variable-tempo grid yet.
+ */
+export type HoldReason = 'unknown-sections' | 'both' | 'unknown' | 'lists-changed' | 'variable-nudge';
 
 /** The library track behind a stick file, as the sync's selection knows it. */
 export type TrackOf = (fileId: string) => { trackId: string; path: string; durationMs: number | null } | undefined;
@@ -94,8 +100,19 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 		const against = (wrote: Wrote) => ({ stick, guarded } = guard(read.analysis, wrote));
 		const push = (c: ReadBackCase, wrote: Wrote | null, boothNow: Wrote | null = null) => {
 			const listsChanged = stick.listsDisagree && !wrote?.listsDisagree;
-			const hold: HoldReason | null =
-				c === 'both' || c === 'unknown'
+			const unknownSections = unknownIn(read.analysis, () => {
+				if (wrote?.sections) return wrote.sections;
+				// Older records: Booth's builder wrote its own set; rekordbox's files are what Booth copied for the recorded key.
+				if (!t.analysisKey.startsWith('rekordbox:')) return BUILT_SECTIONS;
+				try {
+					return wroteNow(db, root, target(t.analysisKey), index())?.sections ?? null;
+				} catch {
+					return null;
+				}
+			});
+			const hold: HoldReason | null = unknownSections.length
+				? 'unknown-sections'
+				: c === 'both' || c === 'unknown'
 					? c
 					: listsChanged
 						? 'lists-changed'
@@ -103,7 +120,7 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 							? 'variable-nudge'
 							: null;
 			const keep = c === 'both' || c === 'unknown' ? boothNow : null;
-			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged, guarded, hold, boothNow: keep });
+			out.tracks.push({ fileId: t.fileId, usbPath: t.usbPath, case: c, stick, wrote, listsChanged, unknownSections, guarded, hold, boothNow: keep });
 		};
 		const nowKey = () => analysisKeyFor(db, t.fileId, lib.trackId, lib.path, lib.durationMs, index());
 
@@ -147,6 +164,19 @@ export function readBack(db: Database, root: string, record: StickRecord, opts: 
 		else push(playerChanged ? 'unknown' : 'booth', now, now);
 	}
 	return out;
+}
+
+/**
+ * Sections on the stick that Booth didn't write, as '.DAT PQT2' or '.2EX'. `wrote` is asked only when the
+ * stick holds more than Booth's builder writes; null means Booth can't tell what it wrote, and nothing is flagged.
+ */
+function unknownIn(stick: StickAnalysis, wrote: () => { dat: readonly string[]; ext: readonly string[] } | null): string[] {
+	const extra = (have: readonly string[], ok: readonly string[]) => have.filter((tag) => !ok.includes(tag));
+	const out = stick.twoEx ? ['.2EX'] : [];
+	if (!extra(stick.sections.dat, BUILT_SECTIONS.dat).length && !extra(stick.sections.ext, BUILT_SECTIONS.ext).length) return out;
+	const w = wrote();
+	if (!w) return out;
+	return [...extra(stick.sections.dat, w.dat).map((tag) => `.DAT ${tag}`), ...extra(stick.sections.ext, w.ext).map((tag) => `.EXT ${tag}`), ...out];
 }
 
 const cueOrder = (a: StickCue, b: StickCue) =>

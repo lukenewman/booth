@@ -76,12 +76,14 @@ for (const t of changed) {
 	if (t.wrote) bits.push(`cues ${t.wrote.cues.length} → ${t.stick.cues.length}`);
 	if (t.wrote && t.stick.grid?.offsetMs) bits.push(`nudge ${t.stick.grid.offsetMs} ms`);
 	if (t.listsChanged) bits.push('listsChanged');
+	if (t.unknownSections.length) bits.push(`unknown sections: ${t.unknownSections.join(' ')}`);
 	if (t.guarded) bits.push('guarded');
 	if (t.hold) bits.push(`held: ${t.hold}`);
 	console.log(`  ${t.usbPath}: ${bits.join(', ')}`);
 }
 // A player that updated only one file's lists would read as unchanged: name those wherever they are.
 for (const t of rb.tracks.filter((x) => x.case === 'same' && x.listsChanged)) console.log(`  ${t.usbPath}: same, listsChanged`);
+for (const t of rb.tracks.filter((x) => x.case === 'same' && x.unknownSections.length)) console.log(`  ${t.usbPath}: same, unknown sections: ${t.unknownSections.join(' ')}`);
 if (rb.unreadable.length) console.log('\nUnreadable:');
 for (const u of rb.unreadable) console.log(`  ${u.usbPath}: ${u.reason}`);
 db.close();

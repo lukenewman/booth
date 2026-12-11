@@ -290,6 +290,31 @@ const s6 = await sync();
 assert(JSON.stringify(boothCueRowsFor(edb, [ef('three')]).get('e-three')) === threeSet && empty(s6), 'guard: nothing saved to the library');
 assert(readCues(filesOf('e-three').ext).some((c) => c.num === 4 && c.name === 'drop'), 'guard: the files are rewritten and hold pad E again');
 
+// a section Booth can't read: held whatever else changed, files and record untouched, named in the summary (step 4)
+playerCues('e-three', (c) => [...c, { start: 2, num: 1, name: '' }]);
+{
+	const f = filesOf('e-three');
+	const ext = new Uint8Array(f.ext.length + 12);
+	ext.set(f.ext);
+	ext.set([0x50, 0x53, 0x53, 0x49], f.ext.length); // PSSI
+	new DataView(ext.buffer).setUint32(f.ext.length + 4, 12);
+	new DataView(ext.buffer).setUint32(f.ext.length + 8, 12);
+	new DataView(ext.buffer).setUint32(8, ext.length);
+	putFiles('e-three', { dat: f.dat, ext });
+}
+const threeBytes = filesOf('e-three');
+const threeRec = JSON.stringify(rec('e-three'));
+const threeSetBefore = JSON.stringify(boothCueRowsFor(edb, [ef('three')]).get('e-three'));
+const sU = await sync();
+assert(sU.fromPlayers.held.some((h) => h.trackId === tid.three && h.reason === 'unknown-sections'), `unknown section: named as held (${JSON.stringify(sU.fromPlayers.held)})`);
+assert(JSON.stringify(boothCueRowsFor(edb, [ef('three')]).get('e-three')) === threeSetBefore && !sU.fromPlayers.cues.some((c) => c.trackId === tid.three), "unknown section: the player's cues aren't brought back yet");
+const threeAfter = filesOf('e-three');
+assert(Buffer.compare(threeBytes.dat, threeAfter.dat) === 0 && Buffer.compare(threeBytes.ext, threeAfter.ext) === 0 && JSON.stringify(rec('e-three')) === threeRec, "unknown section: the stick's files and record entry untouched");
+putFiles('e-three', filesOf('e-three'));
+rmSync(anlzPath('e-three', 'EXT'));
+await sync(); // written fresh in Booth's form
+playerCues('e-three', (c) => c);
+
 // unreadable named, not held
 rmSync(anlzPath('e-three', 'EXT'));
 const s7 = await sync();

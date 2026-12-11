@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readSections } from '../src/lib/server/cdj/anlz';
-import { buildAnalysisFiles } from '../src/lib/server/cdj/anlzBuild';
+import { buildAnalysisFiles, BUILT_SECTIONS } from '../src/lib/server/cdj/anlzBuild';
 import { withCues, type Cue } from '../src/lib/server/cdj/cues';
 import { waveforms } from '../src/lib/server/analysis/waveform';
 import { readStickAnalysis, readStickTrack, sameAnalysis, samePlayerView } from '../src/lib/server/stick/stickAnalysis';
@@ -47,6 +47,24 @@ assert(
 	`grid read (${JSON.stringify(a.grid)})`,
 );
 assert(a.listsDisagree === false, 'Booth-written lists agree');
+assert(
+	JSON.stringify(a.sections) === JSON.stringify(BUILT_SECTIONS) && a.twoEx === false,
+	`the sections read are the ones the builder says it writes (${JSON.stringify(a.sections)})`,
+);
+
+/** A file with one more (empty) section on the end, as a player that writes something new might leave it. */
+function withSection(file: Uint8Array, tag: string): Uint8Array {
+	const out = new Uint8Array(file.length + 12);
+	out.set(file);
+	const v = new DataView(out.buffer);
+	for (let k = 0; k < 4; k++) out[file.length + k] = tag.charCodeAt(k);
+	v.setUint32(file.length + 4, 12);
+	v.setUint32(file.length + 8, 12);
+	v.setUint32(8, out.length);
+	return out;
+}
+const pssi = readStickAnalysis({ dat: files.dat, ext: withSection(files.ext, 'PSSI') });
+assert(pssi.sections.ext.includes('PSSI') && sameAnalysis(a, pssi), 'a section Booth does not read is listed, and changes no cue or grid');
 
 // order ignored
 assert(sameAnalysis(a, readStickAnalysis(filesWith([...cuesIn].reverse()))), 'order ignored');
@@ -463,6 +481,36 @@ writeStick(twoT, { dat: twoVarDat, ext: twoSaved.ext });
 const vn = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-two')!;
 assert(vn.case === 'player' && vn.stick.grid?.variable && vn.hold === 'variable-nudge', `a nudge on a variable-tempo grid → held (${vn.case}, ${vn.hold})`);
 writeStick(twoT, twoSaved);
+
+// --- Sections a player saved that Booth can't read (step 4): held, whatever the case.
+assert(JSON.stringify(trackOf('f-one').wrote?.sections) === JSON.stringify(BUILT_SECTIONS), 'the record keeps the sections Booth wrote');
+const oneFiles = stickFiles(oneT0);
+writeStick(oneT0, { dat: oneFiles.dat, ext: withSection(oneFiles.ext, 'PSSI') });
+const us = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-one')!;
+assert(us.case === 'same' && us.hold === 'unknown-sections' && JSON.stringify(us.unknownSections) === JSON.stringify(['.EXT PSSI']), `an unknown section → held (${us.case}, ${us.hold}, ${us.unknownSections})`);
+saveBoothCues(db, fileOne, [{ ms: 7000, num: 2, name: '', rgb: null }]);
+rewriteCues('f-one', (c) => [...c, { start: 6, num: 1, name: '' }]);
+writeStick(oneT0, { dat: stickFiles(oneT0).dat, ext: withSection(stickFiles(oneT0).ext, 'PSSI') });
+const usBoth = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-one')!;
+assert(usBoth.case === 'both' && usBoth.hold === 'unknown-sections', `changed on both sides with an unknown section → held, not the choose screen (${usBoth.case}, ${usBoth.hold})`);
+saveBoothCues(db, fileOne, oneLib);
+writeStick(oneT0, oneFiles);
+// older records: Booth's builder set stands in for what it wrote
+const noSections = (r: Rec): Rec => ({ ...r, tracks: r.tracks.map((t) => (t.wrote ? { ...t, wrote: { ...t.wrote, sections: undefined } } : t)) });
+assert(readBack(db, stick, noSections(readRecord(stick)!)).tracks.every((t) => t.hold === null), 'an older record without sections, nothing added → nothing held');
+writeStick(oneT0, { dat: withSection(oneFiles.dat, 'PQT2'), ext: oneFiles.ext });
+const usOld = readBack(db, stick, noSections(readRecord(stick)!)).tracks.find((t) => t.fileId === 'f-one')!;
+assert(usOld.hold === 'unknown-sections' && JSON.stringify(usOld.unknownSections) === JSON.stringify(['.DAT PQT2']), `an older record, a section added → held (${usOld.unknownSections})`);
+const usStripped = readBack(db, stick, stripWrote(readRecord(stick)!)).tracks.find((t) => t.fileId === 'f-one')!;
+assert(usStripped.hold === 'unknown-sections', `a record from before the fingerprint, a section added → held (${usStripped.case}, ${usStripped.hold})`);
+writeStick(oneT0, oneFiles);
+// a .2EX beside the files: Booth never writes one
+const twoExPath = join(stick, oneT0.anlz.folder, `${oneT0.anlz.stem}.2EX`);
+writeFileSync(twoExPath, withSection(oneFiles.ext, 'PWV7'));
+const ux = readBack(db, stick, readRecord(stick)!).tracks.find((t) => t.fileId === 'f-one')!;
+assert(ux.hold === 'unknown-sections' && JSON.stringify(ux.unknownSections) === JSON.stringify(['.2EX']), `a .2EX → held (${ux.unknownSections})`);
+rmSync(twoExPath);
+assert(readBack(db, stick, readRecord(stick)!).tracks.every((t) => t.hold === null), 'put back: nothing held');
 
 // older record, key unchanged
 const rb4 = readBack(db, stick, stripWrote(readRecord(stick)!));

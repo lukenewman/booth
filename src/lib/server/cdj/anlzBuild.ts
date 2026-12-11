@@ -50,6 +50,12 @@ function file(sections: Uint8Array[]): Uint8Array {
 const emptyCues = () => [section('PCOB', [1, 0, 0xffffffff]), section('PCOB', [0, 0, 0xffffffff])];
 const emptyExtendedCues = () => [section('PCO2', [1, 0]), section('PCO2', [0, 0])];
 
+/** The sections buildAnalysisFiles writes into each file, as section tags. */
+export const BUILT_SECTIONS = {
+	dat: ['PCOB', 'PPTH', 'PQTZ', 'PVBR', 'PWAV', 'PWV2'],
+	ext: ['PCO2', 'PCOB', 'PPTH', 'PWV3', 'PWV4', 'PWV5'],
+} as const;
+
 export function buildAnalysisFiles(a: {
 	usbPath: string;
 	beats: BeatGrid['beats'];

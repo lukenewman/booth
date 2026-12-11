@@ -68,6 +68,6 @@ export interface FromPlayers {
   cues: Named[];
   grids: Named[];
   notPinned: Named[];
-  held: (Named & { reason: 'both' | 'unknown' | 'lists-changed' | 'variable-nudge' })[];
+  held: (Named & { reason: 'unknown-sections' | 'both' | 'unknown' | 'lists-changed' | 'variable-nudge' })[];
   unreadable: { label: string; reason: string }[];
 }

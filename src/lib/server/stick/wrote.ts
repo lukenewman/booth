@@ -36,8 +36,8 @@ export function yourEdits(db: Database, fileId: string): Wrote['mine'] {
 }
 
 export function wroteFrom(db: Database, fileId: string, files: { dat: Uint8Array; ext: Uint8Array }): Wrote {
-	const { cues, grid, listsDisagree } = readStickAnalysis(files);
-	return { cues, grid, mine: yourEdits(db, fileId), ...(listsDisagree ? { listsDisagree } : {}) };
+	const { cues, grid, listsDisagree, sections } = readStickAnalysis(files);
+	return { cues, grid, mine: yourEdits(db, fileId), ...(listsDisagree ? { listsDisagree } : {}), sections };
 }
 
 /** What Booth would write for this track now, read back; null when it would write no analysis. Reads no stick audio. */

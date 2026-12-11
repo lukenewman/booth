@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { StickCue, StickGrid } from './stickAnalysis';
+import type { Sections, StickCue, StickGrid } from './stickAnalysis';
 
 /**
  * What Booth last wrote into a track's analysis files, read back with the same
@@ -21,6 +21,8 @@ export interface Wrote {
 	mine: { cues: string | null; grid: string | null };
 	/** Booth's own two lists already disagreed (absent means they agreed), so a stick that disagrees the same way isn't a player's doing. */
 	listsDisagree?: boolean;
+	/** The section tags Booth wrote into each file; absent in records from before it was kept. */
+	sections?: Sections;
 }
 
 export interface StickTrack {

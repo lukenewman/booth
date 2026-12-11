@@ -36,7 +36,18 @@ export interface StickAnalysis {
 	grid: StickGrid | null;
 	/** The .DAT's A–C and memory cues aren't the .EXT's: a player that wrote only one file. */
 	listsDisagree: boolean;
+	/** The section tags each file holds, sorted, each once. */
+	sections: Sections;
+	/** A .2EX sits beside the files. Booth never writes one (and removes any when it writes a track), so a player made it. */
+	twoEx: boolean;
 }
+
+export interface Sections {
+	dat: string[];
+	ext: string[];
+}
+
+const tagsOf = (file: Uint8Array) => [...new Set(readSections(file).sections.map((s) => s.tag))].sort();
 
 export type StickRead = { ok: true; analysis: StickAnalysis } | { ok: false; reason: 'missing' | 'no-ext' | 'unreadable' };
 
@@ -96,6 +107,8 @@ export function readStickAnalysis(files: { dat: Uint8Array; ext: Uint8Array }): 
 		cues: extCues.map(stickCue).sort(cmp),
 		grid,
 		listsDisagree: listKey(datCues) !== listKey(extCues.filter((c) => c.num < 3)),
+		sections: { dat: tagsOf(files.dat), ext: tagsOf(files.ext) },
+		twoEx: false,
 	};
 }
 
@@ -107,7 +120,8 @@ export function readStickTrack(root: string, anlz: { folder: string; stem: strin
 	// colours and names and look like a player edit.
 	if (!existsSync(extPath)) return { ok: false, reason: 'no-ext' };
 	try {
-		return { ok: true, analysis: readStickAnalysis({ dat: readFileSync(datPath), ext: readFileSync(extPath) }) };
+		const analysis = readStickAnalysis({ dat: readFileSync(datPath), ext: readFileSync(extPath) });
+		return { ok: true, analysis: { ...analysis, twoEx: existsSync(join(root, anlz.folder, `${anlz.stem}.2EX`)) } };
 	} catch {
 		return { ok: false, reason: 'unreadable' };
 	}
