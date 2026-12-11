@@ -1,11 +1,10 @@
 import { GENRES, display } from '$lib/genres';
 import type { GenreFilter } from '$lib/genreFilter';
+import { bpmRangeSummary, normaliseBpmRange, type BpmRange } from '$lib/bpmFilter';
 
 /**
  * A smart playlist's rule. Evaluated against tracks every time the playlist is
  * opened — never stored as membership, so it can't go stale and needs no relink.
- * (A BPM range is deferred: tempo is resolved in code across four providers,
- * not stored where SQL can filter it.)
  */
 export interface SmartRule {
   genres?: { include: string[]; exclude: string[] };
@@ -13,6 +12,8 @@ export interface SmartRule {
   /** true: starred only. false: unstarred only. Absent: either. */
   starred?: boolean;
   added?: AddedRule;
+  /** Tempo range, ends included; a track with no BPM never matches. */
+  bpm?: BpmRange;
 }
 
 export type AddedUnit = 'day' | 'week' | 'month';
@@ -118,25 +119,33 @@ export function validateRule(raw: unknown): SmartRule | null {
   if (r.starred !== undefined && typeof r.starred !== 'boolean') return null;
   const added = validateAdded(r.added);
   if (added === null) return null;
+  let bpm: BpmRange | undefined;
+  if (r.bpm !== undefined) {
+    if (!r.bpm || typeof r.bpm !== 'object') return null;
+    const b = r.bpm as Record<string, unknown>;
+    for (const v of [b.min, b.max]) if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) return null;
+    bpm = normaliseBpmRange(b.min, b.max);
+  }
   return {
     ...(genres && { genres }),
     ...(styles && { styles }),
     ...(typeof r.starred === 'boolean' && { starred: r.starred }),
     ...(added && { added }),
+    ...(bpm && { bpm }),
   };
 }
 
 export function isEmptyRule(r: SmartRule): boolean {
   return (
     r.starred === undefined &&
-    !r.added &&
+    !r.added && !r.bpm &&
     !r.genres?.include.length && !r.genres?.exclude.length &&
     !r.styles?.include.length && !r.styles?.exclude.length
   );
 }
 
 export function ruleToFilter(r: SmartRule): GenreFilter {
-  return { genres: r.genres, styles: r.styles };
+  return { genres: r.genres, styles: r.styles, bpm: r.bpm };
 }
 
 export function ruleSummary(r: SmartRule): string {
@@ -146,6 +155,7 @@ export function ruleSummary(r: SmartRule): string {
   if (r.styles?.include.length) parts.push(r.styles.include.map(display).join(', '));
   for (const s of r.styles?.exclude ?? []) parts.push(`not ${display(s)}`);
   if (r.starred !== undefined) parts.push(r.starred ? 'starred' : 'unstarred');
+  if (r.bpm) parts.push(bpmRangeSummary(r.bpm));
   if (r.added) parts.push(addedSummary(r.added));
   return parts.join(' · ') || 'no rule yet';
 }

@@ -132,9 +132,9 @@ import RecordingPill from './RecordingPill.svelte';
     const name = smartName.trim();
     savingSmart = false;
     if (!name) return;
-    const { genres, styles } = explorerState.genre;
+    const { genres, styles, bpm } = explorerState.genre;
     const starred = explorerState.nav.section === 'library' && explorerState.nav.item === 'starred';
-    const created = await playlists.createSmart(name, { genres, styles, ...(starred ? { starred: true } : {}) });
+    const created = await playlists.createSmart(name, { genres, styles, ...(bpm ? { bpm } : {}), ...(starred ? { starred: true } : {}) });
     if (created) explorerState.setNav({ section: 'playlist', item: created.id });
     else toast.show('Couldn’t create the smart playlist', { kind: 'error' });
   }

@@ -6,15 +6,18 @@
    * Genres cycle off → include → exclude → off from a menu of Discogs' fifteen;
    * styles come from a typeahead over the vocabulary (Enter includes,
    * Shift+Enter excludes). Excludes never match untagged records — the
-   * Untagged view is where those live.
+   * Untagged view is where those live. The BPM pair takes a range with either
+   * end open, applied on Enter or leaving the field (not per keystroke, which
+   * would reload the list at "1", "12", "122").
    */
   import type { Snippet } from 'svelte';
   import StylePill from './StylePill.svelte';
   import { display } from '$lib/genres';
   import { genresStore } from '$lib/stores/genres.svelte';
+  import { normaliseBpmRange, type BpmRange } from '$lib/bpmFilter';
 
   type Sel = { include: string[]; exclude: string[] };
-  type Value = { genres?: Sel; styles?: Sel };
+  type Value = { genres?: Sel; styles?: Sel; bpm?: BpmRange };
 
   let {
     value,
@@ -31,8 +34,27 @@
   const genres = $derived(value.genres ?? empty());
   const styles = $derived(value.styles ?? empty());
   const hasAny = $derived(
-    genres.include.length + genres.exclude.length + styles.include.length + styles.exclude.length > 0,
+    genres.include.length + genres.exclude.length + styles.include.length + styles.exclude.length > 0 || !!value.bpm,
   );
+
+  let bpmMinEl = $state<HTMLInputElement>();
+  let bpmMaxEl = $state<HTMLInputElement>();
+
+  function commitBpm() {
+    if (!bpmMinEl || !bpmMaxEl) return;
+    const next = normaliseBpmRange(bpmMinEl.value, bpmMaxEl.value);
+    // Show what was understood (swapped ends, junk dropped), even when nothing changed.
+    bpmMinEl.value = next?.min !== undefined ? String(next.min) : '';
+    bpmMaxEl.value = next?.max !== undefined ? String(next.max) : '';
+    if (next?.min === value.bpm?.min && next?.max === value.bpm?.max) return;
+    onchange({ ...value, bpm: next });
+  }
+
+  function onBpmKey(e: KeyboardEvent) {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); commitBpm(); }
+    else if (e.key === 'Escape') (e.currentTarget as HTMLInputElement).blur();
+  }
 
   let menuOpen = $state(false);
   let styleQuery = $state('');
@@ -127,6 +149,15 @@
         <div class="hint">⏎ include · ⇧⏎ exclude</div>
       </div>
     {/if}
+  </div>
+
+  <div class="bpm" role="group" aria-label="BPM range">
+    <span class="bpm-label">bpm</span>
+    <input bind:this={bpmMinEl} class="bpm-input" inputmode="numeric" placeholder="min" aria-label="Lowest BPM"
+      value={value.bpm?.min ?? ''} onkeydown={onBpmKey} onchange={commitBpm} spellcheck="false" autocomplete="off" />
+    <span class="dash">–</span>
+    <input bind:this={bpmMaxEl} class="bpm-input" inputmode="numeric" placeholder="max" aria-label="Highest BPM"
+      value={value.bpm?.max ?? ''} onkeydown={onBpmKey} onchange={commitBpm} spellcheck="false" autocomplete="off" />
   </div>
 
   <div class="chips">
@@ -239,6 +270,22 @@
   .suggest-item.hl, .suggest-item:hover { background: var(--accent-bg); }
   .count { color: var(--text-subtle); font-size: 10px; font-variant-numeric: tabular-nums; }
   .hint { color: var(--text-subtle); font-size: 10px; padding: 4px 4px 0; }
+  .bpm { display: flex; align-items: center; gap: 3px; color: var(--text-muted); }
+  .bpm-label { margin-right: 2px; }
+  .dash { color: var(--text-subtle); }
+  .bpm-input {
+    width: 38px;
+    height: 22px;
+    padding: 0 4px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    color: var(--text);
+  }
+  .bpm-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
   .chip {
     display: inline-flex;

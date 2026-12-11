@@ -1,12 +1,17 @@
+import { bpmParam, parseBpmParam, type BpmRange } from './bpmFilter';
+
 /**
- * Genre/style filter shared by the client (URL + list requests) and the server
- * (query params). Includes are any-of; excludes only ever match tagged
- * releases (see genreWhere).
+ * The library filter bar's value: genre, style and tempo, shared by the client
+ * (URL + list requests) and the server (query params). Includes are any-of;
+ * excludes only ever match tagged releases (see genreWhere). The BPM range
+ * (BOO-271) rides along here so it reaches the URL, play-all and smart
+ * playlists through the same path.
  */
 export interface GenreFilter {
   genres?: { include: string[]; exclude: string[] };
   styles?: { include: string[]; exclude: string[] };
   untagged?: boolean;
+  bpm?: BpmRange;
 }
 
 // Repeated params, never comma-joined: "Folk, World, & Country" is one genre.
@@ -24,6 +29,8 @@ export function parseGenreFilter(params: URLSearchParams): GenreFilter {
   if (g.length) f.genres = split(g);
   if (s.length) f.styles = split(s);
   if (params.get('untagged') === '1') f.untagged = true;
+  const bpm = parseBpmParam(params.get('bpm'));
+  if (bpm) f.bpm = bpm;
   return f;
 }
 
@@ -33,11 +40,12 @@ export function genreFilterToParams(f: GenreFilter, params: URLSearchParams): vo
   for (const v of f.styles?.include ?? []) params.append('style', v);
   for (const v of f.styles?.exclude ?? []) params.append('style', `-${v}`);
   if (f.untagged) params.set('untagged', '1');
+  if (f.bpm) params.set('bpm', bpmParam(f.bpm));
 }
 
 export function isEmptyGenreFilter(f: GenreFilter): boolean {
   return (
-    !f.untagged &&
+    !f.untagged && !f.bpm &&
     !f.genres?.include.length && !f.genres?.exclude.length &&
     !f.styles?.include.length && !f.styles?.exclude.length
   );

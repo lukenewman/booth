@@ -56,7 +56,7 @@ import { countStarredByRelease } from './annotations';
 import { genreWhere, stylesByRelease } from '../genres/filter';
 import type { GenreFilter } from '$lib/genreFilter';
 import type { GenreOrigin } from '../genres/resolve';
-import { resolveBpmForTracks, type ResolvedBpm } from './bpm';
+import { bpmWhere, resolveBpmForTracks, type ResolvedBpm } from './bpm';
 import { prepForTracks } from '../deck/prep';
 import type { Prep } from '$lib/deck/prep';
 
@@ -225,6 +225,9 @@ export function listReleases(
   const g = genreWhere('release.id', args.genre);
   where.push(...g.where);
   params.push(...g.params);
+  const b = bpmWhere(db, 'release.id', args.genre?.bpm, 'release');
+  where.push(...b.where);
+  params.push(...b.params);
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
@@ -325,7 +328,7 @@ export interface TrackFilterArgs {
  * `listTrackIds` — the queue depends on the two producing identical ordering,
  * so this must never be duplicated into two drifting copies.
  */
-function buildTrackQuery(args: TrackFilterArgs): {
+function buildTrackQuery(db: Database, args: TrackFilterArgs): {
   whereSql: string;
   params: string[];
   addedJoin: string;
@@ -373,6 +376,9 @@ function buildTrackQuery(args: TrackFilterArgs): {
   const g = genreWhere('track.release_id', args.genre);
   where.push(...g.where);
   params.push(...g.params);
+  const b = bpmWhere(db, 'track.id', args.genre?.bpm);
+  where.push(...b.where);
+  params.push(...b.params);
 
   const sort = args.sort ?? DEFAULT_SORT;
   const addedJoin =
@@ -403,7 +409,7 @@ export function listTracks(
   db: Database,
   args: ListTracksArgs,
 ): PagedResult<TrackRow & { sources: string[]; canPlay: boolean; styles: string[] }> {
-  const { whereSql, params, addedJoin, orderSql } = buildTrackQuery(args);
+  const { whereSql, params, addedJoin, orderSql } = buildTrackQuery(db, args);
 
   const totalRow = db
     .prepare(
@@ -642,7 +648,7 @@ export interface ArtistRow {
  * though it can't be queued.
  */
 export function listFilteredTrackIds(db: Database, args: TrackFilterArgs): string[] {
-  const { whereSql, params, addedJoin, orderSql } = buildTrackQuery(args);
+  const { whereSql, params, addedJoin, orderSql } = buildTrackQuery(db, args);
   const rows = db
     .prepare(
       `SELECT track.id
@@ -657,7 +663,7 @@ export function listFilteredTrackIds(db: Database, args: TrackFilterArgs): strin
 }
 
 export function listTrackIds(db: Database, args: TrackFilterArgs): string[] {
-  const { whereSql, params, addedJoin, orderSql } = buildTrackQuery(args);
+  const { whereSql, params, addedJoin, orderSql } = buildTrackQuery(db, args);
 
   const playable = [...playableSources];
   if (playable.length === 0) return [];

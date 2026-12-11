@@ -321,7 +321,7 @@
 
   {#if smart && editingRule}
     <div class="rule-editor">
-      <GenreFilterBar value={ruleDraft} onchange={(v) => (ruleDraft = { ...ruleDraft, genres: v.genres, styles: v.styles })}>
+      <GenreFilterBar value={ruleDraft} onchange={(v) => (ruleDraft = { ...ruleDraft, genres: v.genres, styles: v.styles, bpm: v.bpm })}>
         {#snippet actions()}
           <select class="starred-select" aria-label="Starred"
             value={ruleDraft.starred === undefined ? 'any' : ruleDraft.starred ? 'starred' : 'unstarred'}
