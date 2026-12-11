@@ -171,7 +171,7 @@
         {#if isPlaying}<span class="playing-badge">▶</span>{/if}
       </div>
       <div class="meta">
-        <div class="title"><span class="title-text">{item.title}</span>{#if item.missing}<MissingMark />{/if}</div>
+        <div class="title"><span class="title-text">{item.title}</span>{#if item.missing}<MissingMark trackId={item.id} />{/if}</div>
         <div class="artist">{item.artist}</div>
         <div class="album"><span class="album-name">{item.album ?? '—'}</span>{#if item.styles?.length}<StylePills styles={item.styles} max={2} />{/if}</div>
       </div>

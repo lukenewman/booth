@@ -3,6 +3,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { toast } from '$lib/stores/toast.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { attentionFocus } from '$lib/stores/attentionFocus.svelte';
+  import { tick } from 'svelte';
 
   type Kind = 'missing' | 'duplicate' | 'unsupported' | 'takeover';
   interface FFile {
@@ -13,7 +15,7 @@
     position: string | null;
     audio: { format: string; durationMs: number | null; kbps: number | null; size: number | null };
   }
-  interface Finding { id: string; kind: Kind; raisedAt: string; files: FFile[]; detail: string | null }
+  interface Finding { id: string; kind: Kind; raisedAt: string; files: FFile[]; detail: string | null; left: boolean; canLocate: boolean }
 
   let { onChanged, openReleaseId = null, onOpenRelease }: {
     onChanged?: () => void;
@@ -23,11 +25,18 @@
   } = $props();
 
   let findings = $state<Finding[]>([]);
+  /** Missing files the user kept without their files (BOO-262): folded away, still fixable. */
+  let left = $state<Finding[]>([]);
+  let leftOpen = $state(false);
+  /** The finding a "Missing" mark brought us to, lit up for a moment. */
+  let focused = $state<string | null>(null);
   let loaded = $state(false);
   /** Findings with a settle in flight; each stays dimmed until its own request finishes. */
   const busy = new SvelteSet<string>();
   /** The destructive action waiting for a second click: finding id + action. */
   let confirming = $state<{ id: string; type: 'keep_one' | 'forget'; fileId?: string } | null>(null);
+  /** A located file whose audio isn't what Booth had, waiting for "use it anyway". */
+  let different = $state<{ id: string; path: string; message: string } | null>(null);
   let confirmingBulk = $state<string | null>(null);
 
   /**
@@ -42,7 +51,7 @@
 
   interface Group { key: string; kind: Kind; title: string; detail: string; bulk: string; match?: (f: Finding) => boolean }
   const GROUPS: Group[] = [
-    { key: 'missing', kind: 'missing', title: 'Missing files', detail: 'Music.app lists these, but the file isn’t on disk. Putting the file back, or fixing it in Music.app, clears it.', bulk: 'Leave all as they are' },
+    { key: 'missing', kind: 'missing', title: 'Missing files', detail: 'Music.app lists these, but the file isn’t on disk. If you moved a file, locate it. Otherwise keep the track without its file (it stays in playlists but won’t play), or remove it from the library.', bulk: 'Keep all without their files' },
     { key: 'duplicate-look', kind: 'duplicate', match: (f) => !onDifferentReleases(f), title: 'Duplicates to look at', detail: 'The same audio in more than one file, on one release or with no release to tell them apart. Play them to compare.', bulk: 'Keep all copies' },
     { key: 'duplicate-releases', kind: 'duplicate', match: onDifferentReleases, title: 'Same recording, different releases', detail: 'Usually on purpose: a track on its album and on a compilation or sampler. Keeping all is normal.', bulk: 'Keep all of these' },
     { key: 'unsupported', kind: 'unsupported', title: 'Unsupported files', detail: 'Booth can’t read these files’ tags. They stay listed in their source.', bulk: 'Acknowledge all' },
@@ -56,12 +65,49 @@
   async function load() {
     const seq = ++loadSeq;
     const res = await fetch('/api/attention');
-    const next = (await res.json()).findings;
+    const next = (await res.json()) as { findings: Finding[]; left?: Finding[] };
     if (seq !== loadSeq) return; // a newer load already landed; don't bring back settled rows
-    findings = next;
+    findings = next.findings;
+    left = next.left ?? [];
     loaded = true;
   }
   onMount(load);
+
+  // A "Missing" mark sends us here for one track: open at its file.
+  $effect(() => {
+    const trackId = attentionFocus.trackId;
+    if (!trackId || !loaded) return;
+    attentionFocus.trackId = null;
+    const has = (f: Finding) => f.kind === 'missing' && f.files.some((x) => x.track?.id === trackId);
+    const hit = findings.find(has) ?? left.find(has);
+    if (!hit) return;
+    if (hit.left) leftOpen = true;
+    focused = hit.id;
+    tick().then(() => document.getElementById(`finding-${hit.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    setTimeout(() => { if (focused === hit.id) focused = null; }, 2500);
+  });
+
+  /** Point Booth at a missing file: the Mac's chooser, unless `path` was already picked. */
+  async function locate(f: Finding, path?: string, anyway = false) {
+    busy.add(f.id);
+    confirming = null;
+    different = null;
+    try {
+      const res = await fetch(`/api/attention/${f.id}/locate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, anyway }) });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 409 && body.different) { different = { id: f.id, path: body.path, message: body.error }; return; }
+      if (!res.ok) { toast.show(body.error || 'Couldn’t locate that file', { kind: 'error' }); return; }
+      if (body.cancelled) return;
+      const name = f.files[0]?.track?.title ?? 'The track';
+      if (body.music === 'pointed' || body.music === 'unlisted') toast.show(`${name} plays again${body.music === 'pointed' ? '. Music.app now uses that file too' : ''}.`, { kind: 'success' });
+      else if (body.music === 'skipped') toast.show(`${name} plays again. This test build left Music.app as it was.`, { kind: 'success' });
+      else toast.show(`${name} plays again in Booth. Music.app still has the old place: ${body.music}`, { kind: 'error' });
+      await load();
+      onChanged?.();
+    } finally {
+      busy.delete(f.id);
+    }
+  }
 
   async function settle(id: string, body: Record<string, unknown>) {
     busy.add(id);
@@ -169,91 +215,110 @@
         {/if}
       </header>
       <p class="detail">{g.detail}</p>
-      {#each g.items as f (f.id)}
-        {@const keeping = f.kind === 'duplicate' && confirming?.id === f.id ? confirming.fileId : undefined}
-        {@const parts = pathParts(f)}
-        <div class="finding" class:busy={busy.has(f.id)} class:choosing={!!keeping}>
-          {#if f.detail}<div class="reason">{f.detail}</div>{/if}
-          {#each f.files as file (file.fileId)}
-            {@const [pre, diff, post] = parts.get(file.fileId) ?? [fileName(file.path), '', '']}
-            <div class="file" class:keep={keeping === file.fileId} class:leave={keeping && keeping !== file.fileId}>
-              {#if f.kind === 'duplicate'}
-                <button class="art" class:playing={isThis(file) && player.isPlaying} onclick={() => togglePlay(file)}
-                  aria-label={isThis(file) && player.isPlaying ? 'Pause this copy' : 'Play this copy'} title={isThis(file) && player.isPlaying ? 'Pause' : 'Play this copy'}>
-                  {#if file.release?.thumbUrl}<img src={file.release.thumbUrl} alt="" loading="lazy">{/if}
-                  <span class="glyph">{isThis(file) && player.isPlaying ? '⏸' : '▶'}</span>
-                </button>
-              {/if}
-              <div class="what">
-                <div class="line">
-                  {#if file.track}<span class="title">{file.track.title}</span><span class="sub">{file.track.artist}</span>{/if}
-                  {#if file.starred}<span class="tag">★</span>{/if}
-                  {#if file.note}<span class="tag" title={file.note}>note</span>{/if}
-                  {#if file.playlists.length}<span class="tag" title={file.playlists.join(', ')}>{file.playlists.length} playlist{file.playlists.length === 1 ? '' : 's'}</span>{/if}
-                </div>
-                {#if f.kind === 'duplicate'}
-                  <div class="line release">
-                    {#if file.release}
-                      <button class="link" class:open={openReleaseId === file.release.id} onclick={() => onOpenRelease?.(file.release!.id)} title="Show this release">{file.release.title}</button>
-                      <span class="sub">{[file.release.artist, file.release.year, file.release.label, file.position ? `track ${file.position}` : null].filter(Boolean).join(' · ')}</span>
-                    {:else if file.track?.album}
-                      <span class="sub">{file.track.album}</span>
-                    {/if}
-                  </div>
-                  <div class="facts">
-                    {[clock(file.audio.durationMs), file.audio.format, file.audio.kbps ? `${file.audio.kbps} kbps` : '', megabytes(file.audio.size)].filter(Boolean).join(' · ')}
-                  </div>
-                {:else if file.track?.album}
-                  <div class="line"><span class="sub">{file.track.album}</span></div>
-                {/if}
-                <div class="path" title={file.path}>{pre}{#if diff}<mark>{diff}</mark>{/if}{post}</div>
-              </div>
-              {#if f.kind === 'duplicate'}
-                {#if keeping === file.fileId}
-                  <span class="badge keep">Keeping</span>
-                {:else if keeping}
-                  <span class="badge leave">Leaving</span>
-                {:else}
-                  <button class="quiet" onclick={() => (confirming = { id: f.id, type: 'keep_one', fileId: file.fileId })}>Keep only this</button>
-                {/if}
-              {/if}
-            </div>
-          {/each}
-          {#if keeping}
-            <div class="confirm-strip">
-              <p>The other {f.files.length === 2 ? 'copy leaves' : 'copies leave'} the library. Stars, notes, tapped BPMs and playlist places move to the one you’re keeping.</p>
-              <div class="buttons">
-                <button onclick={() => (confirming = null)}>Cancel</button>
-                <button class="primary" onclick={() => settle(f.id, { type: 'keep_one', fileId: keeping })}>Keep, leave files on disk</button>
-                <button class="danger" onclick={() => settle(f.id, { type: 'keep_one', fileId: keeping, trashOthers: true })}>Keep, move others to Trash</button>
-              </div>
-            </div>
-          {:else if f.kind === 'missing' && confirming?.id === f.id && confirming.type === 'forget'}
-            <div class="confirm-strip">
-              <p>{#if f.files[0].alsoIn.length}The track stays (it’s also in {f.files[0].alsoIn.map(sourceName).join(', ')}); this only takes the missing file out of the library.{:else}Forget this track? It goes with {losses(f.files[0])}.{/if}</p>
-              <div class="buttons">
-                <button onclick={() => (confirming = null)}>Cancel</button>
-                <button class="danger" onclick={() => settle(f.id, { type: 'forget' })}>Forget</button>
-              </div>
-            </div>
-          {:else}
-            <div class="actions">
-              {#if busy.has(f.id)}<span class="working">Working…</span>{/if}
-              {#if f.kind === 'duplicate'}
-                <button onclick={() => settle(f.id, { type: 'keep_both' })}>Keep all</button>
-              {:else if f.kind === 'missing'}
-                <button onclick={() => (confirming = { id: f.id, type: 'forget' })}>Forget the track…</button>
-                <button onclick={() => settle(f.id, { type: 'leave' })}>Leave it</button>
-              {:else}
-                <button onclick={() => settle(f.id, { type: 'acknowledge' })}>Acknowledge</button>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      {/each}
+      {#each g.items as f (f.id)}{@render card(f)}{/each}
     </section>
   {/each}
+  {#if left.length}
+    <details class="group left" bind:open={leftOpen}>
+      <summary><h2>Kept without their files <span class="n">{left.length}</span></h2></summary>
+      <p class="detail">Missing files you chose to keep. They stay in playlists but won’t play until you locate them.</p>
+      {#each left as f (f.id)}{@render card(f)}{/each}
+    </details>
+  {/if}
 </div>
+
+{#snippet card(f: Finding)}
+      {@const keeping = f.kind === 'duplicate' && confirming?.id === f.id ? confirming.fileId : undefined}
+      {@const parts = pathParts(f)}
+      <div class="finding" id="finding-{f.id}" class:busy={busy.has(f.id)} class:choosing={!!keeping} class:focused={focused === f.id}>
+        {#if f.detail}<div class="reason">{f.detail}</div>{/if}
+        {#each f.files as file (file.fileId)}
+          {@const [pre, diff, post] = parts.get(file.fileId) ?? [fileName(file.path), '', '']}
+          <div class="file" class:keep={keeping === file.fileId} class:leave={keeping && keeping !== file.fileId}>
+            {#if f.kind === 'duplicate'}
+              <button class="art" class:playing={isThis(file) && player.isPlaying} onclick={() => togglePlay(file)}
+                aria-label={isThis(file) && player.isPlaying ? 'Pause this copy' : 'Play this copy'} title={isThis(file) && player.isPlaying ? 'Pause' : 'Play this copy'}>
+                {#if file.release?.thumbUrl}<img src={file.release.thumbUrl} alt="" loading="lazy">{/if}
+                <span class="glyph">{isThis(file) && player.isPlaying ? '⏸' : '▶'}</span>
+              </button>
+            {/if}
+            <div class="what">
+              <div class="line">
+                {#if file.track}<span class="title">{file.track.title}</span><span class="sub">{file.track.artist}</span>{/if}
+                {#if file.starred}<span class="tag">★</span>{/if}
+                {#if file.note}<span class="tag" title={file.note}>note</span>{/if}
+                {#if file.playlists.length}<span class="tag" title={file.playlists.join(', ')}>{file.playlists.length} playlist{file.playlists.length === 1 ? '' : 's'}</span>{/if}
+              </div>
+              {#if f.kind === 'duplicate'}
+                <div class="line release">
+                  {#if file.release}
+                    <button class="link" class:open={openReleaseId === file.release.id} onclick={() => onOpenRelease?.(file.release!.id)} title="Show this release">{file.release.title}</button>
+                    <span class="sub">{[file.release.artist, file.release.year, file.release.label, file.position ? `track ${file.position}` : null].filter(Boolean).join(' · ')}</span>
+                  {:else if file.track?.album}
+                    <span class="sub">{file.track.album}</span>
+                  {/if}
+                </div>
+                <div class="facts">
+                  {[clock(file.audio.durationMs), file.audio.format, file.audio.kbps ? `${file.audio.kbps} kbps` : '', megabytes(file.audio.size)].filter(Boolean).join(' · ')}
+                </div>
+              {:else if file.track?.album}
+                <div class="line"><span class="sub">{file.track.album}</span></div>
+              {/if}
+              <div class="path" title={file.path}>{pre}{#if diff}<mark>{diff}</mark>{/if}{post}</div>
+            </div>
+            {#if f.kind === 'duplicate'}
+              {#if keeping === file.fileId}
+                <span class="badge keep">Keeping</span>
+              {:else if keeping}
+                <span class="badge leave">Leaving</span>
+              {:else}
+                <button class="quiet" onclick={() => (confirming = { id: f.id, type: 'keep_one', fileId: file.fileId })}>Keep only this</button>
+              {/if}
+            {/if}
+          </div>
+        {/each}
+        {#if keeping}
+          <div class="confirm-strip">
+            <p>The other {f.files.length === 2 ? 'copy leaves' : 'copies leave'} the library. Stars, notes, tapped BPMs and playlist places move to the one you’re keeping.</p>
+            <div class="buttons">
+              <button onclick={() => (confirming = null)}>Cancel</button>
+              <button class="primary" onclick={() => settle(f.id, { type: 'keep_one', fileId: keeping })}>Keep, leave files on disk</button>
+              <button class="danger" onclick={() => settle(f.id, { type: 'keep_one', fileId: keeping, trashOthers: true })}>Keep, move others to Trash</button>
+            </div>
+          </div>
+        {:else if f.kind === 'missing' && confirming?.id === f.id && confirming.type === 'forget'}
+          <div class="confirm-strip">
+            <p>{#if f.files[0].alsoIn.length}The track stays (it’s also in {f.files[0].alsoIn.map(sourceName).join(', ')}); this only takes the missing file out of the library.{:else}Remove this track from the library? It goes with {losses(f.files[0])}.{/if}</p>
+            <div class="buttons">
+              <button onclick={() => (confirming = null)}>Cancel</button>
+              <button class="danger" onclick={() => settle(f.id, { type: 'forget' })}>Remove</button>
+            </div>
+          </div>
+        {:else if different?.id === f.id}
+          <div class="confirm-strip">
+            <p>{different.message} Use <span class="picked" title={different.path}>{fileName(different.path)}</span> anyway?</p>
+            <div class="buttons">
+              <button onclick={() => (different = null)}>Cancel</button>
+              <button onclick={() => locate(f)}>Pick another…</button>
+              <button class="primary" onclick={() => locate(f, different!.path, true)}>Use this file</button>
+            </div>
+          </div>
+        {:else}
+          <div class="actions">
+            {#if busy.has(f.id)}<span class="working">Working…</span>{/if}
+            {#if f.kind === 'duplicate'}
+              <button onclick={() => settle(f.id, { type: 'keep_both' })}>Keep all</button>
+            {:else if f.kind === 'missing'}
+              <button class="quiet" onclick={() => (confirming = { id: f.id, type: 'forget' })} title="Take the track out of Booth">Remove from library…</button>
+              {#if !f.left}<button onclick={() => settle(f.id, { type: 'leave' })} title="The track stays, with its stars and playlist places, but won’t play">Keep without the file</button>{/if}
+              {#if f.canLocate}<button class="primary" onclick={() => locate(f)} title="Point Booth at the file where it is now">Locate…</button>{/if}
+            {:else}
+              <button onclick={() => settle(f.id, { type: 'acknowledge' })}>Acknowledge</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+{/snippet}
 
 <style>
   .attention { padding: 16px 20px; overflow-y: auto; height: 100%; }
@@ -267,6 +332,12 @@
   .finding { border: 1px solid var(--border); border-radius: var(--radius, 6px); margin-bottom: 10px; overflow: hidden; transition: opacity 120ms; }
   .finding.choosing { border-color: var(--border-strong); }
   .finding.busy { opacity: 0.5; pointer-events: none; }
+  .finding.focused { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  details.left > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
+  details.left > summary::-webkit-details-marker { display: none; }
+  details.left > summary::before { content: '▸'; color: var(--text-subtle); font-size: 11px; }
+  details.left[open] > summary::before { content: '▾'; }
+  .picked { font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
   .reason { color: var(--warn); font-size: 12px; padding: 8px 12px 0; }
 
   .file { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-left: 2px solid transparent; }

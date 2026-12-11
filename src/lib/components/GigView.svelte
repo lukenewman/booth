@@ -265,7 +265,7 @@
                   ondblclick={() => { if (t.canPlay && !CLOUD) player.playFrom(ctx, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }, seed); }}
                 >
                   <span class="thumb">{#if t.thumb_url}<img src={t.thumb_url} alt="" loading="lazy" />{/if}</span>
-                  <span class="cell title" class:dim={!t.canPlay}><span class="title-line"><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark />{/if}</span><TrackNote trackId={t.id} readonly /></span>
+                  <span class="cell title" class:dim={!t.canPlay}><span class="title-line"><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark trackId={t.id} />{/if}</span><TrackNote trackId={t.id} readonly /></span>
                   <span class="cell artist link" role="link" tabindex="-1"
                     onclick={(e) => { e.stopPropagation(); onArtistSelect?.(t.artist_id); }}
                     onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onArtistSelect?.(t.artist_id); } }}>{t.artist}</span>

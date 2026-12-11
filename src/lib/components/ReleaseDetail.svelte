@@ -501,7 +501,7 @@
               <span class="idx-transport">{transportGlyph(playState)}</span>
             {/if}
           </span>
-          <span class="track-title" title={ownArtist ? `${t.title} — ${ownArtist}` : t.title}><span class="title-text">{t.title}{#if ownArtist}<span class="track-artist">{` — ${ownArtist}`}</span>{/if}</span>{#if t.missing}<MissingMark />{/if}</span>
+          <span class="track-title" title={ownArtist ? `${t.title} — ${ownArtist}` : t.title}><span class="title-text">{t.title}{#if ownArtist}<span class="track-artist">{` — ${ownArtist}`}</span>{/if}</span>{#if t.missing}<MissingMark trackId={t.id} />{/if}</span>
           {#if anyRekordbox}
             {@const rb = t.rekordbox}
             {#if rb && onTrackSelect}

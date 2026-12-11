@@ -155,7 +155,15 @@ export interface FindingFile {
   /** What tells two copies of the same audio apart. `kbps` is the file's average, from its size and length. */
   audio: { format: string; durationMs: number | null; kbps: number | null; size: number | null };
 }
-export interface FindingView { id: string; kind: FindingKind; raisedAt: string; files: FindingFile[]; /** Why, for a takeover finding. */ detail: string | null }
+export interface FindingView {
+  id: string; kind: FindingKind; raisedAt: string; files: FindingFile[];
+  /** Why, for a takeover finding. */
+  detail: string | null;
+  /** A missing file the user left as it is (settled, not open). */
+  left: boolean;
+  /** A missing file Booth can be pointed at where it is now. */
+  canLocate: boolean;
+}
 
 function trackIdOf(db: Database, fileId: string): string | null {
   const r = db.prepare(`SELECT entity_id FROM source_link WHERE source = 'local' AND entity_kind = 'track' AND external_id = ?`).get(fileId) as { entity_id: string } | null;
@@ -228,17 +236,43 @@ function fileView(db: Database, fileId: string): FindingFile | null {
   };
 }
 
+function view(db: Database, r: { id: string; kind: FindingKind; raised_at: string; file_ids: string; detail: string | null }, left = false): FindingView {
+  const files = (JSON.parse(r.file_ids) as string[]).map((id) => fileView(db, id)).filter((f): f is FindingFile => !!f);
+  return { id: r.id, kind: r.kind, raisedAt: r.raised_at, files, detail: r.detail, left, canLocate: r.kind === 'missing' && canLocate(db, files[0]?.fileId) };
+}
+
+/** A missing file Booth can be pointed at: one an app lists and Booth doesn't own (see locate.ts). */
+function canLocate(db: Database, fileId: string | undefined): boolean {
+  if (!fileId) return false;
+  return !!db.prepare(
+    `SELECT 1 FROM audio_file f WHERE f.id = ? AND f.ownership = 'in_place' AND f.excluded = 0
+        AND EXISTS (SELECT 1 FROM catalog_entry ce WHERE ce.file_id = f.id)`,
+  ).get(fileId);
+}
+
 export function listOpenFindings(db: Database): FindingView[] {
   const rows = db
     .prepare(`SELECT id, kind, raised_at, file_ids, detail FROM finding WHERE state = 'open' ORDER BY kind, raised_at`)
     .all() as { id: string; kind: FindingKind; raised_at: string; file_ids: string; detail: string | null }[];
-  return rows.map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    raisedAt: r.raised_at,
-    files: (JSON.parse(r.file_ids) as string[]).map((id) => fileView(db, id)).filter((f): f is FindingFile => !!f),
-    detail: r.detail,
-  }));
+  return rows.map((r) => view(db, r));
+}
+
+/**
+ * Missing files the user left as they are, still missing and still in the
+ * library (BOO-262): listed apart, so they can be located or forgotten later.
+ */
+export function listLeftMissing(db: Database): FindingView[] {
+  const rows = db
+    .prepare(
+      `SELECT fi.id, fi.kind, fi.raised_at, fi.file_ids, fi.detail FROM finding fi
+         JOIN audio_file f ON f.id = json_extract(fi.file_ids, '$[0]')
+        WHERE fi.kind = 'missing' AND fi.state = 'settled' AND fi.resolution = 'leave'
+          AND f.present = 0 AND f.excluded = 0
+          AND NOT EXISTS (SELECT 1 FROM audio_file c WHERE c.copy_of = f.id)
+        ORDER BY fi.settled_at DESC`,
+    )
+    .all() as { id: string; kind: FindingKind; raised_at: string; file_ids: string; detail: string | null }[];
+  return rows.map((r) => view(db, r, true));
 }
 
 export function openFindingCount(db: Database): number {
@@ -276,9 +310,11 @@ function settle(db: Database, id: string, resolution: string): void {
 export interface SettleResult { needsSync: boolean; afterSync?: () => void; trash?: string[] }
 
 export function settleFinding(db: Database, id: string, action: SettleAction): SettleResult {
-  const f = db.prepare(`SELECT kind, state, file_ids FROM finding WHERE id = ?`).get(id) as { kind: FindingKind; state: FindingState; file_ids: string } | null;
+  const f = db.prepare(`SELECT kind, state, resolution, file_ids FROM finding WHERE id = ?`).get(id) as { kind: FindingKind; state: FindingState; resolution: string | null; file_ids: string } | null;
   if (!f) throw new FindingError(`no such finding: ${id}`);
-  if (f.state !== 'open') throw new FindingError('this finding is no longer open');
+  // A missing file left as is can still be forgotten later (BOO-262).
+  const leftMissing = f.kind === 'missing' && f.state === 'settled' && f.resolution === 'leave' && action.type === 'forget';
+  if (f.state !== 'open' && !leftMissing) throw new FindingError('this finding is no longer open');
   if (!ACTIONS[f.kind].includes(action.type)) throw new FindingError(`${action.type} doesn't apply to a ${f.kind} finding`);
   const fileIds = JSON.parse(f.file_ids) as string[];
   const forgetFile = db.prepare(`UPDATE audio_file SET excluded = ${EXCLUDED_FORGOTTEN} WHERE id = ?`);

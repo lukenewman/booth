@@ -1,7 +1,7 @@
 import { listFolders } from '$lib/server/library/playlistFolders';
 import type { Database } from 'bun:sqlite';
 import { parseGenreFilter } from '$lib/genreFilter';
-import { listOpenFindings, openFindingCount } from '$lib/server/library/findings';
+import { listOpenFindings, listLeftMissing, openFindingCount } from '$lib/server/library/findings';
 import { getPlaylist, listPlaylists } from '$lib/server/library/playlists';
 import {
   getArtistDetail, getMembershipExternalIds, getReleaseDetail, getTrackDetail, listArtists, listReleases,
@@ -125,7 +125,7 @@ export function readMembership(db: Database, url: URL): ReadResult {
 export function readAttention(db: Database, url: URL): ReadResult {
   if (url.searchParams.get('count') === '1') return ok({ open: openFindingCount(db) });
   const findings = listOpenFindings(db);
-  return ok({ open: findings.length, findings });
+  return ok({ open: findings.length, findings, left: listLeftMissing(db) });
 }
 
 /** → { genres, styles: [{ name, parents, slot, pinned, releases }] }, most-used style first. */

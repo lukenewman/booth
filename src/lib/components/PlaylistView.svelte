@@ -410,7 +410,7 @@
                 {#if isPlaying}<span class="play-badge">▶</span>{/if}
               </span>
               <span class="cell title" class:dim={!t.canPlay}>
-                <span class="title-line"><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark />{/if}</span>
+                <span class="title-line"><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark trackId={t.id} />{/if}</span>
                 <TrackNote trackId={t.id} readonly />
               </span>
               <span

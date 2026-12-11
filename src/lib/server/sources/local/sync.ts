@@ -18,6 +18,7 @@ import { anotherLibraryMessage, currentMusicXml, isLiveSnapshot, looksLikeAnothe
 import type { Database } from 'bun:sqlite';
 import { getDb } from '../../db';
 import { originalLocations } from '../../handover/engine';
+import { locatedFrom } from '../../library/locate';
 import {
   DATE_ADDED_KEY,
   DATE_ADDED_ORIGIN_KEY,
@@ -164,7 +165,10 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
   const overlay = loadDateOverlay(getDb());
   // Once Music.app plays Booth's copies (hand-over), its export lists their
   // paths; the history is keyed by the original's place in the media folder.
-  const toOriginal = originalLocations(getDb());
+  // A file the user located (BOO-262) was recorded at the place it was lost from.
+  const handedBack = originalLocations(getDb());
+  const wasAt = locatedFrom(getDb());
+  const toOriginal = (path: string) => wasAt(handedBack(path));
 
   // Music.app as a catalog: it describes files by location under its
   // Persistent ID, and the file list turns locations into tracks. Names and

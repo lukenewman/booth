@@ -3,14 +3,19 @@
    * "Missing" beside a track whose local file is gone (BOO-263). Without it a
    * missing track looked like any other, just dimmer. Clicking opens Needs
    * attention, where missing files are put right or forgotten. The cloud has
-   * no files and no attention list, so there it is only a label.
+   * no files and no attention list, so there it is only a label. Needs
+   * attention opens at this track's file, even one left as it is (BOO-262).
    */
   import { CLOUD } from '$lib/cloudMode';
   import { explorerState } from '$lib/stores/explorerState.svelte';
+  import { attentionFocus } from '$lib/stores/attentionFocus.svelte';
 
-  const why = 'The file for this track isn’t on disk. Open Needs attention to fix it.';
+  let { trackId }: { trackId: string } = $props();
+
+  const why = 'The file for this track isn’t on disk. Open Needs attention to locate it.';
   const open = (e: Event) => {
     e.stopPropagation();
+    attentionFocus.trackId = trackId;
     explorerState.setNav({ section: 'library', item: 'attention' });
   };
 </script>

@@ -8,6 +8,7 @@ import { ingestedFromFiles } from './ingest';
 import { isSingleReleaseKey } from './release_key';
 import { restoreOrphanedCopies } from '../../library/findings';
 import { handedOverPaths } from '../../handover/engine';
+import { locatedPaths } from '../../library/locate';
 
 /**
  * The local source's result, built from the file list.
@@ -83,7 +84,11 @@ export async function buildLocalResult(
   // would be a phantom missing file and a second claim on the track.
   const handedOver = handedOverPaths(db);
   const viaHandover = (path: string) => handedOver.get(path.normalize('NFC')) ?? path;
-  const catalogs = input.catalogs.map((c) => ({ ...c, tracks: c.tracks.map((t) => ({ ...t, path: canon(viaHandover(t.path)) })) }));
+  // A missing file the user located (BOO-262): an export that still lists the
+  // old path means the file where it is now.
+  const located = locatedPaths(db);
+  const viaLocated = (path: string) => located.get(path.normalize('NFC')) ?? path;
+  const catalogs = input.catalogs.map((c) => ({ ...c, tracks: c.tracks.map((t) => ({ ...t, path: canon(viaLocated(viaHandover(t.path))) })) }));
   const boothFiles = input.boothFiles.map(canon);
   // A folder that can't be read is offline. So is one that reads as empty
   // while tracks still come from it: an empty mount point (drive not
