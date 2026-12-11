@@ -23,15 +23,19 @@
   const revertLabel = $derived(t?.base?.source === 'rekordbox' ? "rekordbox's" : t?.base ? "Booth's" : 'Remove grid');
   const revertTitle = $derived(t?.base ? `Back to ${revertLabel} grid` : 'Remove your grid');
 
-  // The BPM field shows the grid's tempo until you type; Enter applies, Esc or blur restores.
+  // The BPM field shows the grid's tempo until you type; Enter applies and lets go of the field, Esc or blur restores.
   let draft = $state<string | null>(null);
   let invalid = $state(false);
   const shownBpm = $derived(t?.grid ? t.grid.bpm.toFixed(2) : '');
   function onBpmKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (draft === null) return;
-      if (deck.setBpm(Number(draft.replace(',', '.')))) { draft = null; invalid = false; }
+      if (draft === null) { (e.currentTarget as HTMLInputElement).blur(); return; }
+      if (deck.setBpm(Number(draft.replace(',', '.')))) {
+        draft = null;
+        invalid = false;
+        (e.currentTarget as HTMLInputElement).blur();
+      }
       else invalid = true;
     } else if (e.key === 'Escape') {
       draft = null;

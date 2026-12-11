@@ -4,7 +4,7 @@ import type { DeckCue, DeckTrack } from '$lib/deck/types';
 import { deckKey, latest, pollDelay } from '$lib/deck/latest';
 import { canDecode, decodeForDeck, type DecodedAudio } from '$lib/deck/decoded';
 import { player } from '$lib/stores/player.svelte';
-import { barOneAt, double as doubleGrid, halve as halveGrid, nudge as nudgeGrid, specOf, toDeckGrid, withBpm } from '$lib/deck/gridEdit';
+import { barOneAt, double as doubleGrid, halve as halveGrid, nudge as nudgeGrid, placedBarOne, specOf, toDeckGrid, withBpm } from '$lib/deck/gridEdit';
 import { history, saver, type EditState } from '$lib/deck/editHistory';
 import { addMemory, cueAt, deleteCue as dropCue, hotCue as findHot, moveCue, placeMs, recolourCue as recolour, renameCue as rename, setHot, type CueRef } from '$lib/deck/cueEdit';
 import { refreshPrep } from '$lib/deck/prep';
@@ -55,6 +55,13 @@ class DeckStore {
 	// ---- Grid and cue edits: applied here at once, saved after a pause ----
 
 	private here() { return player.preciseTime() * 1000; }
+	/** Where you last put bar 1 on this file, moved along by nudges. */
+	private barOne: { fileId: string; ms: number } | null = null;
+	/** What a tempo change turns around: your bar 1 while the grid still has it, else the playhead. */
+	private pivot() {
+		const b = this.barOne && this.barOne.fileId === this.track?.fileId ? this.barOne.ms : null;
+		return placedBarOne(this.spec(), b) ?? this.here();
+	}
 	private spec() { return this.track?.grid ? specOf(this.track.grid) : null; }
 
 	private current(): EditState {
@@ -142,18 +149,29 @@ class DeckStore {
 		}
 	}
 
-	nudge(ms: number, burst = true) { const s = this.spec(); if (s) this.apply({ spec: nudgeGrid(s, ms), kind: 'edited' }, burst); }
-	halve() { const s = this.spec(); const n = s && halveGrid(s, this.here()); if (n) this.apply({ spec: n, kind: 'edited' }); }
-	double() { const s = this.spec(); const n = s && doubleGrid(s, this.here()); if (n) this.apply({ spec: n, kind: 'edited' }); }
+	nudge(ms: number, burst = true) {
+		const s = this.spec();
+		if (!s) return;
+		if (this.barOne) this.barOne = { ...this.barOne, ms: this.barOne.ms + ms };
+		this.apply({ spec: nudgeGrid(s, ms), kind: 'edited' }, burst);
+	}
+	halve() { const s = this.spec(); const n = s && halveGrid(s, this.pivot()); if (n) this.apply({ spec: n, kind: 'edited' }); }
+	double() { const s = this.spec(); const n = s && doubleGrid(s, this.pivot()); if (n) this.apply({ spec: n, kind: 'edited' }); }
 	/** False when the tempo is refused (outside 20–400 BPM, or not a number). */
 	setBpm(bpm: number): boolean {
 		if (!this.canEdit) return false;
-		const n = withBpm(this.spec(), bpm, this.here());
+		const n = withBpm(this.spec(), bpm, this.pivot());
 		if (!n) return false;
 		this.apply({ spec: n, kind: 'edited' });
 		return true;
 	}
-	barOneHere() { const s = this.spec(); if (s) this.apply({ spec: barOneAt(s, this.here()), kind: 'edited' }); }
+	barOneHere() {
+		const s = this.spec();
+		if (!s) return;
+		const ms = this.here();
+		this.barOne = { fileId: this.track!.fileId!, ms };
+		this.apply({ spec: barOneAt(s, ms), kind: 'edited' });
+	}
 	confirm() { const s = this.spec(); if (s && !this.track?.edit) this.apply({ spec: s, kind: 'confirmed' }); }
 	revert() { if (this.track?.edit) this.apply({ spec: null, kind: null }); }
 	/** Compare mode's "Use Booth's / rekordbox's": that grid, confirmed, as one undo step. */

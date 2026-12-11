@@ -67,6 +67,16 @@ export function withBpm(s: GridSpec | null, bpm: number, aroundMs: number): Grid
 	return normalize(b.ms, b.inBar, c);
 }
 
+/**
+ * The bar 1 you placed, if the grid still has a bar line there (within 1 ms): typed tempos and
+ * halve/double turn around it instead of the playhead, so bar 1 stays where you put it (BOO-299).
+ */
+export function placedBarOne(s: GridSpec | null, ms: number | null): number | null {
+	if (!s || ms === null) return null;
+	const b = nearestBeat(s, ms);
+	return b.inBar === 1 && Math.abs(b.ms - ms) <= 1 ? ms : null;
+}
+
 /** Shift the grid so a beat sits exactly at `ms`, and make that beat bar 1. */
 export function barOneAt(s: GridSpec, ms: number): GridSpec {
 	return normalize(ms, 1, s.tempoCenti);

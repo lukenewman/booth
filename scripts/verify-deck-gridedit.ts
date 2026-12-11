@@ -1,6 +1,6 @@
 // scripts/verify-deck-gridedit.ts
 // The deck's grid edits: nudge, halve, double, typed BPM, bar 1 here. Pure maths, shared with the server.
-import { barOneAt, double, halve, nearestBeat, normalize, nudge, periodOf, toDeckGrid, validSpec, withBpm } from '../src/lib/deck/gridEdit';
+import { barOneAt, double, halve, nearestBeat, normalize, nudge, periodOf, placedBarOne, toDeckGrid, validSpec, withBpm } from '../src/lib/deck/gridEdit';
 import { beatsIn } from '../src/lib/deck/geometry';
 
 let failures = 0;
@@ -45,6 +45,19 @@ assert(bars(b1, 7_000, 8_000).some((ms) => near(ms, 7_330)), 'bar 1 lands on the
 assert(b1.tempoCenti === g.tempoCenti, 'bar 1 keeps the tempo');
 
 assert(validSpec(g) && !validSpec({ tempoCenti: 12000, firstBeatMs: 600, firstBeatInBar: 1 }) && !validSpec({ tempoCenti: 12000, firstBeatMs: 1, firstBeatInBar: 5 }) && !validSpec({ tempoCenti: 120.5, firstBeatMs: 1, firstBeatInBar: 1 }), 'validSpec');
+
+// BOO-299: bar 1 placed at the first beat, then the tempo typed with the playhead far along.
+// Turning around your bar 1 keeps it; turning around the playhead (the old way) moved it.
+const unsure = normalize(37, 3, 12571);
+const placed = barOneAt(unsure, 812);
+const pivot = placedBarOne(placed, 812);
+assert(pivot === 812, 'your bar 1 is found on the grid you placed it on');
+const kept = withBpm(placed, 125, pivot ?? 180_000)!;
+assert(bars(kept, 0, 3000).some((ms) => near(ms, 812)), 'a typed tempo keeps your bar 1 where you put it');
+const old = withBpm(placed, 125, 180_000)!;
+assert(!bars(old, 0, 3000).some((ms) => near(ms, 812, 5)), 'around the playhead it would have moved (the bug)');
+assert(placedBarOne(nudge(placed, 3), 815) === 815 && placedBarOne(placed, 1312) === null, 'a nudged bar 1 is still found; another beat is not');
+assert(placedBarOne(normalize(0, 1, 12000), 812) === null, 'a grid you replaced (undo, revert) drops it');
 
 if (failures) process.exit(1);
 console.log('all ok');
