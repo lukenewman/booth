@@ -25,6 +25,7 @@
 
   /** One line saying where a stick stands. */
   function stickStatus(s: StickSummary): string {
+    if (s.job?.state === 'choosing') return 'Waiting for your choice';
     if (isRunning(s.job)) return 'Syncing…';
     if (s.mounted) return s.behind > 0 || !s.lastSyncedAt ? 'Sync' : 'Up to date';
     if (!s.lastSyncedAt) return 'Not synced yet';

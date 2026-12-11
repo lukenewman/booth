@@ -8,6 +8,7 @@ export interface StickVolume { mountPoint: string; name: string; uuid: string; f
 export type StickJob =
   | { state: 'analysing'; waiting: number }
   | { state: 'syncing'; progress: { phase: string; done: number; total: number; current?: string; bytesDone?: number; bytesTotal?: number } }
+  | { state: 'choosing'; rows: ChoiceRow[] }
   | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; rekordboxRemoved?: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[]; fromPlayers?: FromPlayers }; at: string }
   | { state: 'problem'; problem: { kind: string; reason?: string; needed?: number; free?: number; files?: string[]; message?: string; copied?: number }; at: string };
 export interface StickSummary { id: string; name: string; mounted: StickVolume | null; behind: number; lastSyncedAt: string | null; job: StickJob | null }
@@ -52,7 +53,14 @@ class SticksStore {
 
 export const sticks = new SticksStore();
 
-export const isRunning = (j: StickJob | null) => j?.state === 'analysing' || j?.state === 'syncing';
+export const isRunning = (j: StickJob | null) => j?.state === 'analysing' || j?.state === 'syncing' || j?.state === 'choosing';
+
+/** A cue or grid as the stick holds it (rekordbox's clock): pads 0–7 are A–H, num −1 a memory cue. */
+export interface StickCue { num: number; ms: number; endMs: number | null; name: string; colour: number | null }
+export interface StickGrid { tempoCenti: number; firstBeatMs: number; firstBeatInBar: number; offsetMs: number; variable: boolean }
+export interface ChoiceVersion { cues: StickCue[]; grid: StickGrid | null }
+/** A track changed on the player and in Booth: the sync waits for a pick (BOO-212). */
+export interface ChoiceRow { fileId: string; trackId: string; label: string; reason: 'both' | 'unknown'; booth: ChoiceVersion | null; player: ChoiceVersion }
 
 type Named = { trackId: string; label: string };
 /** What a sync brought home from the players (BOO-212). Absent in results from before it. */

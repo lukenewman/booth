@@ -14,6 +14,7 @@
   import type { Prep } from '$lib/deck/prep';
   import { livePrep } from '$lib/deck/livePrep.svelte';
   import PrepMarker from './PrepMarker.svelte';
+  import StickChoose from './StickChoose.svelte';
 
   let { item, onNavigate }: { item: string; onNavigate: (nav: NavValue) => void } = $props();
 
@@ -317,7 +318,9 @@
     {/if}
 
     <section class="sync">
-      {#if job && isRunning(job)}
+      {#if job?.state === 'choosing'}
+        <StickChoose stickId={page.stick.id} rows={job.rows} onOpen={(t) => openInDeck(t, job.rows)} />
+      {:else if job && isRunning(job)}
         {#if job.state === 'analysing'}
           <p>Analysing {plural(job.waiting, 'track')} first…</p>
         {:else if job.state === 'syncing'}

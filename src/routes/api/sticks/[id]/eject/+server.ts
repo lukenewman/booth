@@ -9,7 +9,7 @@ export const POST: RequestHandler = async ({ params }) => {
   const v = mountedVolume(getDb(), params.id);
   if (!v) return json({ ok: true });
   const job = jobFor(params.id);
-  if (job && (job.state === 'analysing' || job.state === 'syncing')) throw error(409, 'a sync is still running');
+  if (job && (job.state === 'analysing' || job.state === 'syncing' || job.state === 'choosing')) throw error(409, 'a sync is still running');
   if (process.env.BOOTH_FAKE_VOLUMES) return json({ ok: true });
   const p = Bun.spawn(['diskutil', 'eject', v.mountPoint], { stdout: 'ignore', stderr: 'pipe' });
   const code = await p.exited;
