@@ -43,6 +43,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('main'); ap.add_argument('out'); ap.add_argument('--other', default='keysh')
     ap.add_argument('--n', type=int, default=16); ap.add_argument('--seed', type=int, default=143)
+    ap.add_argument('--exclude', default='', help='key.json of an earlier round: skip its tracks')
     a = ap.parse_args()
     paths = {x['id']: (x['path'], f"{x['artist']} — {x['title']}") for x in json.load(open('sample.json'))}
     rows = [json.loads(l) for l in open(a.main)]
@@ -52,6 +53,9 @@ def main():
         if 'error' in r or a.other not in r: continue
         rb, ot = parse(r['rb']), norm(r[a.other])
         if rb != ot: cands.append((r, rb, ot, relation(ot, rb)))
+    if a.exclude:
+        done = {v['id'] for v in json.load(open(a.exclude)).values()}
+        cands = [c for c in cands if c[0]['id'] not in done]
     rng = random.Random(a.seed); rng.shuffle(cands)
     # spread across kinds of disagreement
     picked, per = [], {}
@@ -60,12 +64,16 @@ def main():
             picked.append(c); per[c[3]] = per.get(c[3], 0) + 1
     os.makedirs(a.out, exist_ok=True)
     key, items = {}, []
+    flips = [i % 2 == 1 for i in range(len(picked))]; rng.shuffle(flips)
     for i, (r, rb, ot, rel) in enumerate(picked):
         path, label = paths[r['id']]
         dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path],
                                    capture_output=True, text=True).stdout.strip() or 240)
         start = max(0, dur * .4)
-        sides = [('rekordbox', rb), (a.other, ot)]; rng.shuffle(sides)
+        # Balanced, not shuffled: a listener leans towards one position, so each side
+        # must be A exactly half the time (round 1 put Booth on A 10 of 16 times).
+        sides = [('rekordbox', rb), (a.other, ot)]
+        if flips[i]: sides.reverse()
         for s, (who, k) in zip('AB', sides):
             render(path, start, 25, k, os.path.join(a.out, f'{i:02d}{s}.mp3'))
         key[i] = {'id': r['id'], 'label': label, 'relation': rel, 'A': [sides[0][0], name(sides[0][1])],
