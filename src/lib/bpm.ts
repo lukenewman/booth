@@ -14,12 +14,18 @@ export interface ResolvedBpm {
   provider: BpmProvider;
 }
 
+/** Within this of a whole number, a tempo is shown as the whole number (BOO-317). */
+export const WHOLE_BPM_MARGIN = 0.05;
+
 /**
- * Display form. Analysis produces fractional tempi and DJs read the tenth; tags
- * are whole numbers and a trailing ".0" on them is noise.
+ * Display form. A tempo within a twentieth of a whole number is that number:
+ * 124.98 and 127.01 are 125 and 127 to a DJ, and "125.0" is noise. Otherwise
+ * the tenth, which is what DJs read off a fractional tempo. The exact tempo
+ * stays in the grid and on the stick; the deck's BPM field shows it.
  */
 export function formatBpm(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  const whole = Math.round(value);
+  return Math.abs(value - whole) < WHOLE_BPM_MARGIN + 1e-9 ? String(whole) : value.toFixed(1);
 }
 
 /** The tempo a track is actually playing at under a given pitch. */

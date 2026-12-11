@@ -61,6 +61,12 @@ assert(resolveBpm(junkOverGood)?.value === 128, 'junk at high precedence falls t
 assert(formatBpm(120) === '120', 'integer formats bare');
 assert(formatBpm(121.5) === '121.5', 'fraction keeps one decimal');
 assert(formatBpm(121.47) === '121.5', 'fraction rounds to one decimal');
+// BOO-317: within a twentieth of a whole number, the whole number.
+assert(formatBpm(124.98) === '125', '124.98 shows as 125');
+assert(formatBpm(127.01) === '127', '127.01 shows as 127');
+assert(formatBpm(179.95) === '180', '179.95 shows as 180 (edge of the margin)');
+assert(formatBpm(124.94) === '124.9', '124.94 keeps its tenth');
+assert(formatBpm(97.6) === '97.6', 'a real fraction keeps its tenth');
 
 // --- Pitched tempo and reachable range ----------------------------
 // This is what the readout exists to answer: what can I mix this with.

@@ -8,6 +8,7 @@
    */
   import { player } from '$lib/stores/player.svelte';
   import { deck } from '$lib/stores/deck.svelte';
+  import { formatBpm } from '$lib/bpm';
   import WaveCanvas from './WaveCanvas.svelte';
   import GridControls from './GridControls.svelte';
   import CuePads from './CuePads.svelte';
@@ -38,7 +39,7 @@
       const whose = t.grid.source === 'edit'
         ? t.edit === 'confirmed' ? `confirmed ${t.editBase === 'rekordbox' ? "rekordbox's" : "Booth's"} grid` : 'your grid'
         : t.grid.source === 'booth' ? "Booth's grid" : "rekordbox's grid";
-      parts.push({ text: `${t.grid.bpm.toFixed(2)} BPM · ${whose}` });
+      parts.push({ text: `${formatBpm(t.grid.bpm)} BPM · ${whose}` });
     } else {
       parts.push({ text: (() => {
         switch (t.status) {
