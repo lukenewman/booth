@@ -591,6 +591,7 @@ Goal: write a USB stick Pioneer players read, with no rekordbox in between. `scr
 | keysh | 52% | trained on it | 78% |
 
 - **rekordbox is a weak referee here.** essentia, keysh and rekordbox agree with each other only about half the time, pairwise, while keysh reaches 78% on GiantSteps+'s hand labels. Disagreements need ears: `make_listening.py` renders each one twice with a quiet tonic-chord drone of each candidate key under it.
+- **Blind listening settles it for Booth (2026-12-11).** Two rounds of 16 disagreements, each candidate's tonic chord droned under the track and the question being which sounds like home: Booth 21, rekordbox 7, both 4. Round 1 put Booth on clip A 10 of 16 times and the listener leaned to A, so rounds now balance A/B exactly; the balanced round alone was 12–4. So key precedence matches tempo: Booth's analysis, then rekordbox, then a file tag. Related keys share most notes, so a wrong candidate's drone often still fits; asking "which fits" instead of "which is home" gets "both".
 - **File key tags** are on 14% of files and agree with rekordbox on 47%, with 22% a fifth off: no better than analysis.
 - A trained model is the way past ~65% (keysh shows how far), but needs weights trained only on data that permits commercial use.
 
