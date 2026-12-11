@@ -576,6 +576,24 @@ Goal: write a USB stick Pioneer players read, with no rekordbox in between. `scr
   - **On the XDJ-700 (2026-10-13), every grid in STEREO OCTOBER was right**, including the two where booth disagreed with rekordbox: Working it out at 100.0 against rekordbox's 96.07, and It Feels Great at 85.01 against 84.30. So agreement with rekordbox is a floor for booth's accuracy, not the measure of it.
 - beat_this works in 20 ms frames; nudging the whole grid to the strongest onsets (`refine_phase.py`) lifts the 10 ms lock from 34% to 40%. It takes about 10 s per track on CPU with eight in parallel.
 
+### Key detection: measuring detectors against rekordbox (BOO-143, 2026-12-11)
+
+`scripts/key/` (Python, exploration only; pipeline in `truth.py`'s header). 4,449 library files carry a rekordbox key, 88% of them minor. Findings:
+- **Licences rule out every ready-made detector.** libKeyFinder and Queen Mary's are GPL, essentia is AGPL, and the trained models (madmom's CNN, Deezer's S-KEY, keysh) publish code under permissive licences but weights as non-commercial. Booth's own detector is written from the published harmonic pitch-class profile method (Gómez 2006), not from any of their code.
+- **Booth's detector** (`feat2.py`): Blackman-windowed 4096-point frames at 22050 Hz, hop 2048; spectral peaks within 60 dB of the frame's top, parabolically interpolated; each peak credited to 36 pitch-class bins (a third of a semitone each) with a cos² window 4/3 semitone wide, and to the fundamentals it could be harmonic 2–4 of (weight 0.6^(h−1)); frames normalised to their max and averaged. Two bands (40–3500 Hz and 100–5000 Hz) are summed, folded to 12 bins at the strongest tuning offset, and correlated with 24 rotated profiles.
+- **The profile is fitted, not textbook** (`fitted_profile.json`): the mean tonic-aligned profile of 1,200 library tracks under rekordbox's keys. It isn't overfitted to this library: on outside sets with human labels it beats the textbook (Krumhansl) profile by 7–10 points.
+
+| exact key | library vs rekordbox (400) | GTZAN, 9 genres (837) | GiantSteps+ (569) |
+|---|---|---|---|
+| Booth, fitted profile | 54% | 61% | 64% |
+| Booth, textbook profile | 48% | 51% | 57% |
+| essentia, best profile | 51% | 56% | 68% |
+| keysh | 52% | trained on it | 78% |
+
+- **rekordbox is a weak referee here.** essentia, keysh and rekordbox agree with each other only about half the time, pairwise, while keysh reaches 78% on GiantSteps+'s hand labels. Disagreements need ears: `make_listening.py` renders each one twice with a quiet tonic-chord drone of each candidate key under it.
+- **File key tags** are on 14% of files and agree with rekordbox on 47%, with 22% a fifth off: no better than analysis.
+- A trained model is the way past ~65% (keysh shows how far), but needs weights trained only on data that permits commercial use.
+
 ### Booth's analysis in the app (Sync to stick milestone 1, 2026-11-25)
 
 Spec `docs/superpowers/specs/2026-11-24-sync-to-stick-design.md`, plan `docs/superpowers/plans/2026-11-25-sync-to-stick-m1-analysis.md`. Every audio file a track uses gets Booth's own tempo, beat grid and waveforms in the background; Booth's tempo now outranks rekordbox's unless the Analysis setting says otherwise (BOO-116).
