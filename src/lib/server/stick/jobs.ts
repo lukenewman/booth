@@ -7,7 +7,7 @@ import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { analysisStatus, kickAnalysisQueue } from '../analysis/queue';
 import { desiredState } from './desired';
-import { syncStick, type SyncProblem, type SyncProgress, type SyncResult } from './engine';
+import { syncStick, type ChoicePick, type ChoiceRow, type SyncProblem, type SyncProgress, type SyncResult } from './engine';
 import { getStick, recordSync } from './sticks';
 import { writeTracksSoon } from '../library/ownedWritesLive';
 
@@ -15,6 +15,8 @@ export type JobProblem = SyncProblem | { kind: 'unplugged' } | { kind: 'error'; 
 export type JobState =
 	| { state: 'analysing'; waiting: number }
 	| { state: 'syncing'; progress: SyncProgress }
+	/** Paused before anything is saved: tracks changed on the player and in Booth wait for the stick page's picks. */
+	| { state: 'choosing'; rows: ChoiceRow[] }
 	| { state: 'done'; result: Omit<SyncResult, 'playlistKeys'>; at: string }
 	| { state: 'problem'; problem: JobProblem; at: string };
 
@@ -22,6 +24,8 @@ interface Job {
 	state: JobState;
 	abort: AbortController;
 	running: boolean;
+	/** While choosing: hands the picks (or null, to stop) to the waiting sync. */
+	answer?: (picks: Record<string, ChoicePick> | null) => void;
 }
 const jobs = new Map<string, Job>();
 
@@ -51,6 +55,20 @@ async function waitForQueue(db: Database, fileIds: string[], onWaiting: (n: numb
 
 export function jobFor(stickId: string): JobState | null {
 	return jobs.get(stickId)?.state ?? null;
+}
+
+/** The stick page's picks for a job that's choosing: one per row, each 'booth' or 'player'. */
+export function chooseFor(stickId: string, picks: Record<string, ChoicePick>): 'ok' | 'not-choosing' | 'incomplete' {
+	const job = jobs.get(stickId);
+	if (!job || job.state.state !== 'choosing' || !job.answer) return 'not-choosing';
+	const answer: Record<string, ChoicePick> = {};
+	for (const r of job.state.rows) {
+		const p = picks?.[r.fileId];
+		if (p !== 'booth' && p !== 'player') return 'incomplete';
+		answer[r.fileId] = p;
+	}
+	job.answer(answer);
+	return 'ok';
 }
 
 export function cancelSync(stickId: string): void {
@@ -99,6 +117,24 @@ export function startSync(
 				signal: job.abort.signal,
 				onProgress: (progress) => (job.state = { state: 'syncing', progress }),
 				onEdited: (ids) => writeTracksSoon(db, ids),
+				// Wait for the stick page's picks; Stop, or the stick going away, answers null.
+				choose: (rows) =>
+					new Promise((resolve) => {
+						const signal = job.abort.signal;
+						const done = (picks: Record<string, ChoicePick> | null) => {
+							clearInterval(unplugged);
+							signal.removeEventListener('abort', stop);
+							job.answer = undefined;
+							job.state = { state: 'syncing', progress: { phase: 'checking', done: 0, total: 0 } };
+							resolve(picks);
+						};
+						const stop = () => done(null);
+						const unplugged = setInterval(() => !existsSync(root) && done(null), 1000);
+						signal.addEventListener('abort', stop);
+						job.answer = done;
+						job.state = { state: 'choosing', rows };
+						if (signal.aborted) done(null);
+					}),
 			});
 			if (!result.ok) return finish({ state: 'problem', problem: existsSync(root) ? result.problem : { kind: 'unplugged' }, at: new Date().toISOString() });
 			recordSync(db, stickId, result);

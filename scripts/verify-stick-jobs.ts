@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { createStick, getStick } from '../src/lib/server/stick/sticks';
-import { cancelSync, jobFor, startSync, unanalysed } from '../src/lib/server/stick/jobs';
+import { cancelSync, chooseFor, jobFor, startSync, unanalysed } from '../src/lib/server/stick/jobs';
 
 let failures = 0;
 const assert = (c: boolean, m: string) => (c ? console.log('ok:', m) : (console.error('FAIL:', m), failures++));
@@ -53,6 +53,46 @@ cancelSync('s1');
 await settle(() => jobFor('s1')?.state === 'problem');
 const c = jobFor('s1');
 assert(c?.state === 'problem' && c.problem.kind === 'cancelled', 'cancel aborts the sync');
+
+// The choose screen: the job waits for the stick page's picks.
+type ChooseOpts = { choose?: (rows: unknown[]) => Promise<Record<string, string> | null>; signal?: AbortSignal };
+let answered: Record<string, string> | null | undefined;
+const choosingSync = (async (_db: unknown, _root: string, _sel: unknown, opts: ChooseOpts) => {
+	answered = await opts.choose!([{ fileId: 'f1', trackId: 't1', label: 'A — x', reason: 'both', booth: null, player: { cues: [], grid: null } }]);
+	if (!answered || opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
+	return { ok: true, stickId: 's1', copied: 0, reanalysed: 0, removed: 0, kept: 0, conversions: 0, skipped: [], failed: [], playlistKeys: {} };
+}) as never;
+assert(chooseFor('nope', { f1: 'player' }) === 'not-choosing', 'chooseFor with no job → not-choosing');
+assert(chooseFor('s1', { f1: 'player' }) === 'not-choosing', 'chooseFor with a job not choosing → not-choosing');
+answered = undefined;
+startSync(db, 's1', root, { files: () => [], sync: choosingSync });
+await settle(() => jobFor('s1')?.state === 'choosing');
+const ch = jobFor('s1');
+assert(ch?.state === 'choosing' && ch.rows.length === 1 && ch.rows[0].fileId === 'f1', 'the job reaches choosing, with the row');
+assert(chooseFor('s1', {}) === 'incomplete' && jobFor('s1')?.state === 'choosing', 'a pick missing → incomplete, still choosing');
+assert(chooseFor('s1', { f1: 'both' } as never) === 'incomplete', 'a pick that is neither → incomplete');
+assert(chooseFor('s1', { f1: 'player' }) === 'ok', 'all picked → ok');
+await settle(() => jobFor('s1')?.state === 'done');
+assert(JSON.stringify(answered) === '{"f1":"player"}' && jobFor('s1')?.state === 'done', 'the sync got the picks and the job is done');
+// stop at the screen
+answered = undefined;
+startSync(db, 's1', root, { files: () => [], sync: choosingSync });
+await settle(() => jobFor('s1')?.state === 'choosing');
+cancelSync('s1');
+await settle(() => jobFor('s1')?.state === 'problem');
+const st = jobFor('s1');
+assert(answered === null && st?.state === 'problem' && st.problem.kind === 'cancelled', 'Stop at the screen: choose answers null, cancelled');
+// unplugged at the screen (Review Focus 1)
+const gone2 = join(root, 'gone2');
+mkdirSync(gone2);
+answered = undefined;
+startSync(db, 's1', gone2, { files: () => [], sync: choosingSync });
+await settle(() => jobFor('s1')?.state === 'choosing');
+rmSync(gone2, { recursive: true });
+const t0 = Date.now();
+await settle(() => jobFor('s1')?.state === 'problem', 3000);
+const un = jobFor('s1');
+assert(answered === null && un?.state === 'problem' && un.problem.kind === 'unplugged' && Date.now() - t0 < 2500, `unplugged at the screen → unplugged within ~2 s (${Date.now() - t0} ms)`);
 
 db.prepare(`INSERT INTO audio_file (id, path) VALUES ('a', '/a'), ('b', '/b'), ('c', '/c')`).run();
 db.prepare(`INSERT INTO file_analysis (file_id, version, status) VALUES ('a', 1, 'ok'), ('b', 1, 'failed')`).run();
