@@ -1,7 +1,8 @@
 """Blind listening for key disagreements (BOO-143). For each track where a
 detector and rekordbox disagree, renders a 25 s clip twice, each with a quiet
 drone of one candidate's tonic chord under it, labelled A/B at random, plus a
-page to pick which drone sits with the music (or neither / both).
+page to pick which drone sounds like home, the 1 (or neither / both). Related keys
+share most notes, so both drones often fit; the question is which is the tonic.
 
     venv/bin/python make_listening.py main.jsonl OUTDIR --other keysh [--n 16]
 
@@ -77,7 +78,7 @@ def main():
                     for i, l in items)
     open(os.path.join(a.out, 'index.html'), 'w').write(f"""<!doctype html><meta charset=utf-8><title>Key listening</title>
 <style>body{{font:14px system-ui;background:#111;color:#ddd}}td{{padding:6px}}audio{{height:28px}}</style>
-<p>Each clip has a quiet chord drone under it. Pick the clip whose drone sits with the music.</p>
+<p>Each clip has a quiet chord drone under it. Related keys share most of their notes, so both drones may fit; pick the one that sounds like home (the 1). <b>both</b>: you can't tell which is home. <b>neither</b>: neither sounds like home.</p>
 <table>{rowsh}</table><button onclick="document.getElementById('o').textContent=JSON.stringify(Object.fromEntries([...document.querySelectorAll('input:checked')].map(e=>[e.name.slice(1),e.value])))">Show answers</button><pre id=o></pre>""")
     print(f'{len(items)} pairs in {a.out}', {k: v for k, v in per.items()})
 
