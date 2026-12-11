@@ -27,6 +27,8 @@ export interface PlaylistTrack {
   thumb_url: string | null;
   sources: string[];
   canPlay: boolean;
+  /** The local file is gone (BOO-263). */
+  missing?: boolean;
   /** Resting tempo. Null for the majority of tracks until more BPM sources land. */
   bpm?: ResolvedBpm | null;
   prep?: Prep | null;

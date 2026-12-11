@@ -10,6 +10,7 @@
   import SourceGrid from './SourceGrid.svelte';
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
+  import MissingMark from './MissingMark.svelte';
   import TapTempo from './TapTempo.svelte';
   import PhotoViewer, { type Photo } from './PhotoViewer.svelte';
   import { annotations } from '$lib/stores/annotations.svelte';
@@ -29,6 +30,8 @@
     duration_ms: number | null;
     sources: string[];
     canPlay: boolean;
+    /** The local file is gone (BOO-263). */
+    missing?: boolean;
     /** Resting tempo. Null for the majority of tracks until more BPM sources land. */
     bpm?: ResolvedBpm | null;
     /** rekordbox's key and whether it has a beat grid. Null when rekordbox has never seen the track. */
@@ -486,7 +489,7 @@
               <span class="idx-transport">{transportGlyph(playState)}</span>
             {/if}
           </span>
-          <span class="track-title" title={t.title}>{t.title}</span>
+          <span class="track-title" title={t.title}><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark />{/if}</span>
           {#if anyRekordbox}
             {@const rb = t.rekordbox}
             {#if rb && onTrackSelect}
@@ -957,9 +960,10 @@
 
   .track-title {
     color: var(--text);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    display: flex; align-items: center;
     min-width: 0;
   }
+  .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .track-dur {
     color: var(--text-subtle);
     font-family: var(--font-mono);

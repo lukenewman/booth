@@ -457,6 +457,7 @@ export function listTracks(
         ...r,
         sources,
         canPlay: sources.some((s) => playableSources.has(s)) && !missing.has(r.id),
+        missing: missing.has(r.id),
         bpm: bpmMap.get(r.id) ?? null,
         styles: r.release_id ? styleMap.get(r.release_id) ?? [] : [],
       };
@@ -555,6 +556,7 @@ export function getReleaseDetail(
         ...t,
         sources,
         canPlay: sources.some((s) => playableSources.has(s)) && !missing.has(t.id),
+        missing: missing.has(t.id),
         bpm: trackBpm.get(t.id) ?? null,
         rekordbox: trackRekordbox.get(t.id) ?? null,
       };
@@ -843,6 +845,8 @@ export interface ArtistDetail {
 export type TrackRowWithRefs = TrackRow & {
   sources: string[];
   canPlay: boolean;
+  /** The local file is known to be gone (BOO-263): the row says so and links to the fix. */
+  missing: boolean;
   artist_id: string;
   bpm: ResolvedBpm | null;
   prep: Prep | null;
@@ -892,6 +896,7 @@ export function getTracksByIds(
       ...r,
       sources,
       canPlay: sources.some((s) => playableSources.has(s)) && !missing.has(r.id),
+      missing: missing.has(r.id),
       bpm: bpmMap.get(r.id) ?? null,
       prep: prepMap.get(r.id) ?? null,
     });

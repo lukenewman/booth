@@ -7,6 +7,7 @@
   import SourceGrid from './SourceGrid.svelte';
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
+  import MissingMark from './MissingMark.svelte';
   import { annotations } from '$lib/stores/annotations.svelte';
   import EmptyState from './EmptyState.svelte';
   import { player } from '$lib/stores/player.svelte';
@@ -24,6 +25,8 @@
     duration_ms: number | null;
     sources: string[];
     canPlay: boolean;
+    /** The local file is gone (BOO-263). */
+    missing?: boolean;
     thumb_url: string | null;
     release_id: string | null;
     starred_at?: string | null;
@@ -168,7 +171,7 @@
         {#if isPlaying}<span class="playing-badge">▶</span>{/if}
       </div>
       <div class="meta">
-        <div class="title">{item.title}</div>
+        <div class="title"><span class="title-text">{item.title}</span>{#if item.missing}<MissingMark />{/if}</div>
         <div class="artist">{item.artist}</div>
         <div class="album"><span class="album-name">{item.album ?? '—'}</span>{#if item.styles?.length}<StylePills styles={item.styles} max={2} />{/if}</div>
       </div>
@@ -259,8 +262,9 @@
     color: var(--text);
     font-weight: 500;
     font-size: 13px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    display: flex; align-items: center; min-width: 0;
   }
+  .title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .artist {
     color: var(--text-muted);
     font-size: 12px;

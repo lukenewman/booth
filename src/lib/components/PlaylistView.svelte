@@ -6,6 +6,7 @@
   import { playlists } from '$lib/stores/playlists.svelte';
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
+  import MissingMark from './MissingMark.svelte';
   import type { PlaybackContext } from '$lib/queue';
   import { player } from '$lib/stores/player.svelte';
   import { CLOUD } from '$lib/cloudMode';
@@ -409,7 +410,7 @@
                 {#if isPlaying}<span class="play-badge">▶</span>{/if}
               </span>
               <span class="cell title" class:dim={!t.canPlay}>
-                {t.title}
+                <span class="title-line"><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark />{/if}</span>
                 <TrackNote trackId={t.id} readonly />
               </span>
               <span
@@ -610,6 +611,8 @@
   .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title { color: var(--text); font-weight: 500; font-size: 13px; }
   .title.dim { color: var(--text-muted); }
+  .title-line { display: flex; align-items: center; min-width: 0; }
+  .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .artist { color: var(--text-muted); font-size: 12px; }
   .release { color: var(--text-muted); font-size: 12px; }
   .cell.link { cursor: pointer; }

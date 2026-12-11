@@ -9,6 +9,7 @@
   import { summarize, formatRunTime, formatTarget, parseLength } from '$lib/gig';
   import StarButton from './StarButton.svelte';
   import TrackNote from './TrackNote.svelte';
+  import MissingMark from './MissingMark.svelte';
   import RemoveConfirm from './RemoveConfirm.svelte';
   import OnSticks from './OnSticks.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -264,7 +265,7 @@
                   ondblclick={() => { if (t.canPlay && !CLOUD) player.playFrom(ctx, t.id, { trackId: t.id, title: t.title, artist: t.artist, thumbUrl: t.thumb_url, releaseId: t.release_id, bpm: t.bpm ?? null }, seed); }}
                 >
                   <span class="thumb">{#if t.thumb_url}<img src={t.thumb_url} alt="" loading="lazy" />{/if}</span>
-                  <span class="cell title" class:dim={!t.canPlay}>{t.title}<TrackNote trackId={t.id} readonly /></span>
+                  <span class="cell title" class:dim={!t.canPlay}><span class="title-line"><span class="title-text">{t.title}</span>{#if t.missing}<MissingMark />{/if}</span><TrackNote trackId={t.id} readonly /></span>
                   <span class="cell artist link" role="link" tabindex="-1"
                     onclick={(e) => { e.stopPropagation(); onArtistSelect?.(t.artist_id); }}
                     onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onArtistSelect?.(t.artist_id); } }}>{t.artist}</span>
@@ -364,6 +365,8 @@
   .thumb img, .thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 2px; }
   .cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cell.dim { color: var(--text-subtle); }
+  .title-line { display: flex; align-items: center; min-width: 0; }
+  .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta .link:hover, .cell.link:hover { color: var(--accent); cursor: pointer; }
   .bpm, .dur { text-align: right; color: var(--text-subtle); font-variant-numeric: tabular-nums; font-size: 12px; }
   .remove { color: var(--text-subtle); cursor: pointer; text-align: center; background: none; border: 0; }

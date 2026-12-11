@@ -21,7 +21,7 @@ export interface PlaylistSummary {
   folderId: string | null;
 }
 
-export type PlaylistTrack = TrackRow & { sources: string[]; canPlay: boolean; artist_id: string };
+export type PlaylistTrack = TrackRow & { sources: string[]; canPlay: boolean; missing: boolean; artist_id: string };
 
 export interface TrackSnapshot {
   artist: string;
