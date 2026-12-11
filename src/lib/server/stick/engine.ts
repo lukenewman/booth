@@ -37,7 +37,7 @@ import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack, type Wrote } from './record';
 import { countLeftovers, findLeftovers, removeLeftovers } from './rekordboxLeftovers';
 import { analysisFiles, analysisKeyFor, copyAudio } from './trackFiles';
-import { wroteFrom, wroteNow } from './wrote';
+import { wroteFrom, wroteNow, yourEdits } from './wrote';
 import { ffprobePath } from '../ffmpeg';
 
 export type SyncProblem =
@@ -369,6 +369,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	let back: ReadBack | null = null;
 	/** Tracks picked on the choose screen: written fresh in Booth's form whatever the plan says. */
 	const chosen = new Set<string>();
+	/** Player picks Booth can't write back yet: left exactly as they are on the stick, like a held track, but settled. */
+	const keepAsIs = new Set<string>();
 	if (record && !rewritten) {
 		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
 		back = readBack(db, root, record, { rbIndex: rbIndexAll, trackOf: (id) => desired0.tracks.get(id) });
@@ -389,14 +391,20 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		}
 		let picks: Record<string, ChoicePick> = {};
 		if (rows.length && opts.choose) {
+			// The wait can be long: note your edits on player-only tracks, so an edit made meanwhile isn't overwritten.
+			const mineBefore = new Map(back.tracks.filter((t) => t.case === 'player' && !t.hold).map((t) => [t.fileId, JSON.stringify(yourEdits(db, t.fileId))]));
 			const answer = await opts.choose(rows);
 			if (!answer || opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
 			picks = answer;
+			for (const t of back.tracks) if (mineBefore.has(t.fileId) && mineBefore.get(t.fileId) !== JSON.stringify(yourEdits(db, t.fileId))) t.hold = 'both';
 		}
 		const keyOf = new Map(record.tracks.map((t) => [t.fileId, t.analysisKey]));
 		const brought: (BroughtBack & { trackId: string })[] = [];
 		for (const t of back.tracks) {
 			const pick = (t.hold === 'both' || t.hold === 'unknown') && rows.some((r) => r.fileId === t.fileId) ? picks[t.fileId] : undefined;
+			// Booth can't build its files for this track now: writing it would leave the stick with no cues at all.
+			const cantBuild = !rows.find((r) => r.fileId === t.fileId)?.booth;
+			if (pick === 'booth' && cantBuild) continue;
 			if (pick === 'booth') {
 				// Booth's version goes out; the stick's is overwritten and nothing is saved.
 				t.hold = null;
@@ -407,7 +415,9 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 				// The writer can't put a nudge onto rekordbox's variable-tempo grid yet.
 				t.hold = t.stick.grid?.variable && t.stick.grid.offsetMs !== 0 ? 'variable-nudge' : null;
 				if (t.hold) continue;
-				chosen.add(t.fileId);
+				// Saved to the library; the stick keeps the player's files until Booth can build its own.
+				if (cantBuild) keepAsIs.add(t.fileId);
+				else chosen.add(t.fileId);
 				const lib = libOf(t.fileId);
 				// Worked out now, after the choice: it wholly replaces anything you edited while the screen waited.
 				if (lib) brought.push({ ...playerVersion(db, t, lib, keyOf.get(t.fileId) ?? '', { whole: true }), trackId: lib.trackId });
@@ -436,7 +446,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 
 	const { desired, plan, rbIndex, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf, { desired: desired0, rbIndex: rbIndexAll });
 	// Held tracks stay exactly as they are on the stick: no copy, no analysis, no removal, the same record entry.
-	const heldIds = new Set((back?.tracks ?? []).filter((t) => t.hold).map((t) => t.fileId));
+	const heldIds = new Set([...(back?.tracks ?? []).filter((t) => t.hold).map((t) => t.fileId), ...keepAsIs]);
 	const heldTracks = (record?.tracks ?? []).filter((t) => heldIds.has(t.fileId));
 	plan.copy = plan.copy.filter((p) => !heldIds.has(p.fileId));
 	plan.reanalyse = plan.reanalyse.filter((p) => !heldIds.has(p.fileId));

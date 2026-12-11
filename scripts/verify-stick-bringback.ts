@@ -343,6 +343,21 @@ assert(same(filesOf('e-one'), bytesOne) && same(filesOf('e-two'), bytesTwo) && J
 const c3 = await sync();
 assert(c3.fromPlayers.cues.some((n) => n.trackId === tid.one) && c3.fromPlayers.held.some((h) => h.trackId === tid.two && h.reason === 'both'), 'the next sync without choose brings the player-only track back and holds the other');
 
+// a player-only track edited while the screen waits isn't overwritten: it's asked about next time
+playerCues('e-one', (c) => [...c, { start: 7.5, num: 4, name: '' }]);
+makeBoth(6350, { start: 6, num: 3, name: '' });
+const cw = await sync({
+	choose: async () => {
+		saveBoothCues(edb, ef('one'), [{ ms: 1234, num: 0, name: '', rgb: null }]);
+		return { 'e-two': 'booth' };
+	},
+});
+assert(libSet('e-one') === JSON.stringify([[0, 1234]]) && boothCueRowsFor(edb, [ef('one')]).get('e-one')?.origin === 'mine', `a player-only track edited while waiting keeps your edit (${libSet('e-one')})`);
+assert(cw.fromPlayers.held.some((h) => h.trackId === tid.one && h.reason === 'both'), 'and is held as changed on both sides');
+await sync({ choose: async () => ({ 'e-one': 'player' }) });
+makeBoth(6360, { start: 5, num: 2, name: '' });
+await sync({ choose: async () => ({ 'e-two': 'player' }) });
+
 // edit while waiting (Review Focus 3)
 const playerSet2 = stickSet('e-two');
 await sync({
@@ -361,6 +376,10 @@ delete recOld.tracks.find((t) => t.fileId === 'e-two')!.wrote;
 writeRecord(stick, recOld);
 const twoWave = waveformPath('e-two');
 renameSync(twoWave, `${twoWave}.away`);
+// Booth's pick on a row Booth can't build: nothing to write, so the track stays as it is
+const bytesCant = filesOf('e-two');
+const cb = await syncStick(edb, stick, sel, { ...opts, choose: async () => ({ 'e-two': 'booth' }) });
+assert(cb.ok && cb.fromPlayers.held.some((h) => h.trackId === tid.two) && same(filesOf('e-two'), bytesCant), "can't build, Booth's pick: held, the stick's files untouched");
 const seen4: Row[][] = [];
 let threw4: unknown = null;
 try {
@@ -371,6 +390,7 @@ try {
 renameSync(`${twoWave}.away`, twoWave);
 assert(seen4[0]?.[0]?.reason === 'unknown' && seen4[0][0].booth === null, `can't build: the row has no Booth version (${JSON.stringify(seen4[0]?.map((r) => [r.reason, !!r.booth]))})`);
 assert(!threw4 && libSet('e-two') === playerSet3, `can't build: the player's pick saves the stick's cues (${threw4})`);
+assert(same(filesOf('e-two'), bytesCant), "can't build, player's pick: the stick keeps its files (Booth can't write them)");
 await sync();
 
 // leaving the selection (Review Focus 5)

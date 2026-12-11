@@ -37,7 +37,8 @@
   }
   const sameGrid = (a: ChoiceVersion, b: ChoiceVersion) => JSON.stringify(a.grid) === JSON.stringify(b.grid);
 
-  const all = (p: Pick) => (picks = Object.fromEntries(rows.map((r) => [r.fileId, p])));
+  // A row Booth can't build has no Booth's to pick: writing nothing would leave the stick without its cues.
+  const all = (p: Pick) => (picks = { ...picks, ...Object.fromEntries(rows.filter((r) => p === 'player' || r.booth).map((r) => [r.fileId, p])) });
 
   async function go() {
     if (!complete || sending) return;
@@ -56,7 +57,7 @@
 </script>
 
 {#snippet column(row: ChoiceRow, side: Pick, v: ChoiceVersion | null, other: ChoiceVersion | null)}
-  <button type="button" role="radio" aria-checked={picks[row.fileId] === side} class="col" class:on={picks[row.fileId] === side} onclick={() => (picks[row.fileId] = side)} disabled={sending}>
+  <button type="button" role="radio" aria-checked={picks[row.fileId] === side} class="col" class:on={picks[row.fileId] === side} onclick={() => (picks[row.fileId] = side)} disabled={sending || !v}>
     <span class="col-head">{side === 'booth' ? 'Booth’s' : 'Player’s'}</span>
     {#if v}
       {@const others = new Set(other ? other.cues.map(cueKey) : [])}
