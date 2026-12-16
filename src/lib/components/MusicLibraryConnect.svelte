@@ -33,23 +33,26 @@
   const fmt = new Intl.NumberFormat();
 </script>
 
+{#snippet whatComesIn()}<p>Every track in your library comes in. Playlists are extra: you can pick those next.</p>{/snippet}
+{#snippet whyMacosAsks()}<p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Allow it.</p>{/snippet}
+
 <div class="connect">
   {#if phase.kind === 'done'}
     <div role="status">
       {#if phase.failed}
         <p>
-          Connected, but the first import hit a problem. booth tries again on its next sync,
+          Connected, but the first import hit a problem. Booth tries again on its next sync,
           and the Local source shows what went wrong.
         </p>
       {:else}
         <p class="good">Imported {fmt.format(phase.trackCount)} tracks from iTunes.</p>
         {#if phase.live}
-          <p class="note">booth reads your library straight from the Music app, so tracks you add there show up here on their own.</p>
+          <p class="note">Booth reads your library straight from the Music app, so tracks you add there show up here on their own.</p>
         {/if}
       {/if}
       {#if !phase.live && isStale(phase.modifiedAt)}
         <p class="note">
-          Music last updated this file on {new Date(phase.modifiedAt).toLocaleDateString()}. If you've
+          Music last updated this file on {new Date(phase.modifiedAt).toLocaleDateString()}. If you’ve
           changed your library since, check that sharing is still on (Music → Settings → Advanced).
         </p>
       {/if}
@@ -61,40 +64,40 @@
       <div class="problem" role="alert">
         {#if phase.problem === 'missing'}
           <p>
-            booth couldn't find the library file. In Music, choose <em>Music → Settings…</em>, open
+            Booth couldn’t find the library file. In Music, choose <em>Music → Settings…</em>, open
             <em>Advanced</em>, and turn on <em>Share iTunes Library XML with other applications</em>.
             Music writes the file a few seconds later.
           </p>
         {:else if phase.problem === 'no_permission'}
           <p>
-            macOS is keeping booth out of your Music folder. Open <em>System Settings → Privacy &amp; Security
-            → Files and Folders</em>, turn on <em>Music Folder</em> under booth, then try again.
+            macOS is keeping Booth out of your Music folder. Open <em>System Settings → Privacy &amp; Security
+            → Files and Folders</em>, turn on <em>Music Folder</em> under Booth, then try again.
           </p>
         {:else if phase.problem === 'unreadable'}
-          <p>booth couldn't read your library from the Music app. {phase.message ?? ''}</p>
+          <p>Booth couldn’t read your library from the Music app. {phase.message ?? ''}</p>
           <p>You can choose an exported copy instead: in Music, <em>File → Library → Export Library…</em></p>
         {:else if phase.problem === 'another_library'}
           <p>{phase.message}</p>
         {:else if phase.problem === 'not_a_library'}
           <p>
-            {phase.path ?? 'That file'} isn't an iTunes library export. The one booth needs is
+            {phase.path ?? 'That file'} isn’t an iTunes library export. The one Booth needs is
             <em>Library.xml</em>, in the Music folder inside your Music folder.
           </p>
         {:else}
-          <p>Something went wrong talking to booth. Try again.</p>
+          <p>Something went wrong talking to Booth. Try again.</p>
         {/if}
       </div>
     {:else if musicLibrary.liveAvailable}
+      {@render whatComesIn()}
       <p>
-        booth reads your library straight from the Music app, so your tracks show up here, play in
-        booth, and new ones arrive on their own. The Music app doesn't need to be open. macOS may ask
-        to let booth use your music library or Music folder. Allow it.
+        Booth reads your library straight from the Music app, so new tracks arrive on their own. The
+        Music app doesn’t need to be open.
       </p>
+      {@render whyMacosAsks()}
     {:else}
-      <p>
-        booth reads the library file Music shares, so your tracks show up here and play in booth.
-        macOS may ask to let booth into your Music folder. Allow it.
-      </p>
+      {@render whatComesIn()}
+      <p>Booth reads the library file Music shares, so your tracks show up here and play in Booth.</p>
+      {@render whyMacosAsks()}
     {/if}
 
     {#if phase.kind === 'checking' && musicLibrary.liveAvailable}

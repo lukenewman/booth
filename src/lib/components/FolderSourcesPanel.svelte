@@ -9,7 +9,12 @@
   interface Folder { id: string; path: string; files: number | null; online: boolean | null }
   interface Impact { tracks: number; starred: number; withNotes: number; inPlaylists: number }
 
-  let { onChanged }: { onChanged?: () => void } = $props();
+  let { onChanged, onAdded }: {
+    /** Folders changed and Booth has had a few seconds to read them. */
+    onChanged?: () => void;
+    /** A folder was accepted, before anything in it is read. */
+    onAdded?: () => void;
+  } = $props();
 
   let folders = $state<Folder[]>([]);
   let path = $state('');
@@ -40,6 +45,7 @@
       if (!res.ok) { problem = body.error ?? 'Something went wrong.'; return; }
       path = '';
       typing = false;
+      onAdded?.();
       await load();
       setTimeout(async () => { await load(); onChanged?.(); }, 5000);
     } finally {
@@ -91,6 +97,7 @@
   {#if !folders.length}
     <p>Point Booth at a folder of music, like a downloads folder or a drive. It reads the files where they are and never changes them.</p>
   {/if}
+  <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Allow it.</p>
   {#if typing}
     <form onsubmit={(e) => { e.preventDefault(); if (path.trim()) void add(); }}>
       <label class="visually-hidden" for="folder-path">Folder path</label>

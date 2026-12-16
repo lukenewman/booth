@@ -68,8 +68,8 @@
 <section class="discogs-connect">
   <h2 class="title">Connect your Discogs collection</h2>
   <p class="lede">
-    Booth adds records to your Discogs collection and keeps your library in step with it.
-    It needs a personal access token from your Discogs account: three steps, about a minute.
+    Your Discogs collection is what you’ll browse in Booth, and records you add in Booth are added to it
+    on Discogs. Connecting takes a personal access token from your Discogs account: three steps, about a minute.
   </p>
 
   {#if reason === 'invalid_token' && !connected}

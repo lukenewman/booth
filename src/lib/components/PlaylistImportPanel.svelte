@@ -65,6 +65,10 @@
     for (const p of playlistsUnder(id)) next[p.sourceId] = on;
     picked = next;
   }
+  /** Every playlist, smart ones and ones imported before included, or none. */
+  function tickAll(on: boolean) {
+    picked = on ? Object.fromEntries((items ?? []).filter((i) => i.kind !== 'folder').map((i) => [i.sourceId, true])) : {};
+  }
   const chosen = $derived(Object.entries(picked).filter(([, on]) => on).map(([id]) => id));
   const day = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -106,6 +110,11 @@
   {:else if items}
     {#if offering}<p><strong>Bring your playlists too?</strong></p>{/if}
     <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more here later.{/if}</p>
+    {#if source === 'music'}<p class="muted">Your tracks are already coming in. This only adds the playlists.</p>{/if}
+    <div class="actions">
+      <button class="link" disabled={busy} onclick={() => tickAll(true)}>Select all</button>
+      <button class="link" disabled={busy} onclick={() => tickAll(false)}>Deselect all</button>
+    </div>
     <div class="tree">
       {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
     </div>
