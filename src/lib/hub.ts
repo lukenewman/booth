@@ -114,26 +114,7 @@ export function filesSteps(f: FilesState, hasBackup: boolean, hasPlayer: boolean
   });
 }
 
-export type HubCardKey = 'sources' | 'attention' | 'backups' | 'cloud' | 'analysis' | 'storage';
-
-/**
- * First run (BOO-245): cards that can't show anything useful yet are locked,
- * with the one line that says what opens them; null is open. Sources is always
- * open, and so is Booth Cloud, whose card is where a new Mac restores from.
- * The rest open after the first sync brings anything in. Storage is always open:
- * where Booth keeps its copies can be looked at, and chosen, from day one.
- */
-export function hubLocks(s: Pick<HubSummary, 'hasLibrary'>): Record<HubCardKey, string | null> {
-  const sync = s.hasLibrary ? null : 'After your first sync';
-  return {
-    sources: null,
-    cloud: null,
-    attention: sync,
-    analysis: sync,
-    backups: sync,
-    storage: null,
-  };
-}
+export type HubCardKey = 'sources' | 'backups' | 'cloud' | 'storage';
 
 /** Moving over is finished: every release managed and handed over (when there's a player to hand over to) and no originals waiting to be cleared. The Storage card then drops its steps. */
 export const filesHidden = (f: FilesState, hasPlayer: boolean): boolean =>

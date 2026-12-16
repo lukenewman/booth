@@ -1,19 +1,16 @@
 <script lang="ts">
   /**
    * One hub card: coloured title with its icon, an optional badge and gear, the quiet "why" callout, then its rows.
-   * On a first run it may be locked (dimmed, at its full size, saying what opens it) (BOO-245).
    */
   import type { Snippet } from 'svelte';
   import { hub } from '$lib/stores/hub.svelte';
-  import { hubLocks, type HubCardKey } from '$lib/hub';
+  import type { HubCardKey } from '$lib/hub';
 
   export type CardTone = HubCardKey;
   const ICONS: Record<CardTone, string[]> = {
     sources: ['M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z', 'M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6', 'M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'],
-    attention: ['M12 3 2 20h20L12 3z', 'M12 10v4', 'M12 17h.01'],
     backups: ['M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z', 'm9 12 2 2 4-4'],
     cloud: ['M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5H7z'],
-    analysis: ['M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0'],
     storage: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'],
   };
 
@@ -38,23 +35,17 @@
 
   // Closed for good in this browser (BOO-233); the ⓘ by the title brings it back.
   const showWhy = $derived(hub.showAllWhy || !hub.whyClosed[tone]);
-
-  // Decided once the summary is in, so a set-up library never flashes locked.
-  const lock = $derived(hub.summary ? hubLocks(hub.summary)[tone] : null);
 </script>
 
-<section class="card {tone}" class:locked={!!lock} aria-labelledby="hub-{tone}" inert={!!lock}>
+<section class="card {tone}" aria-labelledby="hub-{tone}">
   <header>
     <span class="icon" aria-hidden="true">
       <svg viewBox="0 0 24 24">{#each ICONS[tone] as d (d)}<path {d} />{/each}</svg>
     </span>
     <h2 id="hub-{tone}">{title}</h2>
-    {#if badge && !lock}<span class="badge" aria-label={badge === '!' ? 'Needs you' : `${badge} to look at`}>{badge}</span>{/if}
-    {#if lock}
-      <span class="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>{lock}</span>
-    {/if}
-    {#if !showWhy && !lock}<button class="info" aria-label="Why {title}?" title="Why {title}?" onclick={() => hub.setWhyClosed(tone, false)}>i</button>{/if}
-    {#if onGear && !lock}<button class="gear" aria-label={gearLabel ?? `${title} settings`} onclick={onGear}>⚙</button>{/if}
+    {#if badge}<span class="badge" aria-label={badge === '!' ? 'Needs you' : `${badge} to look at`}>{badge}</span>{/if}
+    {#if !showWhy}<button class="info" aria-label="Why {title}?" title="Why {title}?" onclick={() => hub.setWhyClosed(tone, false)}>i</button>{/if}
+    {#if onGear}<button class="gear" aria-label={gearLabel ?? `${title} settings`} onclick={onGear}>⚙</button>{/if}
   </header>
   {#if showWhy}
     <p class="why">{why}<button class="close" aria-label="Close" title="Close" onclick={() => hub.setWhyClosed(tone, true)}>×</button></p>
@@ -72,22 +63,9 @@
     padding: 16px 18px;
     min-width: 0;
   }
-  .card.locked > :global(:not(header)), .card.locked header > :not(.lock) { opacity: 0.4; }
-  .lock {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-muted);
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  .lock svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .sources { --tone: #6f9fd8; }
-  .attention { --tone: #d69a2c; }
   .backups { --tone: #6fbf73; }
   .cloud { --tone: #e08fa3; }
-  .analysis { --tone: #4fb3a9; }
   .storage { --tone: #a58cf0; }
   header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
   .icon {

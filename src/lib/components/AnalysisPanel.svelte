@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * Booth's own analysis of the library (tempo, beat grids, waveforms): how far
-   * it has got, and fast mode. Opens from the Analysis card in Your library.
+   * it has got, and fast mode. Opens from the Analysis icon's popover in the title bar.
    */
   import { onMount } from 'svelte';
   import { analysisDurationLabel } from '$lib/hub';

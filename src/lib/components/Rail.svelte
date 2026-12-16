@@ -7,7 +7,7 @@
   import { onMount } from 'svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
-  import { attentionTotal, backupNeedsYou } from '$lib/hub';
+  import { backupNeedsYou } from '$lib/hub';
 
   onMount(() => {
     sticks.start();
@@ -16,8 +16,7 @@
     void backup.load();
   });
 
-  // Small badges on Settings, only when something needs the user.
-  const hubAttention = $derived(hub.summary ? attentionTotal(hub.summary.attention) : 0);
+  // A small mark on Settings, only when backups need the user.
   const hubBackupFlag = $derived(
     !!backup.status && !!hub.summary &&
       backupNeedsYou({ destinations: backup.status.destinations.length, daysSince: backup.status.daysSince, lastBackupAt: backup.status.lastBackupAt }, hub.summary.files.managed),
@@ -96,8 +95,6 @@
   );
 
   function isActive(section: string, item: string): boolean {
-    // The attention list opens from the Settings page, so Settings stays current while it's open.
-    if (section === 'hub' && item === 'library' && nav.section === 'library' && nav.item === 'attention') return true;
     return nav.section === section && nav.item === item;
   }
 
@@ -253,14 +250,7 @@
 {/snippet}
 
 <aside class="rail">
-  <div class="section">
-    <button class="item" class:active={isActive('hub', 'library')} onclick={() => onSelect?.({ section: 'hub', item: 'library' })}>
-      <span>Settings</span>
-      {#if hubAttention > 0}<span class="count attention" title="Needs attention">{hubAttention.toLocaleString()}</span>{/if}
-      {#if hubBackupFlag}<span class="flag" class:alone={hubAttention === 0} title="Backups need you">!</span>{/if}
-    </button>
-  </div>
-
+  <div class="scroll">
   <div class="section">
     <div class="label">Browse</div>
     <button
@@ -383,7 +373,15 @@
       {/each}
     </div>
   {/if}
+  </div>
 
+  <!-- Last in the rail and always in view, however long the playlists get. -->
+  <div class="pinned">
+    <button class="item" class:active={isActive('hub', 'library')} onclick={() => onSelect?.({ section: 'hub', item: 'library' })}>
+      <span>Settings</span>
+      {#if hubBackupFlag}<span class="flag" title="Backups need you">!</span>{/if}
+    </button>
+  </div>
 </aside>
 
 <style>
@@ -404,11 +402,14 @@
   .link { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
   .rail {
     border-right: 1px solid var(--border);
-    padding: 14px 0;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     background: var(--bg);
     height: 100%;
+    min-height: 0;
   }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; padding-top: 14px; }
+  .pinned { flex: none; padding: 8px 0; border-top: 1px solid var(--border); }
   .section { margin-bottom: 18px; }
   .label {
     font-size: 10px;
@@ -444,9 +445,7 @@
     margin-left: auto;
     font-variant-numeric: tabular-nums;
   }
-  .item .count.attention { color: var(--accent); }
-  .item .flag { color: var(--warn, #d69a2c); font-weight: 700; font-size: 12px; }
-  .item .flag.alone { margin-left: auto; }
+  .item .flag { margin-left: auto; color: var(--warn, #d69a2c); font-weight: 700; font-size: 12px; }
 
   .item.drop-target {
     background: var(--accent-bg);

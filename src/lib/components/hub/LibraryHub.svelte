@@ -1,14 +1,13 @@
 <script lang="ts">
   /**
-   * Your library: where someone stands with Booth, in five cards (six with
-   * Booth Cloud). Each card says why it exists; sources, analysis and
-   * storage open their panels in a modal.
+   * Settings: where the music comes from, what backs it up and where Booth
+   * keeps its copies, in three cards (four with Booth Cloud). Each card says
+   * why it exists; sources and storage open their panels in a modal. Analysis
+   * and Needs attention live in the title bar (BOO-318).
    */
   import { onMount } from 'svelte';
   import SourcesCard from './SourcesCard.svelte';
-  import AttentionCard from './AttentionCard.svelte';
   import BackupsCard from './BackupsCard.svelte';
-  import AnalysisCard from './AnalysisCard.svelte';
   import StorageCard from './StorageCard.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
@@ -21,7 +20,7 @@
   });
 
   // A source is connected but its first sync runs in the background (a big folder): look again until it brings
-  // something in, so the cards it unlocks open on their own (BOO-245).
+  // something in, so Storage's numbers and steps appear on their own (BOO-245).
   const waitingForFirstSync = $derived(!!hub.summary && hub.summary.sources.anyConnected && !hub.summary.hasLibrary);
   $effect(() => {
     if (!waitingForFirstSync) return;
@@ -43,12 +42,10 @@
   <div class="grid">
     <div class="col">
       <SourcesCard />
-      <BackupsCard />
-      {#if cloudCard}{#await cloudCard then m}<m.default />{/await}{/if}
     </div>
     <div class="col">
-      <AttentionCard />
-      <AnalysisCard />
+      <BackupsCard />
+      {#if cloudCard}{#await cloudCard then m}<m.default />{/await}{/if}
       <StorageCard />
     </div>
   </div>

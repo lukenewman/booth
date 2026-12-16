@@ -2,8 +2,7 @@
   /**
    * The backup nudge above the library: no backup yet, the last one over a
    * week old, or releases that aren't in it. Dismissed for a day at a time.
-   * Held until a sync has brought something in, the same point Your library
-   * unlocks its Backups card (BOO-247).
+   * Held until a sync has brought something in (BOO-247).
    */
   import { onMount } from 'svelte';
   import { backup } from '$lib/stores/backup.svelte';
