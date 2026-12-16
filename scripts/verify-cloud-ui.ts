@@ -19,7 +19,7 @@
  *      a release's YouTube video embeds without a violation;
  *  (i) live updates keep the phone's place: its own edits come back without a
  *      list reload, a change from elsewhere reloads the rows already loaded
- *      (past the first page) in place, and the Add tab's search survives one;
+ *      (past the first page) in place, and open Discogs results survive one;
  *      a reload that errs leaves the list alone, a change that lands while a
  *      scroll page is loading reloads once that page is in, and a steady stream
  *      of changes still reloads within about 2 s; only one reload runs at a time,
@@ -521,12 +521,16 @@ assert(macEdit.status === 200, `the Mac's edit: ${macEdit.status}`);
 await waitFor(hasText('note from the mac'), "the Mac's note on the open release, over the event stream");
 assert(await js<boolean>(`window.__noReload === 1`), 'no page reload for the live update');
 
-// ---- (i, continued) The Add tab's search survives a change ------------------------------------
-await js(`[...document.querySelectorAll('.tabbar button.tab')].find((b) => b.querySelector('.label')?.textContent === 'Add').click()`);
-await waitFor(`document.querySelector('input.search[placeholder^="Search Discogs"]')`, 'the Add tab');
+// ---- (i, continued) Open Discogs results survive a change --------------------------------------
+await js(`[...document.querySelectorAll('.tabbar button.tab')].find((b) => b.querySelector('.label')?.textContent === 'Search').click()`);
+await waitFor(`document.querySelector('.mtoolbar input.search')`, 'the Search tab');
 await js(`(() => { const i = document.querySelector('input.search'); i.value = 'kerri chandler'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 const searches = () => requests.filter((r) => r.startsWith('GET /api/discogs/search'));
+await waitFor(`document.querySelector('button.discogs-search')`, 'the Search Discogs row');
+assert(searches().length === 0, 'typing alone never searches Discogs');
+await tap('button.discogs-search');
 await until(() => searches().length > 0, 'the Discogs search');
+await waitFor(`document.querySelector('.discogs-block .heading')`, 'the Discogs results');
 await Bun.sleep(300);
 const searchesBefore = searches().length;
 const libBefore = requests.length;
@@ -536,8 +540,9 @@ assert(macNote.status === 200, `the Mac's edit: ${macNote.status}`);
 await until(() => requests.slice(libBefore).some((r) => r.startsWith('GET /api/cloud/v1/status')), 'the status refresh after the change');
 await Bun.sleep(800);
 assert(searches().length === searchesBefore, `no search re-run on a change: ${searches().join(', ')}`);
-assert(listReqs().length === listBefore, `no list reload behind the Add tab: ${listReqs().slice(listBefore).join(', ')}`);
+assert(listReqs().length === listBefore, `no list reload behind the open Discogs results: ${listReqs().slice(listBefore).join(', ')}`);
 assert((await js<string>(`document.querySelector('input.search').value`)) === 'kerri chandler', 'the query is kept');
+assert(await js<boolean>(`!!document.querySelector('.discogs-block .heading')`), 'the Discogs results stay open');
 
 // ---- (j) Cookies gone: sign in with the passkey ------------------------------------------------
 await send('Network.clearBrowserCookies');
