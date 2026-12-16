@@ -1,0 +1,133 @@
+// A made-up Booth server for the first-run gallery and pretend run (dev only, BOO-205). It answers
+// what the first run's screens ask, with each source behaving as chosen, and nothing it's asked
+// reaches the real one. What a source is doing comes from the same rules the real server uses.
+import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
+
+export type Behaviour = 'works' | 'slow' | 'empty' | 'blocked' | 'fails';
+export interface FakeOptions {
+  itunes: Behaviour;
+  folder: Behaviour;
+  discogs: Behaviour;
+  /** Pins /api/first-run to this view, for a gallery state. */
+  view?: FirstRunView;
+  now?: () => number;
+}
+
+/** What each source brings in once it lands. */
+const BRINGS: Record<SourceChoice, { items: number; tracks: number; releases: number }> = {
+  itunes: { items: 12_400, tracks: 12_400, releases: 1_515 },
+  folder: { items: 840, tracks: 840, releases: 96 },
+  discogs: { items: 312, tracks: 2_870, releases: 312 },
+};
+const FAILS_WITH: Record<SourceChoice, string> = {
+  itunes: 'The library file couldn’t be read.',
+  folder: 'The disk stopped answering.',
+  discogs: 'Discogs didn’t answer (503).',
+};
+const seconds = (b: Behaviour) => (b === 'slow' ? 25 : 2);
+
+interface Source { id: string; kind: SourceChoice; name: string; syncedFrom: number }
+
+/** A stand-in for window.fetch. Never calls the real one: a path it doesn't know is logged and answered {}. */
+export function createFakeServer(o: FakeOptions): typeof fetch {
+  const now = o.now ?? Date.now;
+  const sources: Source[] = [];
+  const seen = new Set<NoteKey>();
+  let finished = false;
+
+  const landed = (s: Source) => now() - s.syncedFrom >= seconds(o[s.kind]) * 1000;
+  const bringsAnything = (s: Source) => landed(s) && (o[s.kind] === 'works' || o[s.kind] === 'slow');
+
+  function arriving(s: Source): ArrivingSource {
+    const error = o[s.kind] === 'fails' ? FAILS_WITH[s.kind] : null;
+    const items = bringsAnything(s) ? BRINGS[s.kind].items : 0;
+    const state = arrivalState({ syncing: !landed(s), lastRun: { error }, read: true, online: s.kind === 'folder' ? true : null, items });
+    return { id: s.id, kind: s.kind, name: s.name, state, items, problem: state === 'failed' ? error : null };
+  }
+
+  function view(): FirstRunView {
+    if (o.view) return o.view;
+    const total = (what: 'tracks' | 'releases') => sources.filter(bringsAnything).reduce((n, s) => n + BRINGS[s.kind][what], 0);
+    const v = { releases: total('releases'), tracks: total('tracks'), sources: sources.map(arriving) };
+    return { step: finished ? 'done' : sources.length ? 'coming-in' : 'question', ...v, canContinue: canContinue(v), notes: NOTE_KEYS.filter((k) => !seen.has(k)) };
+  }
+
+  const connect = (kind: SourceChoice, id: string, name: string) => {
+    const there = sources.find((s) => s.id === id);
+    if (there) there.syncedFrom = now();
+    else sources.push({ id, kind, name, syncedFrom: now() });
+  };
+  /** Starts the sources' syncs again, and answers once they're through, as the real endpoint does. */
+  async function sync(kinds: SourceChoice[]): Promise<Response> {
+    const which = sources.filter((s) => kinds.includes(s.kind));
+    for (const s of which) if (landed(s)) s.syncedFrom = now();
+    const longest = Math.max(0, ...which.map((s) => seconds(o[s.kind])));
+    await new Promise((r) => setTimeout(r, longest * 1000));
+    return which.some((s) => o[s.kind] === 'fails') ? json({ error: 'sync failed' }, 500) : json({});
+  }
+
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://booth.invalid');
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const body = readBody(init?.body);
+    switch (`${method} ${url.pathname}`) {
+      case 'GET /api/first-run':
+        return json(view());
+      case 'POST /api/first-run':
+        if (body.action === 'finish') {
+          if (!view().canContinue) return json({ error: 'not_ready' }, 409);
+          finished = true;
+        } else if (NOTE_KEYS.includes(body.dismiss as NoteKey)) seen.add(body.dismiss as NoteKey);
+        else return json({ error: 'unknown_request' }, 400);
+        return json(view());
+
+      case 'GET /api/setup/music':
+        return json(sources.some((s) => s.kind === 'itunes')
+          ? { status: 'connected', path: '~/.booth/music-library.xml', live: true, liveAvailable: true }
+          : { status: 'not_connected', nudgeDismissed: false, canChooseFile: true, liveAvailable: true });
+      case 'POST /api/setup/music':
+        if (o.itunes === 'blocked') return json({ problem: 'no_permission', path: '~/Music/Music/Library.xml' }, 400);
+        connect('itunes', 'itunes', 'iTunes');
+        return json({ path: '~/.booth/music-library.xml', trackCount: o.itunes === 'empty' ? 0 : BRINGS.itunes.items, modifiedAt: new Date(now()).toISOString(), live: true });
+      case 'POST /api/setup/music/choose':
+        return json({ path: '~/Music/Music/Library.xml' });
+
+      case 'GET /api/folders':
+        return json({ folders: sources.filter((s) => s.kind === 'folder').map((s) => ({ id: s.id, path: s.name, files: landed(s) ? arriving(s).items : null, online: landed(s) ? true : null })) });
+      case 'POST /api/pick-folder':
+        return json({ path: sources.some((s) => s.kind === 'folder') ? '/Volumes/Old USB/Music' : '~/Music/Downloads' });
+      case 'POST /api/folders': {
+        if (o.folder === 'blocked') return json({ error: 'That folder doesn’t exist, or Booth can’t read it.' }, 400);
+        const path = String(body.path ?? '');
+        connect('folder', `folder:${path}`, path);
+        return json({ id: `folder:${path}`, path });
+      }
+
+      case 'GET /api/setup/discogs':
+        return json(sources.some((s) => s.kind === 'discogs') ? { status: 'ok', username: 'example_dj' } : { status: 'no_token' });
+      case 'POST /api/setup/discogs':
+        if (o.discogs === 'blocked') return json({ error: 'unreachable' }, 502);
+        connect('discogs', 'discogs', 'Discogs');
+        return json({ username: 'example_dj' });
+
+      case 'POST /api/sources/local/sync':
+        return sync(['itunes', 'folder']);
+      case 'POST /api/sources/discogs/sync':
+        return sync(['discogs']);
+      case 'GET /api/cloud/status':
+        return json({ configured: false, detached: false });
+    }
+    console.info('[fake server] not sent:', method, url.pathname);
+    return json({});
+  }) as typeof fetch;
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function readBody(body: RequestInit['body']): Record<string, unknown> {
+  try {
+    return typeof body === 'string' ? (JSON.parse(body) ?? {}) : {};
+  } catch {
+    return {};
+  }
+}

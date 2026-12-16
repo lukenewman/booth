@@ -1,0 +1,67 @@
+<script lang="ts">
+  /**
+   * A new DJ's first launch (BOO-251): one question at a time in the whole window, with no rail and
+   * no status icons, until there's music to browse. The server works out the step, so quitting
+   * partway resumes where it left off.
+   */
+  import type { SourceChoice } from '$lib/firstRun';
+  import { firstRun } from '$lib/stores/firstRun.svelte';
+  import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
+  import ConnectStep from './ConnectStep.svelte';
+  import Question from './Question.svelte';
+
+  // Booth Cloud only in builds that have it (BOO-238); the literal folds, so release builds don't carry the restore screens.
+  const loadRestore = import.meta.env.VITE_BOOTH_CLOUD !== '1' && (import.meta.env.DEV || import.meta.env.VITE_BOOTH_CLOUD_FEATURE === '1') ? () => import('../RestoreFlow.svelte') : null;
+
+  let { offerRestore = true }: {
+    /** The gallery turns the restore link off, to show what a release build shows. */
+    offerRestore?: boolean;
+  } = $props();
+
+  // iTunes is in once its import starts, which can be minutes after the click, with another screen open by then.
+  $effect(() => {
+    if (musicLibrary.phase.kind === 'importing') void firstRun.connected('itunes');
+  });
+
+  /** The restore screens, and whether this Mac already entered a recovery code (so they skip asking). */
+  async function openRestore() {
+    const status = fetch('/api/cloud/status').then((r) => r.json()).catch(() => null);
+    const [flow, s] = await Promise.all([loadRestore!(), status]);
+    return { Flow: flow.default, connected: !!s?.detached };
+  }
+
+  const connected = (kind: SourceChoice) => void firstRun.connected(kind);
+</script>
+
+{#snippet restore()}
+  {#if loadRestore}
+    {#await openRestore() then r}<r.Flow connected={r.connected} />{:catch}<p class="problem">Couldn’t open this. Go back and try again.</p>{/await}
+  {/if}
+{/snippet}
+
+<main class="first-run">
+  {#if firstRun.screen}
+    {#key firstRun.screen}
+      <ConnectStep kind={firstRun.screen} onBack={() => (firstRun.screen = null)} onConnected={connected} {restore} />
+    {/key}
+  {:else if firstRun.view?.step === 'question'}
+    <Question onPick={(kind) => (firstRun.screen = kind)} onRestore={loadRestore && offerRestore ? () => (firstRun.screen = 'restore') : undefined} />
+  {:else if firstRun.view}
+    <h1>Your music is coming in</h1>
+  {/if}
+</main>
+
+<style>
+  .first-run {
+    height: calc(100dvh - var(--titlebar-h));
+    margin-top: var(--titlebar-h);
+    padding: 32px 24px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    /* Centered while it fits, scrolling from the top when it doesn't. */
+    justify-content: safe center;
+  }
+  h1 { font-size: 26px; font-weight: 600; margin: 0; }
+</style>

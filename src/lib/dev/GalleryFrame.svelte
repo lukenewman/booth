@@ -80,9 +80,9 @@
     return Math.ceil(Math.max(root.scrollHeight, ...popovers));
   }
 
-  /** In note mode a click on wording asks the gallery for a note on it, and does nothing else. */
+  /** In note mode a click on wording asks the gallery for a note on it, and does nothing else. The presses drive() makes still work. */
   function onClick(e: MouseEvent) {
-    if (!noteMode) return;
+    if (!noteMode || !e.isTrusted) return;
     e.preventDefault();
     e.stopPropagation();
     const at = document.caretRangeFromPoint(e.clientX, e.clientY)?.startContainer;
