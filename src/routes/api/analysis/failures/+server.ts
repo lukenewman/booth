@@ -4,11 +4,8 @@ import { getDb } from '$lib/server/db';
 import { analysisFailures, retryFailures, RETRYABLE, type FailureReason } from '$lib/server/analysis/failures';
 import { kickAnalysisQueue } from '$lib/server/analysis/queue';
 
-/** GET → files whose analysis failed, grouped by reason, with their tracks; ?summary=1 → counts only (the hub card polls it). */
-export const GET: RequestHandler = ({ url }) => {
-  const groups = analysisFailures(getDb());
-  return json({ groups: url.searchParams.has('summary') ? groups.map(({ reason, count }) => ({ reason, count })) : groups });
-};
+/** GET → files whose analysis failed, grouped by reason, with their tracks. */
+export const GET: RequestHandler = () => json({ groups: analysisFailures(getDb()) });
 
 /** POST { retry: reason } → tries that reason's files again (only reasons a retry can fix). */
 export const POST: RequestHandler = async ({ request }) => {

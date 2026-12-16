@@ -3,7 +3,7 @@
 // draw it without a real library behind them.
 import type { HubSummary } from '$lib/hub';
 import type { AnalysisStatus } from '$lib/statusIcons';
-import type { FailureReason } from '$lib/analysisFailures';
+import type { FailureGroup, FailureReason } from '$lib/analysisFailures';
 import type { StatusPopover } from '$lib/stores/statusBar.svelte';
 import type { BackupStatus, DestinationStatus } from '$lib/stores/backup.svelte';
 
@@ -21,7 +21,9 @@ export interface HubState {
   /** The status icon whose popover is open. */
   open?: StatusPopover;
   /** Why files failed, for a state whose analysis has failures. */
-  failures?: { reason: FailureReason; count: number }[];
+  failures?: FailureGroup[];
+  /** The reason whose tracks are showing. */
+  openFailure?: FailureReason;
   /** An earlier look at this run's progress, so the page can work out the time left. */
   earlier?: { done: number; minutesAgo: number };
 }
@@ -73,7 +75,14 @@ function backup(dests: DestinationStatus[]): BackupStatus {
 }
 
 function analysis(a: Partial<AnalysisStatus>): AnalysisStatus {
-  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, scope: 'requested', gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, failed: 0, ffmpeg: true, ...a };
+  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, failed: 0, ffmpeg: true, ...a };
+}
+
+/** A reason's failed files, with up to a screenful of made-up tracks. */
+function failure(reason: FailureReason, count: number, error = ''): FailureGroup {
+  const artists = ['Example Artist', 'Another Artist', 'Third Example'];
+  const tracks = Array.from({ length: Math.min(count, 24) }, (_, i) => ({ trackId: `${reason}-${i}`, title: `Example Track ${i + 1}`, artist: artists[i % 3], path: `/Music/Example ${i + 1}.mp3`, error }));
+  return { reason, count, tracks };
 }
 
 const dropPath = '~/Music/Booth/Add to Library';
@@ -103,6 +112,7 @@ const settled: Pick<HubState, 'summary' | 'backup' | 'analysis'> = {
   backup: backup([dest('/Volumes/Backup Drive', { days: 0 })]),
   analysis: analysis({ library: 12400, analysed: 12400 }),
 };
+const FAILED = [failure('protected', 120), failure('no-access', 18), failure('unsupported', 6), failure('damaged', 41), failure('too-big', 2)];
 const analysisState = (id: string, title: string, shows: string, a: Partial<AnalysisStatus> | null, more: Partial<HubState> = {}): HubState =>
   ({ id, title: `Analysis: ${title}`, shows, ...settled, analysis: a && analysis({ library: 12400, ...a }), open: 'analysis', ...more });
 const attentionState = (id: string, title: string, shows: string, attention: HubSummary['attention'] | null): HubState =>
@@ -284,17 +294,20 @@ export const HUB_STATES: HubState[] = [
   analysisState('analysis-loading', 'loading', 'The popover opened before its data arrives.', null),
   analysisState('analysis-empty', 'nothing to analyze', 'No files in the library yet. The icon carries the word “Analyze”.', { library: 0 }),
   analysisState('analysis-never', 'never analyzed', 'Files, but none analyzed. The icon carries the word “Analyze”.', {}),
-  analysisState('analysis-running', 'running', 'Just started: no time left yet, and “Analyze faster” is offered.', { analysed: 4210, total: 12400, done: 4210, running: 1, scope: 'library' }),
+  analysisState('analysis-running', 'running', 'Just started: no time left yet, and “Analyze faster” says how long it would take.', { analysed: 4210, total: 12400, done: 4210, running: 1, scope: 'library' }),
+  analysisState('analysis-battery', 'running, on battery', '“Analyze faster” is on but the battery holds it back, with the switch that allows it.', { analysed: 4330, total: 8190, done: 120, running: 1, scope: 'library', mode: 'fast', fastWorkers: 1, onBattery: true }, { earlier: { done: 45, minutesAgo: 10 } }),
+  analysisState('analysis-small-mac', 'a Mac that can’t go faster', 'Too little memory for more than one file at a time, so “Analyze faster” can’t be turned on.', { analysed: 340, fastWorkers: 1 }),
   analysisState('analysis-running-eta', 'running, with time left', 'Going long enough to say how long is left, with “Analyze faster” on.', { analysed: 8000, total: 12400, done: 8000, running: 6, scope: 'library', mode: 'fast' }, { earlier: { done: 7500, minutesAgo: 10 } }),
   analysisState('analysis-running-one-minute', 'running, a minute left', 'The last few of a small run, to check singular wording.', { analysed: 4250, total: 50, done: 48, running: 1 }, { earlier: { done: 28, minutesAgo: 5 } }),
   analysisState('analysis-part-way', 'idle part-way', 'Some files analyzed because they were asked for or headed to a stick.', { analysed: 340 }),
-  analysisState('analysis-between-syncs', 'whole library, waiting', 'The whole library was asked for and analysis is idle with files left.', { analysed: 5000, scope: 'library' }),
-  analysisState('analysis-setting-up', 'whole library, setting up', 'The whole library was asked for while beat-grid analysis is still downloading.', { scope: 'library', model: 'downloading' }),
+  analysisState('analysis-between-syncs', 'automatic, stopped with files left', 'Automatic is on but nothing is running with files left: Booth can’t open the rest.', { analysed: 5000, scope: 'library' }),
+  analysisState('analysis-setting-up', 'getting ready', 'Automatic is on while what beat grids need is still downloading.', { scope: 'library', model: 'downloading', modelProgress: { bytes: 32e6, total: 79e6 } }),
   analysisState('analysis-finished', 'finished', 'Every file analyzed. The icon is dim.', { analysed: 12400 }),
   analysisState('analysis-failed', 'some files failed', 'Finished, with failures for more than three reasons. The icon carries a mark.', { analysed: 12213, failed: 187 }, {
-    failures: [{ reason: 'protected', count: 120 }, { reason: 'damaged', count: 41 }, { reason: 'no-access', count: 18 }, { reason: 'unsupported', count: 6 }, { reason: 'too-big', count: 2 }],
+    failures: FAILED,
   }),
-  analysisState('analysis-running-failed', 'running, one file failed', 'The percent and the mark together, and singular wording.', { analysed: 6200, total: 10000, done: 6201, running: 1, failed: 1, scope: 'library' }, { failures: [{ reason: 'other', count: 1 }] }),
+  analysisState('analysis-failed-open', 'some files failed, one reason open', 'What opening a reason shows: why, “Try again” and its tracks. Hovering a track shows its path.', { analysed: 12213, failed: 187, scope: 'library' }, { failures: FAILED, openFailure: 'no-access' }),
+  analysisState('analysis-running-failed', 'running, one file failed', 'The percent and the mark together, and singular wording.', { analysed: 6200, total: 10000, done: 6201, running: 1, failed: 1, scope: 'library' }, { failures: [failure('other', 1, 'ffmpeg exited with code 1')], openFailure: 'other' }),
   analysisState('analysis-no-ffmpeg', 'ffmpeg missing', 'Analysis can’t run at all. The icon carries a mark.', { analysed: 340, ffmpeg: false }),
   analysisState('analysis-no-grids', 'a Mac that can’t do beat grids', 'An Intel Mac: waveforms and BPM only. No mark on the icon, since analysis still runs.', { analysed: 5000, gridsSupported: false, model: 'unavailable' }),
   analysisState('analysis-grid-model-failed', 'beat grids couldn’t be set up', 'An Apple silicon Mac where the beat-grid model didn’t download: analysis runs without grids for now.', { analysed: 5000, total: 7400, done: 0, running: 1, scope: 'library', model: 'unavailable', modelError: 'download failed' }),

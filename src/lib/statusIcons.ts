@@ -7,10 +7,14 @@ export interface AnalysisStatus {
   done: number;
   running: number;
   mode: 'normal' | 'fast';
+  /** How many files at once faster would do right now: 1 on battery unless allowed. */
   fastWorkers: number;
   scope: 'requested' | 'library';
+  onBattery: boolean;
+  batteryOverride: boolean;
   gridsSupported: boolean;
   model: 'ready' | 'downloading' | 'unavailable';
+  modelProgress?: { bytes: number; total: number };
   modelError?: string | null;
   analysed: number;
   library: number;

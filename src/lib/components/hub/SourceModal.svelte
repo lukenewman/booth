@@ -2,7 +2,7 @@
   /**
    * The library hub's modals: each source's Settings (the panel that lived
    * under Sources → Local, unchanged) and History (its sync runs), plus the
-   * analysis and takeover panels. Backups and Booth Cloud live in their cards. Mounted once in the shell.
+   * takeover panel. Backups and Booth Cloud live in their cards. Mounted once in the shell.
    */
   import Modal from '../Modal.svelte';
   import SyncRunList from '../SyncRunList.svelte';
@@ -14,7 +14,6 @@
   import BandcampPanel from '../BandcampPanel.svelte';
   import FolderSourcesPanel from '../FolderSourcesPanel.svelte';
   import DropFolderPanel from '../DropFolderPanel.svelte';
-  import AnalysisPanel from '../AnalysisPanel.svelte';
   import TakeoverPanel from '../TakeoverPanel.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
@@ -26,7 +25,6 @@
     bandcamp: 'Bandcamp',
     folders: 'Folders',
     drop: 'Add to Library',
-    analysis: 'Analysis',
     takeover: 'Storage',
   };
   const WITH_HISTORY: HubSourceKey[] = ['apple-music', 'rekordbox', 'discogs', 'bandcamp', 'folders'];
@@ -88,8 +86,6 @@
         <FolderSourcesPanel onChanged={bump} />
       {:else if key === 'drop'}
         <DropFolderPanel />
-      {:else if key === 'analysis'}
-        <AnalysisPanel />
       {:else if key === 'takeover'}
         <TakeoverPanel />
       {/if}

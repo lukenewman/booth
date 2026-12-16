@@ -1,110 +1,132 @@
 <script lang="ts">
-  /** The Analysis icon's popover: progress and time left, what failed and why, and the two switches. */
+  /**
+   * The Analysis icon's popover, and everything there is to set about analysis: where it stands,
+   * whether it works through the library by itself, how fast, and what failed and why. Failures
+   * come last, so opening a long list never moves the switches.
+   */
+  import { untrack } from 'svelte';
   import HubRow from '../hub/HubRow.svelte';
   import HubToggle from '../hub/HubToggle.svelte';
-  import { analysisDurationLabel } from '$lib/hub';
-  import { FAILURE_TEXT } from '$lib/analysisFailures';
+  import { analysisView } from '$lib/analysisView';
+  import { FAILURE_TEXT, RETRYABLE, type FailureReason } from '$lib/analysisFailures';
   import { analysis } from '$lib/stores/analysis.svelte';
 
-  let { openSettings }: {
-    /** The modal with the full failure list and the battery option. */
-    openSettings: () => void;
-  } = $props();
-
   const status = $derived(analysis.status);
-  const going = $derived(analysis.going);
-  const eta = $derived(analysis.eta);
-  const reasons = $derived(analysis.reasons);
-  // Files still to analyze: failed ones are left out, the failures row covers them (BOO-265).
-  const notYet = $derived(status ? Math.max(0, status.library - status.analysed - status.failed) : 0);
+  const view = $derived(status && analysisView(status, analysis.eta));
+  const failed = $derived(status?.failed ?? 0);
   const n = (x: number) => x.toLocaleString();
-  // Why a whole-library run is idle with files left (BOO-248): it used to say "carries on after the next sync" whatever the reason.
-  const idleWhy = $derived.by(() => {
-    if (!status || !status.ffmpeg) return undefined; // The row below says so.
-    if (status.model === 'downloading') return 'Starts once beat-grid analysis is set up';
-    return 'Carries on after the next sync';
+
+  // The tracks behind the count, read again when it changes.
+  $effect(() => {
+    if (failed > 0) untrack(() => void analysis.loadFailures());
   });
+
+  // Reasons whose stored error says more than the explanation does.
+  const SAYS_MORE: FailureReason[] = ['other', 'damaged', 'unsupported'];
 </script>
 
-<header>
-  <h2>Analysis</h2>
-  <button class="gear" aria-label="Analysis settings" title="Analysis settings" onclick={openSettings}>⚙</button>
-</header>
-{#if !status}
-  <p class="muted">Loading…</p>
+<h2>Analysis</h2>
+{#if !status || !view}
+  <p>Loading…</p>
 {:else}
-  {#if status.analysed === 0}
-    <p class="why">Booth analyzes BPM, beat grids and waveforms. In our testing it’s been more accurate than rekordbox.</p>
+  {#if view.status}
+    <div class="now">
+      {view.status.text}
+      {#if view.status.progress}
+        <div class="bar" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax={view.status.progress.max} aria-valuenow={view.status.progress.value}>
+          <i style:width="{Math.min(100, (view.status.progress.value / Math.max(1, view.status.progress.max)) * 100)}%"></i>
+        </div>
+      {/if}
+      {#if view.status.small}<small>{view.status.small}</small>{/if}
+    </div>
+  {/if}
+  {#if view.intro}
+    <p>Booth analyzes BPM, key, beat grids and waveforms, for browsing your library and playing from USB on CDJs.</p>
+    {#if view.intro === 'full' && view.switches}
+      <p>Analyze playlists, releases and tracks from their pages, or turn on “Analyze automatically” to do everything in the background. Tracks synced to a stick are always analyzed.</p>
+    {/if}
   {/if}
   <ul>
-    {#if status.library === 0}
-      <HubRow mark="later" text="Nothing to analyze yet" />
-    {:else if going}
-      <HubRow mark="current" text="Analyzing {n(status.done)} of {n(status.total)} files{eta !== null ? ` · about ${eta} ${eta === 1 ? 'minute' : 'minutes'} left` : ''}" />
-    {:else if notYet === 0}
-      <HubRow mark="done" text={status.failed ? `${n(status.analysed)} of ${n(status.library)} files analyzed` : `All ${n(status.library)} files analyzed`} />
-    {:else if status.scope === 'library'}
-      <HubRow mark="later" text="Analyzed {n(status.analysed)} of {n(status.library)} files" small={idleWhy} />
-    {:else}
-      <HubRow
-        mark={status.analysed > 0 ? 'done' : 'later'}
-        text={status.analysed > 0 ? `${n(status.analysed)} of ${n(status.library)} files analyzed` : 'Nothing analyzed yet'}
-        small="Analyze a track, release or playlist from its page. Tracks headed to a stick are analyzed on their own."
-      />
-    {/if}
-    {#if status.failed > 0}
-      <HubRow
-        mark="needs"
-        text="{n(status.failed)} {status.failed === 1 ? 'file' : 'files'} couldn’t be analyzed"
-        small={reasons.length ? reasons.slice(0, 3).map((r) => `${n(r.count)} ${FAILURE_TEXT[r.reason].short}`).join(' · ') + (reasons.length > 3 ? ' · …' : '') : null}
-        onClick={openSettings}
-      />
-    {/if}
     {#if !status.ffmpeg}
       <HubRow mark="needs" text="Analysis can’t find ffmpeg" small="It comes with Booth; reinstalling Booth puts it back." />
     {/if}
     {#if !status.gridsSupported}
-      <HubRow mark="needs" text="Beat grids need a Mac with Apple silicon" small="This Mac gets waveforms and BPM." />
+      <HubRow mark="needs" text="Beat grids need a Mac with Apple silicon" small="This Mac gets waveforms, BPM and key." />
     {:else if status.model === 'unavailable' && status.modelError}
-      <HubRow mark="needs" text="Beat grids couldn’t be set up" small="Booth couldn’t download what it needs for them. It tries again next time it opens and adds grids then; until then, files get waveforms and BPM." />
+      <HubRow mark="needs" text="Beat grids couldn’t be set up" small="Booth couldn’t download what it needs for them. It tries again next time it opens and adds grids then; until then, files get waveforms, BPM and key." />
     {/if}
   </ul>
-  {#if going}
-    <div class="bar" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax={status.total} aria-valuenow={status.done}>
-      <i style:width="{Math.min(100, (status.done / Math.max(1, status.total)) * 100)}%"></i>
-    </div>
-  {/if}
-  {#if (status.library > 0 && (notYet > 0 || status.scope === 'library')) || going}
+  {#if view.switches}
     <ul>
-      {#if status.library > 0 && (notYet > 0 || status.scope === 'library')}
+      <HubToggle
+        text="Analyze automatically"
+        small={view.auto}
+        on={status.scope === 'library'}
+        disabled={analysis.busy}
+        onChange={(on) => void analysis.save({ scope: on ? 'library' : 'requested' })}
+      />
+      <HubToggle
+        text="Analyze faster"
+        small={view.faster.small}
+        on={status.mode === 'fast'}
+        disabled={analysis.busy || view.faster.disabled}
+        onChange={(on) => void analysis.save({ mode: on ? 'fast' : 'normal' })}
+      />
+      {#if view.battery}
         <HubToggle
-          text="Analyze the whole library"
-          small="{notYet > 0 ? `${n(notYet)} files left: ${analysisDurationLabel(notYet)} in the background. ` : ''}Runs while Booth is open and uses battery.{going ? '' : ' Once it starts, you can speed it up.'}"
-          on={status.scope === 'library'}
+          sub
+          text="On battery too"
+          small="Drains it fast, and the laptop gets hot."
+          on={status.batteryOverride}
           disabled={analysis.busy}
-          onChange={(on) => void analysis.save({ scope: on ? 'library' : 'requested' })}
-        />
-      {/if}
-      {#if going}
-        <HubToggle
-          text="Analyze faster"
-          small="{status.mode === 'normal' && status.fastWorkers > 1 ? `Done in ${analysisDurationLabel(Math.ceil((status.total - status.done) / status.fastWorkers))} with it on. ` : ''}Uses more power: fans may spin up and the battery drains faster."
-          on={status.mode === 'fast'}
-          disabled={analysis.busy}
-          onChange={(on) => void analysis.save({ mode: on ? 'fast' : 'normal' })}
+          onChange={(on) => void analysis.save({ batteryOverride: on })}
         />
       {/if}
     </ul>
   {/if}
+  {#if failed > 0}
+    <div class="failures">
+      <div class="count">{n(failed)} {failed === 1 ? 'file' : 'files'} couldn’t be analyzed</div>
+      {#each analysis.failures as g (g.reason)}
+        <details>
+          <summary><span class="title">{FAILURE_TEXT[g.reason].title}</span><span class="many">{n(g.count)}</span></summary>
+          <div class="why">
+            <p>{FAILURE_TEXT[g.reason].why}</p>
+            {#if RETRYABLE.includes(g.reason)}
+              <button class="link" disabled={analysis.retrying !== null} onclick={() => void analysis.retry(g.reason)}>{analysis.retrying === g.reason ? 'Trying again…' : 'Try again'}</button>
+            {/if}
+            <ul class="tracks">
+              {#each g.tracks as t, i (i)}
+                <li title="{t.path}{SAYS_MORE.includes(g.reason) ? `\n${t.error}` : ''}">{t.artist ? `${t.artist} – ` : ''}{t.title}</li>
+              {/each}
+            </ul>
+          </div>
+        </details>
+      {/each}
+    </div>
+  {/if}
 {/if}
 
 <style>
-  header { display: flex; align-items: center; justify-content: space-between; min-height: 26px; }
-  .gear { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font-size: 15px; }
-  .gear:hover { background: var(--bg-raised); color: var(--text); }
   ul { margin: 0; padding: 0; }
-  .muted { color: var(--text-subtle); font-size: 12px; margin: 8px 0 0; }
-  .why { color: var(--text-muted); font-size: 12.5px; line-height: 1.45; margin: 6px 0 4px; }
-  .bar { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin: 4px 0 10px; }
+  p { color: var(--text-muted); font-size: 12.5px; line-height: 1.45; margin: 8px 0 10px; }
+  .now { margin: 8px 0 10px; font-size: 13.5px; }
+  .now small { display: block; color: var(--text-subtle); font-size: 12px; margin-top: 2px; }
+  .bar { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin: 8px 0 6px; }
   .bar i { display: block; height: 100%; background: var(--tone); }
+  .failures { border-top: 1px solid var(--border); padding-top: 10px; font-size: 13.5px; }
+  .count { color: var(--warn); margin-bottom: 4px; }
+  summary { display: flex; align-items: center; gap: 6px; padding: 4px 0; cursor: pointer; list-style: none; }
+  summary::before { content: '›'; width: 10px; color: var(--text-subtle); transition: transform 0.15s; }
+  details[open] > summary::before { transform: rotate(90deg); }
+  summary:focus-visible, .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .title { flex: 1; min-width: 0; }
+  .many { color: var(--text-subtle); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .why { padding: 0 0 6px 16px; }
+  .why p { font-size: 12px; margin: 0 0 4px; }
+  .link { border: 0; background: none; padding: 0; color: var(--accent-strong); cursor: pointer; font: inherit; font-size: 12px; }
+  .link:hover:not(:disabled) { text-decoration: underline; }
+  .link:disabled { opacity: 0.6; cursor: default; }
+  .tracks { list-style: none; margin-top: 4px; max-height: 180px; overflow-y: auto; font-size: 12px; color: var(--text-muted); }
+  .tracks li { line-height: 1.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

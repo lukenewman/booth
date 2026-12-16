@@ -1,10 +1,10 @@
 <script lang="ts">
   /**
    * Booth's own analysis of the library (tempo, beat grids, waveforms): how far
-   * it has got, and fast mode. Opens from the Analysis icon's popover in the title bar.
+   * it has got, and fast mode. Phone-width Sources only; the desktop has the title bar's Analysis popover.
    */
   import { onMount } from 'svelte';
-  import { analysisDurationLabel } from '$lib/hub';
+  import { analysisSpanFor } from '$lib/hub';
   import { FAILURE_TEXT, RETRYABLE, type FailureReason } from '$lib/analysisFailures';
 
   interface FailureGroup {
@@ -107,7 +107,7 @@
       </label>
       <p class="note">
         {#if status.scope === 'library'}Every track gets analyzed in the background, new ones after each sync.{:else}Off: Booth analyzes the tracks, releases and playlists you ask for, and anything headed to a stick.{/if}
-        {#if left > 0} {n(left)} files left would take {analysisDurationLabel(left)} and use battery.{/if}
+        {#if left > 0} {n(left)} files left would take about {analysisSpanFor(left)} and use battery.{/if}
       </p>
     {/if}
     {#if status.model === 'unavailable' && status.modelError}

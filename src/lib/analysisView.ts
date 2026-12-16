@@ -1,0 +1,84 @@
+// What the Analysis popover says in each state. Pure, pinned by scripts/verify-status-icons.ts.
+import { analysisSpan, analysisSpanFor } from './hub';
+import { analysisGoing, type AnalysisStatus } from './statusIcons';
+
+export interface AnalysisView {
+  /** What analysis is, until something has been analyzed; 'full' also says how to start it. */
+  intro: 'full' | 'short' | null;
+  status: { text: string; small: string | null; progress?: { value: number; max: number } } | null;
+  /** Whether the switches show at all. */
+  switches: boolean;
+  /** The small line under "Analyze automatically". */
+  auto: string;
+  faster: { small: string; disabled: boolean };
+  /** Whether "On battery too" shows, under "Analyze faster". */
+  battery: boolean;
+}
+
+const CPU = 'Uses much more CPU: fans spin up, the battery drains faster, and your Mac may slow down.';
+const PREPARING = 'Booth downloads what it needs for beat grids once. Analysis starts when that’s done.';
+
+const n = (x: number) => x.toLocaleString();
+const files = (x: number) => `${n(x)} ${x === 1 ? 'file' : 'files'}`;
+const mb = (bytes: number) => Math.round(bytes / 1e6);
+
+/** `eta` is the minutes left as measured on the page, null until there's enough to go on. */
+export function analysisView(s: AnalysisStatus, eta: number | null): AnalysisView {
+  const going = analysisGoing(s);
+  // Files still to analyze: failed ones are left out, the popover lists them apart (BOO-265).
+  const left = Math.max(0, s.library - s.analysed - s.failed);
+  // `fastWorkers` is already 1 when the battery holds it back, so a slow Mac is one that has no such excuse.
+  const heldBack = s.onBattery && !s.batteryOverride;
+  const tooSmall = s.fastWorkers <= 1 && !heldBack;
+  const fast = s.mode === 'fast';
+
+  const status = statusLine(s, eta, going, left);
+  const intro = s.analysed > 0 ? null : status ? 'short' : 'full';
+
+  let auto: string;
+  if (s.scope === 'library') auto = 'New files are analyzed after each sync.';
+  else if (left === 0) auto = 'Analyzes new files after each sync.';
+  else if (fast && s.fastWorkers > 1) auto = `${files(left)}. Estimated ${analysisSpanFor(left, s.fastWorkers)} with “Analyze faster” on.`;
+  else auto = `${files(left)}. Estimated ${analysisSpanFor(left)}. Runs on limited CPU.`;
+
+  const ahead = going ? s.total - s.done : left;
+  let faster: string;
+  if (tooSmall) faster = 'This Mac can only analyze one file at a time.';
+  else if (fast && heldBack) faster = `On battery now, so Booth ${going ? 'is going' : 'will go'} at normal speed.`;
+  else faster = `${!fast && s.fastWorkers > 1 && ahead > 0 ? `Estimated ${analysisSpanFor(ahead, s.fastWorkers)}. ` : ''}${CPU}`;
+
+  return {
+    intro,
+    status,
+    switches: s.library > 0 && s.ffmpeg,
+    auto,
+    faster: { small: faster, disabled: tooSmall },
+    battery: fast && !tooSmall,
+  };
+}
+
+function statusLine(s: AnalysisStatus, eta: number | null, going: boolean, left: number): AnalysisView['status'] {
+  if (!s.ffmpeg) return null; // Its own row says so.
+  if (s.library === 0) return { text: 'Nothing to analyze yet', small: null };
+  if (going) {
+    return {
+      text: `Analyzing ${n(s.done)} of ${files(s.total)}`,
+      small: `${eta === null ? '' : `About ${analysisSpan(eta)} left. `}Keep Booth open.`,
+      progress: { value: s.done, max: s.total },
+    };
+  }
+  if (s.model === 'downloading' && s.modelProgress?.total) {
+    return { text: `Getting ready: ${mb(s.modelProgress.bytes)} of ${mb(s.modelProgress.total)} MB`, small: PREPARING };
+  }
+  if (left === 0) {
+    if (s.failed) return { text: `${n(s.analysed)} of ${files(s.library)} analyzed`, small: null };
+    return { text: s.library === 1 ? 'The 1 file in your library is analyzed' : `All ${files(s.library)} analyzed`, small: null };
+  }
+  const text = `${n(s.analysed)} of ${files(s.library)} analyzed`;
+  if (s.scope === 'library') {
+    // Nothing running with files left means Booth couldn't open them: the queue skips those until a sync looks again.
+    return { text, small: s.model === 'downloading' ? 'Getting ready…' : 'Booth can’t get to the rest right now. If they’re on a drive, plug it in and sync.' };
+  }
+  if (s.analysed === 0) return null; // The introduction says what to do.
+  return { text, small: 'Analyze playlists, releases and tracks from their pages. Tracks synced to a stick are always analyzed.' };
+}

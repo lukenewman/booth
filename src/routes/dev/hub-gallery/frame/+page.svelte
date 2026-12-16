@@ -38,7 +38,7 @@
   hub.syncing = fixture.syncing ?? null;
   statusBar.available = true;
 
-  async function drive() {
+  async function drive(root: HTMLElement) {
     if (earlier) {
       await analysis.load();
       // Stop the clock at the later look, or the time left would creep up while the frame sits there.
@@ -48,6 +48,11 @@
       await analysis.load();
     }
     statusBar.open = fixture.open ?? null;
+    if (fixture.openFailure) {
+      const at = fixture.failures?.findIndex((g) => g.reason === fixture.openFailure) ?? -1;
+      for (let i = 0; i < 50 && !root.querySelector('details'); i++) await new Promise((r) => setTimeout(r, 100));
+      root.querySelectorAll('details')[at]?.setAttribute('open', '');
+    }
   }
 </script>
 

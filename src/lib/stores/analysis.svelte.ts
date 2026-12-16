@@ -4,12 +4,13 @@
  */
 import { analysisEtaMinutes } from '$lib/hub';
 import { analysisGoing, type AnalysisStatus } from '$lib/statusIcons';
-import type { FailureReason } from '$lib/analysisFailures';
+import type { FailureGroup, FailureReason } from '$lib/analysisFailures';
 
 class AnalysisStore {
   status = $state<AnalysisStatus | null>(null);
-  /** Why files failed, biggest reasons first, fetched only when some did (BOO-265). */
-  reasons = $state<{ reason: FailureReason; count: number }[]>([]);
+  /** Files that failed, by reason, fetched while the popover shows them (BOO-265). */
+  failures = $state<FailureGroup[]>([]);
+  retrying = $state<FailureReason | null>(null);
   busy = $state(false);
   // The ETA is measured here: the first progress seen while running, and the latest.
   #first = $state<{ at: number; done: number } | null>(null);
@@ -26,11 +27,6 @@ class AnalysisStore {
       if (!res.ok) return; // keep the last status
       this.status = await res.json();
     } catch { return; }
-    if (this.status && this.status.failed > 0) {
-      fetch('/api/analysis/failures?summary=1').then((r) => r.json())
-        .then((b: { groups: { reason: FailureReason; count: number }[] }) => (this.reasons = [...b.groups].sort((x, y) => y.count - x.count)))
-        .catch(() => {});
-    } else this.reasons = [];
     if (this.status && analysisGoing(this.status)) {
       if (!this.#first || this.status.done < this.#first.done) this.#first = { at: Date.now(), done: this.status.done };
     } else {
@@ -38,7 +34,7 @@ class AnalysisStore {
     }
   }
 
-  async save(change: { mode?: 'normal' | 'fast'; scope?: 'requested' | 'library' }): Promise<void> {
+  async save(change: { mode?: 'normal' | 'fast'; scope?: 'requested' | 'library'; batteryOverride?: boolean }): Promise<void> {
     this.busy = true;
     try {
       this.status = await fetch('/api/analysis', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) }).then((r) => r.json());
@@ -47,11 +43,31 @@ class AnalysisStore {
     }
   }
 
-  /** Every 5 s while running; every 30 s otherwise, so a sync that starts analysis shows up. Returns stop. */
+  async loadFailures(): Promise<void> {
+    try {
+      const res = await fetch('/api/analysis/failures');
+      if (res.ok) this.failures = (await res.json()).groups;
+    } catch { /* keep the last list */ }
+  }
+
+  /** Try one reason's files again. */
+  async retry(reason: FailureReason): Promise<void> {
+    this.retrying = reason;
+    try {
+      const res = await fetch('/api/analysis/failures', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ retry: reason }) });
+      if (res.ok) this.failures = (await res.json()).groups;
+      await this.load();
+    } catch { /* offline: the list stays as it was */ }
+    finally {
+      this.retrying = null;
+    }
+  }
+
+  /** Every 5 s while running or getting ready; every 30 s otherwise, so a sync that starts analysis shows up. Returns stop. */
   start(): () => void {
     void this.load();
     const t = setInterval(() => {
-      if (this.going || Date.now() - this.#lastLoad >= 30_000) void this.load();
+      if (this.going || this.status?.model === 'downloading' || Date.now() - this.#lastLoad >= 30_000) void this.load();
     }, 5000);
     return () => clearInterval(t);
   }

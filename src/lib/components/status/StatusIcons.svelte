@@ -32,7 +32,7 @@
     };
   });
 
-  // A modal closing (fast mode changed in the panel, a source connected) refreshes the icon.
+  // A modal closing (a source connected, say) refreshes the icon.
   $effect(() => {
     if (hub.closedCount > 0) untrack(() => void analysis.load());
   });
@@ -91,7 +91,7 @@
     {@render icon('analysis', analysisView, ['M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0'])}
     {#if statusBar.open === 'analysis'}
       <div class="popover analysis" role="dialog" aria-label="Analysis" data-card="Analysis" tabindex="-1" use:focusOnOpen>
-        <AnalysisPopover openSettings={() => { closeToIcon(); hub.open('analysis'); }} />
+        <AnalysisPopover />
       </div>
     {/if}
   </div>
