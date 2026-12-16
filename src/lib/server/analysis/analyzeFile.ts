@@ -12,11 +12,10 @@ import { analyzeKey, type DetectedKey } from './key'; // measured at 22050 Hz, w
 /**
  * Bump when the analysis changes enough that stored results should be redone.
  * 2: grid confidence and the encoder delay (BOO-145).
- *
- * Booth's key (BOO-143) came without a bump: files analysed before it have no
- * key until the next one, which waits on BOO-314's listening check.
+ * 4: Booth's key (BOO-143) and whole-BPM snapping (BOO-312). 3 was never
+ * released: an unfinished run left a few files marked 3, some with no key.
  */
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 4;
 
 /**
  * Longer than this, a file is a DJ mix: skipped before decoding. Decoding a
