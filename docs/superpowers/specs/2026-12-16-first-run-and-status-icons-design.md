@@ -1,6 +1,6 @@
 # First run and status icons
 
-Status: draft, waiting for approval. Linear: project "First run + onboarding", BOO-251, BOO-318.
+Status: approved 2026-12-16; the audit section was added the same day at the user's request. Linear: project "First run + onboarding", BOO-251, BOO-318.
 
 Items marked **(call)** were filled in while writing this up, not discussed. Check those first.
 
@@ -123,6 +123,25 @@ Ships first, so the first run lands people in the finished layout.
 - Disconnecting every source later doesn't bring it back.
 - Progress and dismissed notes are stored with Booth's own data, not in the browser: the app's local address can change between launches, which would lose browser storage. **(call)**
 
+## Auditing the flow and the copy
+
+Development only, and never in a build. It extends the gallery used for the Settings copy pass (BOO-214) rather than starting a second tool.
+
+**First-run gallery.** Every state on one page, in the order a new DJ meets them, drawn by the real screens with made-up data:
+- the opening question
+- each connect step: before, working, done, and each error
+- music coming in: one source, several, slow, empty, failed
+- the iTunes playlist picker
+- landing in Browse, and every first-visit note
+
+It keeps what worked for Settings: click any wording to leave a note, suggest new wording and preview it in place, and highlight wording the first time it appears. Notes stay outside the repo. The existing gallery loses the two removed cards and gains both icons with their popovers open, in every state.
+
+**Pretend first run.** The same screens as one clickable flow, from the opening question to Browse. Connecting is faked, and nothing reaches the real library or Discogs. A small control picks how each source behaves (works, slow, empty, blocked by macOS, fails) and starts over. This is for judging order, pace and dead ends, which a page of separate states can't show.
+
+**For real.** Resetting the sandbox app to a fresh install remains the final check. It's the only one that shows the real macOS prompts.
+
+Both are built alongside the screens, so copy can be reviewed as they land. The first run doesn't ship until the audit (BOO-205) is done.
+
 ## Constraints
 
 - Nothing reads the Music folder until a click, so the macOS prompt always has context.
@@ -134,7 +153,7 @@ Ships first, so the first run lands people in the finished layout.
 - In the sandbox app: a fresh install, a folders-only install, and the fixture library. Include quitting at each step and reopening.
 - An already set-up library: no first run, no notes.
 - An empty folder, a blocked macOS prompt, a rejected Discogs token, and being offline.
-- Both icons in every state, in the app and in a browser, added to the development gallery that shows the Settings cards.
+- Both icons, in the app and in a browser.
 - Then a second user test with someone new, filed as its own ticket.
 
 ## Left to the builder
