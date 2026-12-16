@@ -298,6 +298,33 @@ function moveAnnotations(db: Database, from: string, to: string): void {
   db.prepare(`UPDATE playlist_track SET track_id = ? WHERE track_id = ?`).run(to, from);
 }
 
+/** A file is leaving the library and another copy of it stays: what the user put on its track goes to the copy's. */
+function moveTrack(db: Database, fromFile: string, toFile: string): void {
+  const from = trackIdOf(db, fromFile);
+  if (!from) return;
+  const kept = trackForFile(db, toFile);
+  if (!kept || (kept.id === from && !kept.ownLink)) {
+    // The copy shares this file's track, or has none yet: hand it the link,
+    // so the track stays when this file leaves.
+    db.prepare(`UPDATE source_link SET external_id = ? WHERE source = 'local' AND entity_kind = 'track' AND external_id = ?`).run(toFile, fromFile);
+  } else if (kept.id !== from) {
+    moveAnnotations(db, from, kept.id);
+  }
+}
+
+/**
+ * A file its catalog entry no longer stands for, because the same song is
+ * listed at a good copy (BOO-264). An open finding about it clears with the
+ * sync; one the user left as it is would stay listed, so it clears here.
+ */
+export function moveToCopy(db: Database, fromFile: string, toFile: string): void {
+  db.transaction(() => {
+    moveTrack(db, fromFile, toFile);
+    db.prepare(`UPDATE finding SET state = 'cleared', cleared_at = ? WHERE kind = 'missing' AND subject_key = ? AND state = 'settled' AND resolution = 'leave'`)
+      .run(now(), fromFile);
+  })();
+}
+
 function settle(db: Database, id: string, resolution: string): void {
   db.prepare(`UPDATE finding SET state = 'settled', resolution = ?, settled_at = ? WHERE id = ?`).run(resolution, now(), id);
 }
@@ -332,15 +359,7 @@ export function settleFinding(db: Database, id: string, action: SettleAction): S
       if (!kept) throw new FindingError('Booth can’t tell which track that copy is. Keep all for now, or keep another copy.');
       for (const other of fileIds) {
         if (other === action.fileId) continue;
-        const from = trackIdOf(db, other);
-        if (from === kept.id && !kept.ownLink) {
-          // The kept copy shares this file's track: hand it the link, so the
-          // track stays when this file leaves.
-          db.prepare(`UPDATE source_link SET external_id = ? WHERE source = 'local' AND entity_kind = 'track' AND external_id = ?`)
-            .run(action.fileId, other);
-        } else if (from && from !== kept.id) {
-          moveAnnotations(db, from, kept.id);
-        }
+        moveTrack(db, other, action.fileId);
         exclude.run(other);
       }
       if (action.trashOthers) {

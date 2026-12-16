@@ -30,7 +30,7 @@ let helper: string | null | undefined;
 /**
  * The helper: the app's own (BOOTH_MUSIC_HELPER, set by the desktop app and
  * the Intel zip), else under `bun dev` the repo's build of it, built on first
- * use when the Swift compiler is there. Null when there's none to run.
+ * use (again when its source changed) when the Swift compiler is there. Null when there's none to run.
  */
 export function musicHelperPath(): string | null {
   if (helper !== undefined) return helper;
@@ -40,7 +40,7 @@ export function musicHelperPath(): string | null {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const dir = join(process.cwd(), 'packaging', 'music-library');
   const built = join(dir, 'out', arch, 'booth-music-library');
-  if (!existsSync(built) && existsSync(join(dir, 'build.sh'))) {
+  if (existsSync(join(dir, 'build.sh'))) {
     Bun.spawnSync([join(dir, 'build.sh'), arch], { stdout: 'ignore', stderr: 'ignore' });
   }
   return (helper = existsSync(built) ? built : null);

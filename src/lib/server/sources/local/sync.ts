@@ -27,6 +27,7 @@ import {
   mediaPathKey,
 } from './date_overlay';
 import { parseITunesLibrary, type ITunesTrack } from './parse';
+import { leaveOutTrashed } from './trash_entries';
 import type { SourceRelease, SyncInput, SyncResult } from '../types';
 import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
@@ -108,9 +109,11 @@ function catalogHasEntries(db: Database, catalog: string): boolean {
 /** Music.app's library as a catalog, plus what was read to build it. */
 async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input: SyncInput }> {
   const lib = parseITunesLibrary(xmlPath);
+  // A song also listed outside the Trash is that one, not the trashed file (BOO-264).
+  const { tracks: listed, leftOut } = leaveOutTrashed(getDb(), 'music', lib.tracks);
   // Multi-artist compilations with no album artist group as one record
   // (see compilation.ts), not one per track artist.
-  const libTracks = withCompilationArtist(lib.tracks);
+  const libTracks = withCompilationArtist(listed);
   const input: SyncInput = {
     path: xmlPath,
     mtime: statSync(xmlPath).mtime.toISOString(),
@@ -176,6 +179,7 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
   const catalog: Catalog = {
     id: 'music',
     releases,
+    leftOut,
     tracks: libTracks.map((t) => {
       const releaseExternalId = releaseIdOf(t);
       const asOriginal = toOriginal(normalizeFilePath(t.location));

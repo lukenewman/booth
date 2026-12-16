@@ -60,6 +60,8 @@ for (index, item) in items.enumerated() {
   if let v = item.comments, !v.isEmpty { t["Comments"] = clean(v) }
   if item.year > 0 { t["Year"] = item.year }
   if item.totalTime > 0 { t["Total Time"] = item.totalTime }
+  // With the length, how Booth tells that two entries are one song (BOO-264).
+  if item.fileSize > 0 { t["Size"] = item.fileSize }
   if item.trackNumber > 0 { t["Track Number"] = item.trackNumber }
   if item.beatsPerMinute > 0 { t["BPM"] = item.beatsPerMinute }
   // A computed rating is the album's, not a star on this track; the export

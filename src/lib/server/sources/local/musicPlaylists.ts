@@ -1,4 +1,5 @@
 import * as plist from 'plist';
+import { copiesOutsideTrash, type SongFacts } from './trash_entries';
 
 /**
  * Music.app's playlists and playlist folders, from its library export, for
@@ -6,7 +7,11 @@ import * as plist from 'plist';
  * and the like) are skipped. A smart playlist's items are the tracks it holds
  * now; its rules (an undocumented binary format) are not read.
  */
-export interface SourceEntry { key: string; artist: string; title: string; album: string | null }
+export interface SourceEntry {
+  key: string; artist: string; title: string; album: string | null;
+  /** The same song's other keys, best first, for when Booth left this entry out (its file is in the Trash, BOO-264). */
+  sameSong?: string[];
+}
 export interface SourcePlaylist { sourceId: string; name: string; parentId: string | null; kind: 'folder' | 'plain' | 'smart'; entries: SourceEntry[] }
 
 type Dict = Record<string, unknown>;
@@ -18,6 +23,14 @@ export function readMusicPlaylists(xml: string): SourcePlaylist[] {
     const key = t['Persistent ID'];
     if (typeof key !== 'string') continue;
     tracks.set(Number(id), { key, artist: String(t['Artist'] ?? ''), title: String(t['Name'] ?? ''), album: typeof t['Album'] === 'string' ? t['Album'] : null });
+  }
+  const facts = Object.entries(parsed.Tracks ?? {}).map(([id, t]): SongFacts & { id: number } => ({
+    id: Number(id), name: t['Name'] as string, artist: t['Artist'] as string, album: t['Album'] as string,
+    size: t['Size'] as number, totalTimeMs: t['Total Time'] as number, location: t['Location'] as string,
+  }));
+  for (const [trashed, copies] of copiesOutsideTrash(facts)) {
+    const entry = tracks.get(trashed.id);
+    if (entry) entry.sameSong = copies.flatMap((c) => tracks.get(c.id)?.key ?? []);
   }
   const out: SourcePlaylist[] = [];
   for (const p of parsed.Playlists ?? []) {

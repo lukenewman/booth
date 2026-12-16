@@ -96,7 +96,8 @@ export function importPlaylists(db: Database, deps: ApplyDeps, source: string, i
         if (folderId) apply({ type: 'playlist.folder', playlistId, folderId });
         const seen = new Set<string>();
         for (const e of it.entries) {
-          const trackId = resolve(e.key);
+          let trackId = resolve(e.key);
+          for (const key of e.sameSong ?? []) trackId ??= resolve(key);
           if (trackId && seen.has(trackId)) { summary.duplicates++; continue; }
           if (trackId) {
             seen.add(trackId);

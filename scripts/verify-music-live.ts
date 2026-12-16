@@ -40,6 +40,7 @@ try {
   assert(lib.tracks.length > 0, 'copy has tracks with files');
   assert(lib.tracks.every((t) => /^[0-9A-F]{16}$/.test(t.persistentId ?? '')), 'every track has a 16-digit persistent id');
   assert(lib.tracks.every((t) => t.location.startsWith('file:///')), 'every location is a file URL');
+  assert(lib.tracks.some((t) => t.size! > 0 && t.totalTimeMs! > 0), 'tracks carry size and length (how Booth tells two entries are one song)');
   assert(lib.generatedAt && Date.now() - Date.parse(lib.generatedAt) < 60_000, 'the copy is stamped now');
   const playlists = readMusicPlaylists(readFileSync(r.path, 'utf8'));
   console.log(`ok: read ${r.trackCount} tracks with files (${lib.tracks.length} with a name and artist), ${playlists.length} playlists`);

@@ -19,6 +19,8 @@ export interface ITunesTrack {
   album?: string;
   year?: number;
   totalTimeMs?: number;
+  /** File size in bytes. */
+  size?: number;
   trackNumber?: number;
   /** Music.app's own BPM field. Sparse — only ~15% of a typical library carries one. */
   bpm?: number;
@@ -78,6 +80,7 @@ export function parseITunesLibrary(xmlPath: string): ITunesLibrary {
       album: t['Album'] as string | undefined,
       year: t['Year'] as number | undefined,
       totalTimeMs: t['Total Time'] as number | undefined,
+      size: t['Size'] as number | undefined,
       trackNumber: t['Track Number'] as number | undefined,
       bpm: t['BPM'] as number | undefined,
       rating: t['Rating'] as number | undefined,

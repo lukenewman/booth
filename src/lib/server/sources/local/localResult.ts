@@ -6,7 +6,8 @@ import type { SourceRelease, SourceTrack } from '../types';
 import { DATE_ADDED_KEY } from './date_overlay';
 import { ingestedFromFiles } from './ingest';
 import { isSingleReleaseKey } from './release_key';
-import { restoreOrphanedCopies } from '../../library/findings';
+import type { LeftOutEntry } from './trash_entries';
+import { moveToCopy, restoreOrphanedCopies } from '../../library/findings';
 import { handedOverPaths } from '../../handover/engine';
 import { locatedPaths } from '../../library/locate';
 
@@ -38,6 +39,8 @@ export interface Catalog {
   id: string;
   tracks: CatalogTrack[];
   releases: SourceRelease[];
+  /** Entries not among `tracks` because a good copy is: what Booth kept on them goes to that copy. */
+  leftOut?: LeftOutEntry[];
 }
 
 /** A folder source as the sync found it. An offline folder (unplugged drive) has no files listed. */
@@ -88,7 +91,8 @@ export async function buildLocalResult(
   // old path means the file where it is now.
   const located = locatedPaths(db);
   const viaLocated = (path: string) => located.get(path.normalize('NFC')) ?? path;
-  const catalogs = input.catalogs.map((c) => ({ ...c, tracks: c.tracks.map((t) => ({ ...t, path: canon(viaLocated(viaHandover(t.path))) })) }));
+  const placeOf = (path: string) => canon(viaLocated(viaHandover(path)));
+  const catalogs = input.catalogs.map((c) => ({ ...c, tracks: c.tracks.map((t) => ({ ...t, path: placeOf(t.path) })) }));
   const boothFiles = input.boothFiles.map(canon);
   // A folder that can't be read is offline. So is one that reads as empty
   // while tracks still come from it: an empty mount point (drive not
@@ -145,6 +149,14 @@ export async function buildLocalResult(
     const c = f && copies.get(f.id);
     return (c && (files.get(c.path) ?? fileByPath(db, c.path) ?? undefined)) || f;
   };
+
+  // Before the prune takes their tracks. A file still asked about (iTunes
+  // moved the row onto the good copy, a folder source lists it) keeps its own.
+  const asked = new Set([...files.values()].map((f) => f.id));
+  for (const l of catalogs.flatMap((c) => c.leftOut ?? [])) {
+    const copy = standIn(files.get(placeOf(l.copyPath)));
+    if (copy) for (const id of l.fileIds) if (!asked.has(id)) moveToCopy(db, id, copy.id);
+  }
 
   // A managed copy carrying Booth's tags is named by them: what Booth wrote
   // into the file is what Booth shows, so a rename lives in the file. Its
