@@ -24,6 +24,9 @@ export const POST: RequestHandler = async ({ request }) => {
       writeSetting(k, v);
       setEnv(k, v);
     }
+    // The settings file isn't in the backup: without this the restored library would reopen in the first run.
+    writeSetting('BOOTH_FIRST_RUN', 'done');
+    setEnv('BOOTH_FIRST_RUN', 'done');
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, { status: 409 });
   }

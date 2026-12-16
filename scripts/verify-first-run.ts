@@ -1,0 +1,166 @@
+/**
+ * The first run (BOO-251): which step a new DJ is on, when Continue opens, and
+ * who never sees it. Load-bearing claims:
+ *  - anyone with a source or a library before this shipped counts as set up,
+ *    and gets no first-visit notes;
+ *  - quitting resumes: at the question with nothing connected, else at "coming in";
+ *  - a sync that finished empty or failed still opens Continue, so nobody is stuck;
+ *  - a folder added after the last sync, and a run Booth quit in the middle of,
+ *    both read as working, not as done, empty or failed.
+ * In-memory databases only.
+ *
+ * Run: bun run verify scripts/verify-first-run.ts
+ */
+import { Database } from 'bun:sqlite';
+import { runMigrations } from '../src/lib/server/db/migrate';
+import { arrivalState, type ArrivalInput, type FirstRunView } from '../src/lib/firstRun';
+import { dismissNote, finishFirstRun, firstRunView, type FirstRunDeps } from '../src/lib/server/library/firstRun';
+
+let failed = 0;
+function eq(got: unknown, want: unknown, what: string) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : `: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`);
+}
+
+function newDb(): Database {
+  const db = new Database(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  runMigrations(db);
+  db.exec(`INSERT INTO artist (id, name) VALUES ('a1', 'Example Artist')`);
+  return db;
+}
+const addRelease = (db: Database, id = 'r1') => db.prepare(`INSERT INTO release (id, title, artist_id) VALUES (?, 'Example Album', 'a1')`).run(id);
+const addTrack = (db: Database, id = 't1') => db.prepare(`INSERT INTO track (id, title, artist_id) VALUES (?, 'Example Track', 'a1')`).run(id);
+const addFolder = (db: Database, path: string) => db.prepare(`INSERT INTO folder_source (id, path) VALUES (?, ?)`).run(path, path);
+let runs = 0;
+function addRun(db: Database, source: string, r: { finished?: boolean; error?: string; summary?: unknown } = {}) {
+  const at = `2026-01-01T00:00:${String(++runs).padStart(2, '0')}.000Z`;
+  db.prepare(`INSERT INTO sync_run (id, source, started_at, finished_at, summary, error) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(`run${runs}`, source, at, r.finished === false ? null : at, r.summary ? JSON.stringify(r.summary) : null, r.error ?? null);
+}
+
+let settings = new Map<string, string>();
+const saved = (key: string) => settings.get(key);
+function deps(connected: Partial<FirstRunDeps['connected']> = {}, syncing: ('local' | 'discogs')[] = []): FirstRunDeps {
+  return {
+    connected: { itunes: false, discogs: false, other: false, ...connected },
+    syncing: (s) => syncing.includes(s),
+    read: (k) => settings.get(k),
+    write: (k, v) => void settings.set(k, v),
+  };
+}
+/** A view from a clean settings file, with the first run's own progress as given. */
+function view(db: Database, connected: Partial<FirstRunDeps['connected']>, progress?: string, syncing: ('local' | 'discogs')[] = []): FirstRunView {
+  settings = new Map(progress ? [['BOOTH_FIRST_RUN', progress]] : []);
+  return firstRunView(db, deps(connected, syncing));
+}
+
+// What a source is doing.
+const v = (over: Partial<ArrivalInput>) => arrivalState({ syncing: false, lastRun: { error: null }, read: true, online: null, items: 5, ...over });
+eq(v({}), 'done', 'done');
+eq(v({ items: 0 }), 'empty', 'empty');
+eq(v({ syncing: true, lastRun: { error: 'x' } }), 'working', 'a retry reads as working');
+eq(v({ lastRun: null }), 'working', 'never finished a sync');
+eq(v({ read: false, items: 0 }), 'working', 'a folder added after the last sync is still to be read');
+eq(v({ lastRun: { error: 'offline' } }), 'failed', 'failed');
+eq(v({ online: false, items: 0 }), 'offline', 'drive unplugged');
+
+// Who sees it, and where they resume.
+const emptyDb = newDb();
+const libraryDb = newDb();
+addRelease(libraryDb);
+const trackDb = newDb();
+addTrack(trackDb);
+eq(view(emptyDb, {}).step, 'question', 'fresh install');
+eq(saved('BOOTH_FIRST_RUN'), 'started', 'and remembers it started');
+eq(view(emptyDb, { discogs: true }, 'started').step, 'coming-in', 'quit after connecting resumes');
+eq(view(emptyDb, {}, 'started').step, 'question', 'quit before connecting asks again');
+eq(view(emptyDb, { discogs: true }).step, 'done', 'a source but no library before this shipped');
+eq(saved('BOOTH_FIRST_RUN'), 'existing', 'and remembers they were here already');
+eq(view(emptyDb, { other: true }).step, 'done', 'rekordbox or Bandcamp counts too');
+eq(view(libraryDb, {}).step, 'done', 'a library but no source');
+eq(view(trackDb, {}).step, 'done', 'a lone track is a library too');
+eq(view(libraryDb, {}).notes, [], 'no notes for an existing user');
+eq(view(emptyDb, {}, 'done').step, 'done', 'disconnecting everything later does not bring it back');
+eq(view(emptyDb, {}, 'existing').step, 'done', 'nor for someone who was here already');
+eq(view(emptyDb, {}, 'done').notes, ['browse', 'gig', 'stick', 'settings', 'intake'], 'a new user gets every note');
+{
+  const db = newDb();
+  addFolder(db, '/Music/Old');
+  eq(view(db, {}).step, 'done', 'a folder counts as a source from before');
+}
+
+// Sources and Continue.
+const states = (x: FirstRunView) => x.sources.map((s) => [s.kind, s.state]);
+{
+  const db = newDb();
+  const working = view(db, { itunes: true }, 'started', ['local']);
+  eq(states(working), [['itunes', 'working']], 'iTunes while its sync runs');
+  eq(working.canContinue, false, 'Continue is closed with nothing in');
+  eq(finishFirstRun(db, deps({ itunes: true }, ['local'])), false, 'and finishing is refused');
+  eq(saved('BOOTH_FIRST_RUN'), 'started', 'and writes nothing');
+  addTrack(db);
+  const one = view(db, { itunes: true }, 'started', ['local']);
+  eq([one.tracks, one.canContinue], [1, true], 'one track in opens Continue');
+  eq(finishFirstRun(db, deps({ itunes: true }, ['local'])), true, 'and finishing works');
+  eq(saved('BOOTH_FIRST_RUN'), 'done', 'and is remembered');
+}
+{
+  const db = newDb();
+  addRun(db, 'discogs');
+  const x = view(db, { discogs: true }, 'started');
+  eq([states(x), x.canContinue], [[['discogs', 'empty']], true], 'an empty Discogs collection still opens Continue');
+}
+{
+  const db = newDb();
+  addRun(db, 'discogs', { error: 'offline' });
+  const x = view(db, { discogs: true }, 'started');
+  eq([states(x), x.sources[0].problem, x.canContinue], [[['discogs', 'failed']], 'offline', true], 'a failed sync opens Continue and says why');
+  eq(view(db, { discogs: true }, 'started', ['discogs']).sources[0].problem, null, 'a retry drops the old error');
+}
+{
+  const db = newDb();
+  addRun(db, 'local', { finished: false });
+  const x = view(db, { itunes: true }, 'started');
+  eq([states(x), x.canContinue], [[['itunes', 'working']], false], 'a run Booth quit in the middle of is working, not failed');
+}
+{
+  const db = newDb();
+  addRun(db, 'local', { error: 'first try failed' });
+  addRun(db, 'local', { finished: false });
+  eq(states(view(db, { itunes: true }, 'started')), [['itunes', 'failed']], 'the newest finished run is the one that counts');
+}
+{
+  const db = newDb();
+  addRun(db, 'local', { summary: { folders: [{ root: '/Music/Read', files: 3, online: true }, { root: '/Volumes/Gone', files: 0, online: false }, { root: '/Music/Empty', files: 0, online: true }] } });
+  db.exec(`INSERT INTO audio_file (id, path) VALUES ('f1', '/a.mp3'), ('f2', '/b.mp3');
+    INSERT INTO catalog_entry (catalog, catalog_id, file_id, location, seen_at) VALUES ('music', 'P1', 'f1', '/a.mp3', 'x'), ('rekordbox', 'R1', 'f2', '/b.mp3', 'x');`);
+  for (const p of ['/Music/Read', '/Volumes/Gone', '/Music/Empty', '/Music/Just added']) addFolder(db, p);
+  addRun(db, 'discogs');
+  addRelease(db);
+  db.exec(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('release', 'r1', 'discogs', '1', 'x'), ('release', 'r1', 'local', '2', 'x')`);
+  const x = view(db, { itunes: true, discogs: true }, 'started');
+  eq(x.sources.map((s) => [s.kind, s.name, s.state, s.items]), [
+    ['itunes', 'iTunes', 'done', 1],
+    ['folder', '/Music/Empty', 'empty', 0],
+    ['folder', '/Music/Just added', 'working', 0],
+    ['folder', '/Music/Read', 'done', 3],
+    ['folder', '/Volumes/Gone', 'offline', 0],
+    ['discogs', 'Discogs', 'done', 1],
+  ], 'each source with its own state and count');
+}
+
+// Finishing and notes.
+settings = new Map([['BOOTH_FIRST_RUN', 'existing']]);
+eq([finishFirstRun(emptyDb, deps()), saved('BOOTH_FIRST_RUN')], [true, 'existing'], 'finishing again changes nothing, so an existing user gets no notes');
+settings = new Map([['BOOTH_FIRST_RUN', 'done']]);
+dismissNote('gig', deps());
+dismissNote('gig', deps());
+eq(saved('BOOTH_NOTES_SEEN'), 'gig', 'dismissing twice stores it once');
+eq(firstRunView(emptyDb, deps()).notes, ['browse', 'stick', 'settings', 'intake'], 'and leaves the other four');
+dismissNote('stick', deps());
+eq(saved('BOOTH_NOTES_SEEN'), 'gig,stick', 'a second note joins the list');
+
+if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
+console.log('\nall ok');
