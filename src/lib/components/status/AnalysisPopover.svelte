@@ -33,6 +33,9 @@
 {#if !status}
   <p class="muted">Loading…</p>
 {:else}
+  {#if status.analysed === 0}
+    <p class="why">Booth analyzes BPM, beat grids and waveforms. In our testing it’s been more accurate than rekordbox.</p>
+  {/if}
   <ul>
     {#if status.library === 0}
       <HubRow mark="later" text="Nothing to analyze yet" />
@@ -101,6 +104,7 @@
   .gear:hover { background: var(--bg-raised); color: var(--text); }
   ul { margin: 0; padding: 0; }
   .muted { color: var(--text-subtle); font-size: 12px; margin: 8px 0 0; }
+  .why { color: var(--text-muted); font-size: 12.5px; line-height: 1.45; margin: 6px 0 4px; }
   .bar { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; margin: 4px 0 10px; }
   .bar i { display: block; height: 100%; background: var(--tone); }
 </style>
