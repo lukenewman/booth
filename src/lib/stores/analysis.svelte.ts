@@ -3,6 +3,8 @@
  * why files failed, and how long is left, measured on the page.
  */
 import { analysisEtaMinutes } from '$lib/hub';
+import { etaStart, type EtaStart } from '$lib/analysisView';
+import { toast } from './toast.svelte';
 import { analysisGoing, type AnalysisStatus } from '$lib/statusIcons';
 import type { FailureGroup, FailureReason } from '$lib/analysisFailures';
 
@@ -11,9 +13,9 @@ class AnalysisStore {
   /** Files that failed, by reason, fetched while the popover shows them (BOO-265). */
   failures = $state<FailureGroup[]>([]);
   retrying = $state<FailureReason | null>(null);
-  busy = $state(false);
+  busy = false;
   // The ETA is measured here: the first progress seen while running, and the latest.
-  #first = $state<{ at: number; done: number } | null>(null);
+  #first = $state<EtaStart | null>(null);
   #lastLoad = 0;
 
   // Progress is the current run's (what was asked for, or the whole library), not the library's.
@@ -27,20 +29,26 @@ class AnalysisStore {
       if (!res.ok) return; // keep the last status
       this.status = await res.json();
     } catch { return; }
-    if (this.status && analysisGoing(this.status)) {
-      if (!this.#first || this.status.done < this.#first.done) this.#first = { at: Date.now(), done: this.status.done };
-    } else {
-      this.#first = null; // paused or done: start measuring afresh next time
-    }
+    this.#measure();
   }
 
   async save(change: { mode?: 'normal' | 'fast'; scope?: 'requested' | 'library'; batteryOverride?: boolean }): Promise<void> {
+    if (this.busy) return;
     this.busy = true;
     try {
-      this.status = await fetch('/api/analysis', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) }).then((r) => r.json());
+      const res = await fetch('/api/analysis', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) });
+      if (!res.ok) throw new Error(String(res.status));
+      this.status = await res.json();
+      this.#measure();
+    } catch {
+      toast.show('Couldn’t change that. Try again.', { kind: 'error' });
     } finally {
       this.busy = false;
     }
+  }
+
+  #measure() {
+    this.#first = this.status ? etaStart(this.#first, this.status, Date.now()) : null;
   }
 
   async loadFailures(): Promise<void> {
@@ -52,12 +60,16 @@ class AnalysisStore {
 
   /** Try one reason's files again. */
   async retry(reason: FailureReason): Promise<void> {
+    if (this.retrying) return;
     this.retrying = reason;
     try {
       const res = await fetch('/api/analysis/failures', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ retry: reason }) });
-      if (res.ok) this.failures = (await res.json()).groups;
+      if (!res.ok) throw new Error(String(res.status));
+      this.failures = (await res.json()).groups;
       await this.load();
-    } catch { /* offline: the list stays as it was */ }
+    } catch {
+      toast.show('Couldn’t try those again just now.', { kind: 'error' });
+    }
     finally {
       this.retrying = null;
     }

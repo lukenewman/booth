@@ -3,6 +3,7 @@
  * runs on request, so these are the ways in besides sticks and the deck.
  */
 import { toast } from '$lib/stores/toast.svelte';
+import { analysis } from '$lib/stores/analysis.svelte';
 import type { BpmProvider } from '$lib/bpm';
 
 export type AnalysisTarget = { kind: 'track' | 'release' | 'playlist'; id: string };
@@ -29,5 +30,6 @@ export async function analyse(target: AnalysisTarget): Promise<void> {
 	else {
 		const left = r.files - r.analysed;
 		toast.show(left === 1 ? 'Analyzing 1 track…' : `Analyzing ${left} tracks…`, { kind: 'success' });
+		void analysis.load(); // the title bar's icon shows it at once
 	}
 }

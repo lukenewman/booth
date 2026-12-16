@@ -1,6 +1,7 @@
 <script lang="ts">
   /**
    * An on/off option (BOO-234): the sentence and its small second line on the left, and a switch on the right. The whole row toggles it.
+   * Never the browser's own `disabled`, which would drop the keyboard's place.
    */
   let {
     text,
@@ -21,7 +22,7 @@
 </script>
 
 <li class="toggle" class:sub>
-  <button role="switch" aria-checked={on} {disabled} onclick={() => onChange(!on)}>
+  <button role="switch" aria-checked={on} aria-disabled={disabled} onclick={() => { if (!disabled) onChange(!on); }}>
     <span class="t">
       <span class="sentence">{text}</span>
       {#if small}<small>{small}</small>{/if}
@@ -47,8 +48,8 @@
     cursor: pointer;
   }
   .sub button { padding-left: 16px; }
-  button:disabled { cursor: default; }
-  button:disabled .sentence { color: var(--text-muted); }
+  button[aria-disabled="true"] { cursor: default; }
+  button[aria-disabled="true"] .sentence { color: var(--text-muted); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
   .t { flex: 1; min-width: 0; }
   .t small { display: block; color: var(--text-subtle); font-size: 12px; margin-top: 1px; }
@@ -75,6 +76,6 @@
   }
   .switch.on { background: var(--tone, var(--accent)); border-color: var(--tone, var(--accent)); }
   .switch.on i { transform: translateX(12px); background: #fff; }
-  button:hover:not(:disabled) .switch:not(.on) { border-color: var(--text-subtle); }
-  button:disabled .switch { opacity: 0.55; }
+  button:hover:not([aria-disabled="true"]) .switch:not(.on) { border-color: var(--text-subtle); }
+  button[aria-disabled="true"] .switch { opacity: 0.55; }
 </style>

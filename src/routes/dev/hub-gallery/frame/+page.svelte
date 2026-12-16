@@ -40,12 +40,16 @@
 
   async function drive(root: HTMLElement) {
     if (earlier) {
+      const { minutesAgo } = earlier;
+      const start = Date.now();
       await analysis.load();
-      // Stop the clock at the later look, or the time left would creep up while the frame sits there.
-      const then = Date.now() + earlier.minutesAgo * 60_000;
-      Date.now = () => then;
-      earlier = undefined;
-      await analysis.load();
+      // A look every minute, as a long gap would read as the Mac having slept. The clock stops at the last one,
+      // or the time left would creep up while the frame sits there.
+      for (let m = 1; m <= minutesAgo; m++) {
+        Date.now = () => start + m * 60_000;
+        if (m === minutesAgo) earlier = undefined;
+        await analysis.load();
+      }
     }
     statusBar.open = fixture.open ?? null;
     if (fixture.openFailure) {

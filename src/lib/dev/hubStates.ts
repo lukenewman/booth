@@ -75,7 +75,7 @@ function backup(dests: DestinationStatus[]): BackupStatus {
 }
 
 function analysis(a: Partial<AnalysisStatus>): AnalysisStatus {
-  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, failed: 0, ffmpeg: true, ...a };
+  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, maxWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, failed: 0, ffmpeg: true, ...a };
 }
 
 /** A reason's failed files, with up to a screenful of made-up tracks. */
@@ -296,7 +296,7 @@ export const HUB_STATES: HubState[] = [
   analysisState('analysis-never', 'never analyzed', 'Files, but none analyzed. The icon carries the word “Analyze”.', {}),
   analysisState('analysis-running', 'running', 'Just started: no time left yet, and “Analyze faster” says how long it would take.', { analysed: 4210, total: 12400, done: 4210, running: 1, scope: 'library' }),
   analysisState('analysis-battery', 'running, on battery', '“Analyze faster” is on but the battery holds it back, with the switch that allows it.', { analysed: 4330, total: 8190, done: 120, running: 1, scope: 'library', mode: 'fast', fastWorkers: 1, onBattery: true }, { earlier: { done: 45, minutesAgo: 10 } }),
-  analysisState('analysis-small-mac', 'a Mac that can’t go faster', 'Too little memory for more than one file at a time, so “Analyze faster” can’t be turned on.', { analysed: 340, fastWorkers: 1 }),
+  analysisState('analysis-small-mac', 'a Mac that can’t go faster', 'Too little memory for more than one file at a time, so “Analyze faster” can’t be turned on.', { analysed: 340, fastWorkers: 1, maxWorkers: 1 }),
   analysisState('analysis-running-eta', 'running, with time left', 'Going long enough to say how long is left, with “Analyze faster” on.', { analysed: 8000, total: 12400, done: 8000, running: 6, scope: 'library', mode: 'fast' }, { earlier: { done: 7500, minutesAgo: 10 } }),
   analysisState('analysis-running-one-minute', 'running, a minute left', 'The last few of a small run, to check singular wording.', { analysed: 4250, total: 50, done: 48, running: 1 }, { earlier: { done: 28, minutesAgo: 5 } }),
   analysisState('analysis-part-way', 'idle part-way', 'Some files analyzed because they were asked for or headed to a stick.', { analysed: 340 }),

@@ -137,6 +137,7 @@ q.__setEnvironmentForTests({ cores: 10, memGb: 16 });
 assert(q.workerTarget() === 2, 'a 16 GB Mac runs two');
 q.__setEnvironmentForTests({ onBattery: true });
 assert(q.workerTarget() === 1, 'on battery fast mode drops to one worker');
+assert(q.analysisStatus().maxWorkers === 2, 'and still says what this Mac could do plugged in');
 q.setQueueMode('fast', true);
 assert(q.workerTarget() === 2, 'unless allowed on battery');
 q.setQueueMode('normal', false);

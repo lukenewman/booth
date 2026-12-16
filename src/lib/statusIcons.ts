@@ -9,6 +9,8 @@ export interface AnalysisStatus {
   mode: 'normal' | 'fast';
   /** How many files at once faster would do right now: 1 on battery unless allowed. */
   fastWorkers: number;
+  /** The same, plugged in: 1 means this Mac can't go faster. */
+  maxWorkers: number;
   scope: 'requested' | 'library';
   onBattery: boolean;
   batteryOverride: boolean;

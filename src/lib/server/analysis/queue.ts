@@ -30,6 +30,8 @@ export interface QueueStatus {
 	mode: 'normal' | 'fast';
 	/** Workers fast mode would run right now (1 on battery unless allowed): the card's fast-mode estimate. */
 	fastWorkers: number;
+	/** The same, leaving the battery out: 1 means this Mac is too small to go faster. */
+	maxWorkers: number;
 	/** 'requested': what was asked for, sticks, the deck, and files already analysed. 'library': everything. */
 	scope: AnalysisScope;
 	onBattery: boolean;
@@ -188,7 +190,10 @@ export function workerTarget(): number {
 }
 
 function fastWorkerTarget(): number {
-	if (environment.onBattery && !batteryOverride) return 1;
+	return environment.onBattery && !batteryOverride ? 1 : maxWorkerTarget();
+}
+
+function maxWorkerTarget(): number {
 	// Each worker holds 4.5–5 GB while it runs (measured 2026-11-25); leave 4 GB for everything else.
 	const byMemory = Math.floor((environment.memGb - 4) / 5);
 	return Math.max(1, Math.min(environment.cores - 2, byMemory));
@@ -207,6 +212,7 @@ export function analysisStatus(): QueueStatus {
 		running: workers.filter((w) => !w.exited).length,
 		mode,
 		fastWorkers: fastWorkerTarget(),
+		maxWorkers: maxWorkerTarget(),
 		scope,
 		onBattery: environment.onBattery,
 		batteryOverride,

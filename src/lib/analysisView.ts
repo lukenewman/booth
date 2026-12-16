@@ -22,14 +22,27 @@ const n = (x: number) => x.toLocaleString();
 const files = (x: number) => `${n(x)} ${x === 1 ? 'file' : 'files'}`;
 const mb = (bytes: number) => Math.round(bytes / 1e6);
 
+/** Where the time left is measured from. `seen` is the latest look; `speed` is what the rate depends on. */
+export interface EtaStart { at: number; done: number; seen: number; speed: string }
+
+/** Polls come every 5 s, or every minute in a page left in the background. Longer, and the Mac slept. */
+const SLEPT_MS = 3 * 60_000;
+
+/** The start to measure from after this look: a new one when the run, its speed or the Mac's sleep broke the old one. */
+export function etaStart(prev: EtaStart | null, s: AnalysisStatus, now: number): EtaStart | null {
+  if (!analysisGoing(s)) return null;
+  const speed = s.mode === 'fast' ? `fast ${s.fastWorkers}` : 'normal';
+  if (prev && s.done >= prev.done && prev.speed === speed && now - prev.seen < SLEPT_MS) return { ...prev, seen: now };
+  return { at: now, done: s.done, seen: now, speed };
+}
+
 /** `eta` is the minutes left as measured on the page, null until there's enough to go on. */
 export function analysisView(s: AnalysisStatus, eta: number | null): AnalysisView {
   const going = analysisGoing(s);
   // Files still to analyze: failed ones are left out, the popover lists them apart (BOO-265).
   const left = Math.max(0, s.library - s.analysed - s.failed);
-  // `fastWorkers` is already 1 when the battery holds it back, so a slow Mac is one that has no such excuse.
   const heldBack = s.onBattery && !s.batteryOverride;
-  const tooSmall = s.fastWorkers <= 1 && !heldBack;
+  const tooSmall = s.maxWorkers <= 1;
   const fast = s.mode === 'fast';
 
   const status = statusLine(s, eta, going, left);
@@ -52,7 +65,7 @@ export function analysisView(s: AnalysisStatus, eta: number | null): AnalysisVie
     status,
     switches: s.library > 0 && s.ffmpeg,
     auto,
-    faster: { small: faster, disabled: tooSmall },
+    faster: { small: faster, disabled: tooSmall && !fast },
     battery: fast && !tooSmall,
   };
 }

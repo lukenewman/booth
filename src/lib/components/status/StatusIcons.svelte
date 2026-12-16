@@ -64,6 +64,11 @@
     };
   });
 
+  // Tabbing out of the popover closes it, or the next Tab would be the app's with the popover still up.
+  function onFocusOut(e: FocusEvent) {
+    if (statusBar.open && e.relatedTarget && !root.contains(e.relatedTarget as Node)) statusBar.close();
+  }
+
   const focusOnOpen = (el: HTMLElement) => { void tick().then(() => el.focus({ preventScroll: true })); };
 </script>
 
@@ -86,7 +91,7 @@
   </button>
 {/snippet}
 
-<div class="status" bind:this={root}>
+<div class="status" bind:this={root} onfocusout={onFocusOut}>
   <div class="slot">
     {@render icon('analysis', analysisView, ['M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0'])}
     {#if statusBar.open === 'analysis'}

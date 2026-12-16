@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * One hub card: coloured title with its icon, an optional badge and gear, the quiet "why" callout, then its rows.
+   * One hub card: coloured title with its icon, an optional badge, the quiet "why" callout, then its rows.
    */
   import type { Snippet } from 'svelte';
   import { hub } from '$lib/stores/hub.svelte';
@@ -19,17 +19,13 @@
     title,
     why,
     badge = null,
-    onGear,
-    gearLabel,
     children,
   }: {
     tone: CardTone;
     title: string;
     why: string;
-    /** A count or "!", shown only when something needs the user. */
-    badge?: string | null;
-    onGear?: () => void;
-    gearLabel?: string;
+    /** "!", shown only when something needs the user. */
+    badge?: '!' | null;
     children: Snippet;
   } = $props();
 
@@ -43,9 +39,8 @@
       <svg viewBox="0 0 24 24">{#each ICONS[tone] as d (d)}<path {d} />{/each}</svg>
     </span>
     <h2 id="hub-{tone}">{title}</h2>
-    {#if badge}<span class="badge" aria-label={badge === '!' ? 'Needs you' : `${badge} to look at`}>{badge}</span>{/if}
+    {#if badge}<span class="badge" aria-label="Needs you">{badge}</span>{/if}
     {#if !showWhy}<button class="info" aria-label="Why {title}?" title="Why {title}?" onclick={() => hub.setWhyClosed(tone, false)}>i</button>{/if}
-    {#if onGear}<button class="gear" aria-label={gearLabel ?? `${title} settings`} onclick={onGear}>⚙</button>{/if}
   </header>
   {#if showWhy}
     <p class="why">{why}<button class="close" aria-label="Close" title="Close" onclick={() => hub.setWhyClosed(tone, true)}>×</button></p>
@@ -105,19 +100,6 @@
     cursor: pointer;
   }
   .info:hover { border-color: var(--text-muted); color: var(--text); }
-  .info + .gear { margin-left: 4px; }
-  .gear {
-    margin-left: auto;
-    width: 26px;
-    height: 26px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 15px;
-    cursor: pointer;
-  }
-  .gear:hover { background: var(--bg-raised); color: var(--text); }
   .why {
     background: var(--bg-raised);
     border-radius: 4px;

@@ -4,7 +4,7 @@
    * whether it works through the library by itself, how fast, and what failed and why. Failures
    * come last, so opening a long list never moves the switches.
    */
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import HubRow from '../hub/HubRow.svelte';
   import HubToggle from '../hub/HubToggle.svelte';
   import { analysisView } from '$lib/analysisView';
@@ -16,8 +16,11 @@
   const failed = $derived(status?.failed ?? 0);
   const n = (x: number) => x.toLocaleString();
 
-  // The tracks behind the count, read again when it changes.
+  onMount(() => void analysis.load());
+
+  // The tracks behind the count, read again when it changes or a run starts or ends: a retried file can fail for another reason.
   $effect(() => {
+    void analysis.going;
     if (failed > 0) untrack(() => void analysis.loadFailures());
   });
 
@@ -62,14 +65,13 @@
         text="Analyze automatically"
         small={view.auto}
         on={status.scope === 'library'}
-        disabled={analysis.busy}
         onChange={(on) => void analysis.save({ scope: on ? 'library' : 'requested' })}
       />
       <HubToggle
         text="Analyze faster"
         small={view.faster.small}
         on={status.mode === 'fast'}
-        disabled={analysis.busy || view.faster.disabled}
+        disabled={view.faster.disabled}
         onChange={(on) => void analysis.save({ mode: on ? 'fast' : 'normal' })}
       />
       {#if view.battery}
@@ -78,8 +80,7 @@
           text="On battery too"
           small="Drains it fast, and the laptop gets hot."
           on={status.batteryOverride}
-          disabled={analysis.busy}
-          onChange={(on) => void analysis.save({ batteryOverride: on })}
+            onChange={(on) => void analysis.save({ batteryOverride: on })}
         />
       {/if}
     </ul>
@@ -93,7 +94,7 @@
           <div class="why">
             <p>{FAILURE_TEXT[g.reason].why}</p>
             {#if RETRYABLE.includes(g.reason)}
-              <button class="link" disabled={analysis.retrying !== null} onclick={() => void analysis.retry(g.reason)}>{analysis.retrying === g.reason ? 'Trying again…' : 'Try again'}</button>
+              <button class="link" aria-disabled={analysis.retrying !== null} onclick={() => void analysis.retry(g.reason)}>{analysis.retrying === g.reason ? 'Trying again…' : 'Try again'}</button>
             {/if}
             <ul class="tracks">
               {#each g.tracks as t, i (i)}
@@ -125,8 +126,8 @@
   .why { padding: 0 0 6px 16px; }
   .why p { font-size: 12px; margin: 0 0 4px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent-strong); cursor: pointer; font: inherit; font-size: 12px; }
-  .link:hover:not(:disabled) { text-decoration: underline; }
-  .link:disabled { opacity: 0.6; cursor: default; }
+  .link:hover:not([aria-disabled="true"]) { text-decoration: underline; }
+  .link[aria-disabled="true"] { opacity: 0.6; cursor: default; }
   .tracks { list-style: none; margin-top: 4px; max-height: 180px; overflow-y: auto; font-size: 12px; color: var(--text-muted); }
   .tracks li { line-height: 1.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
