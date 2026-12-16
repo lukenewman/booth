@@ -44,7 +44,7 @@
     </div>
   {/if}
   {#if view.intro}
-    <p>Booth analyzes BPM, key, beat grids and waveforms, for browsing your library and playing from USB on CDJs.</p>
+    <p>Booth analyzes BPM, key, beat grids and waveforms, for browsing your library and for CDJs when you play from USB.</p>
     {#if view.intro === 'full' && view.switches}
       <p>Analyze playlists, releases and tracks from their pages, or turn on “Analyze automatically” to do everything in the background. Tracks synced to a stick are always analyzed.</p>
     {/if}

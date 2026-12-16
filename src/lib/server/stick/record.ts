@@ -42,6 +42,8 @@ export interface StickTrack {
 	bitrate?: number;
 	tempoCenti?: number;
 	dateAdded?: string;
+	/** The key in the stick's database; null for none, absent in records from before keys went out (BOO-87). */
+	key?: string | null;
 	/** Absent in records written before it existed, and for tracks sent without analysis. */
 	wrote?: Wrote;
 }

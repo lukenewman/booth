@@ -23,12 +23,13 @@ import { ulid } from 'ulid';
 import { anlzFolder, indexLocalAnalysis, type LocalAnalysis } from '../cdj/anlz';
 import { artworkPath, thumbnailsFor } from '../cdj/artwork';
 import {
-	EXPORT_EXT_TABLES, FileType, STATIC_ROWS, Table, albumRow, artistRow, artworkRow, buildDatabase, hex,
+	EXPORT_EXT_TABLES, FileType, STATIC_ROWS, Table, albumRow, artistRow, artworkRow, buildDatabase, hex, keyRow,
 	playlistEntryRow, playlistTreeRow, rawRow, trackRow, type RowBuilder, type TrackRow,
 } from '../cdj/pdb';
 import { contentFingerprint, historyEntryRow, readHistory } from '../cdj/pdbRead';
 import { rekordboxGridTracks } from '../grid/rekordboxChoice';
 import { tracksPlaying } from '../grid/edits';
+import { resolveKeyForTracks } from '../library/musicalKey';
 import { playerVersion, saveBroughtBack, type BroughtBack } from './bringBack';
 import { readBack, type HoldReason, type ReadBack } from './readback';
 import type { StickCue, StickGrid } from './stickAnalysis';
@@ -240,6 +241,15 @@ function prepare(
 	return { desired, plan, rbIndex, free, fsType: fsTypeOf(root) };
 }
 
+/** The key each track shows in Booth, by file id (BOO-87). */
+function keysFor(db: Database, desired: DesiredState): Map<string, string> {
+	const byTrack = resolveKeyForTracks(db, [...desired.tracks.values()].map((d) => d.trackId));
+	return new Map([...desired.tracks.values()].flatMap((d) => {
+		const k = byTrack.get(d.trackId);
+		return k ? [[d.fileId, k.key] as const] : [];
+	}));
+}
+
 const trackLabel = (db: Database, trackId: string): string => {
 	const r = db.prepare(`SELECT t.title, a.name AS artist FROM track t JOIN artist a ON a.id = t.artist_id WHERE t.id = ?`).get(trackId) as { title: string; artist: string } | null;
 	return r ? `${r.artist} — ${r.title}` : trackId;
@@ -260,6 +270,8 @@ export interface SyncPreview {
 	remove: number;
 	recopy: number;
 	reanalyse: number;
+	/** Tracks otherwise up to date whose key on the stick isn't the one Booth shows now. */
+	rekey: number;
 	conversions: number;
 	bytesToCopy: number;
 	bytesFreed: number;
@@ -283,6 +295,8 @@ export interface SyncPreview {
 export function previewSync(db: Database, root: string, sel: StickSelection, opts: Pick<SyncOptions, 'rekordboxRunning' | 'freeBytes'> = {}): SyncPreview {
 	const record = readRecord(root);
 	const { desired, plan, free, fsType } = prepare(db, root, sel, record, opts.freeBytes ?? freeBytesOf);
+	const keys = keysFor(db, desired);
+	const keyOnStick = new Map((record?.tracks ?? []).map((t) => [t.fileId, t.key ?? null]));
 	const known = new Set((record?.tracks ?? []).map((t) => t.fileId));
 	let total = 0;
 	try {
@@ -298,6 +312,7 @@ export function previewSync(db: Database, root: string, sel: StickSelection, opt
 		recopy: plan.copy.filter((p) => known.has(p.fileId)).length,
 		remove: plan.remove.length,
 		reanalyse: plan.reanalyse.length,
+		rekey: plan.keep.filter((p) => (keys.get(p.fileId) ?? null) !== keyOnStick.get(p.fileId)).length,
 		conversions: plan.conversions,
 		bytesToCopy: plan.bytesToCopy,
 		bytesFreed: plan.bytesFreed,
@@ -619,6 +634,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	progress({ phase: 'database', done: 0, total: 1 });
 	const artists = new Map<string, number>();
 	const albums = new Map<string, number>();
+	const keyIds = new Map<string, number>();
+	const trackKeys = keysFor(db, desired);
 	const idFor = (m: Map<string, number>, k: string) => {
 		let v = m.get(k);
 		if (!v) m.set(k, (v = m.size + 1));
@@ -628,9 +645,10 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const rows: TrackRow[] = onStick.filter((t) => desired.tracks.has(t.fileId)).map((t) => {
 		const d = desired.tracks.get(t.fileId)!;
 		const artistId = idFor(artists, d.artist);
+		const key = trackKeys.get(t.fileId);
 		return {
 			id: t.stickTrackId, title: d.title, artistId, albumId: d.album ? idFor(albums, `${artistId}\u0000${d.album}`) : 0,
-			genreId: 0, labelId: 0, keyId: 0, artworkId: t.artworkId, sampleRate: t.sampleRate ?? 44100, sampleDepth: 16,
+			genreId: 0, labelId: 0, keyId: key ? idFor(keyIds, key) : 0, artworkId: t.artworkId, sampleRate: t.sampleRate ?? 44100, sampleDepth: 16,
 			bitrate: t.bitrate ?? 0, fileSize: t.size, fileType: fileTypeOf(t.usbPath), durationSec: Math.round((d.durationMs ?? 0) / 1000),
 			tempoCenti: t.tempoCenti ?? 0, trackNumber: d.trackNumber ?? 0, discNumber: 0, year: d.year ?? 0, rating: 0, colorId: 0,
 			dateAdded: t.dateAdded ?? today, analyzePath: `${t.anlz.folder}/${t.anlz.stem}.DAT`, analyzeDate: today,
@@ -663,6 +681,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		[Table.tracks]: rows.map(trackRow),
 		[Table.artists]: [...artists].map(([name, aid]) => artistRow(aid, name)),
 		[Table.albums]: [...albums].map(([k, aid]) => albumRow(aid, albumArtist.get(k)!, k.split('\u0000')[1])),
+		[Table.keys]: [...keyIds].map(([name, kid]) => keyRow(kid, name)),
 		[Table.artwork]: [...new Set(onStick.map((t) => t.artworkId).filter(Boolean))].map((aid) => artworkRow(aid, artworkPath(aid, false))),
 		[Table.playlistTree]: tree,
 		[Table.playlistEntries]: entries,
@@ -710,7 +729,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		pdbSha1: createHash('sha1').update(pdb).digest('hex'),
 		contentSha1: contentFingerprint(pdb),
 		nextTrackId: plan.nextTrackId,
-		tracks: onStick,
+		tracks: onStick.map((t) => (desired.tracks.has(t.fileId) ? { ...t, key: trackKeys.get(t.fileId) ?? null } : t)),
 		artwork: [...artwork].map(([hash, aid]) => ({ id: aid, hash })),
 	};
 	writeRecord(root, next);

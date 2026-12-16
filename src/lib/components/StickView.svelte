@@ -20,7 +20,7 @@
 
   interface LibPlaylist { id: string; name: string; folderId: string | null; isSmart: boolean }
   interface Preview {
-    add: number; remove: number; recopy: number; reanalyse: number; conversions: number;
+    add: number; remove: number; recopy: number; reanalyse: number; rekey: number; conversions: number;
     bytesToCopy: number; bytesFreed: number; skipped: { label: string; reason: string }[]; empty: string[]; tracks: number;
     freeBytes: number; totalBytes: number; boothBytes: number;
     needsTakeover: false | 'rekordbox-export' | 'rekordbox-changed'; rekordboxRunning: boolean; tooBig: string[]; unanalysed: number; analysisActive: boolean;
@@ -358,8 +358,8 @@
         {#if !page.mounted}
           <p class="muted">Plug the stick in to sync it.</p>
         {:else if p}
-          {#if p.add || p.remove || p.recopy || p.reanalyse}
-            <p>Next sync: {[p.add && `add ${n(p.add, 'track')}`, p.remove && `remove ${p.remove}`, p.recopy && `copy ${p.recopy} again`, p.reanalyse && `update analysis for ${p.reanalyse}`].filter(Boolean).join(', ')}{#if p.conversions} ({p.conversions} converted for the player){/if}.</p>
+          {#if p.add || p.remove || p.recopy || p.reanalyse || p.rekey}
+            <p>Next sync: {[p.add && `add ${n(p.add, 'track')}`, p.remove && `remove ${p.remove}`, p.recopy && `copy ${p.recopy} again`, p.reanalyse && `update analysis for ${p.reanalyse}`, p.rekey && `update the key for ${p.rekey}`].filter(Boolean).join(', ')}{#if p.conversions} ({p.conversions} converted for the player){/if}.</p>
           {:else if p.tracks}
             <p class="muted">Up to date: {n(p.tracks, 'track')} on the stick.</p>
           {:else if !p.empty.length}
@@ -383,7 +383,7 @@
             <p class="problem">Not enough space: the sync needs {gb(p.bytesToCopy)} and the stick has {gb(p.freeBytes)} free.</p>
           {/if}
           <div class="actions">
-            <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || p.bytesToCopy > p.freeBytes || (!p.add && !p.remove && !p.recopy && !p.reanalyse && page.behind === 0)} onclick={() => sync()}>Sync</button>
+            <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || p.bytesToCopy > p.freeBytes || (!p.add && !p.remove && !p.recopy && !p.reanalyse && !p.rekey && page.behind === 0)} onclick={() => sync()}>Sync</button>
             <button class="button secondary" disabled={busy} onclick={eject}>{ejecting ? 'Ejecting…' : 'Eject'}</button>
           </div>
           <p class="hint">{REKORDBOX_SYNC_NOTE}</p>

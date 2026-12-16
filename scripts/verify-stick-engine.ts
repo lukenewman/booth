@@ -17,7 +17,7 @@ const { saveAnalysis, waveformPath } = await import('../src/lib/server/analysis/
 const { waveforms, encodeWaveforms } = await import('../src/lib/server/analysis/waveform');
 const { syncStick } = await import('../src/lib/server/stick/engine');
 const { readRecord } = await import('../src/lib/server/stick/record');
-const { readHistory, historyEntryRow } = await import('../src/lib/server/cdj/pdbRead');
+const { readHistory, historyEntryRow, readTableRows } = await import('../src/lib/server/cdj/pdbRead');
 const { buildDatabase, Table, rawRow, deviceString, STATIC_ROWS, hex } = await import('../src/lib/server/cdj/pdb');
 
 let failures = 0;
@@ -49,6 +49,9 @@ for (const k of names) {
 	writeFileSync(waveformPath(`f-${k}`) + '.tmp', encodeWaveforms(w));
 	saveAnalysis(db, `f-${k}`, { size: 1, mtimeMs: 1 }, { status: 'ok', durationMs: 8000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120, waveforms: w }, waveformPath(`f-${k}`) + '.tmp');
 }
+// Booth's key for two tracks (the same one), a Camelot tag on the third, nothing on the fourth.
+db.exec(`UPDATE file_analysis SET key = 'F#m', key_confidence = 0.9 WHERE file_id IN ('f-alpha', 'f-beta')`);
+db.prepare(`UPDATE audio_file SET tags = ? WHERE id = 'f-gamma'`).run(JSON.stringify({ key: '6B' }));
 const id = Object.fromEntries((db.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
 const p1 = createPlaylist(db, 'First');
 const p2 = createPlaylist(db, 'Second');
@@ -68,6 +71,18 @@ assert(rec1.tracks.length === 3 && existsSync(join(stick, 'PIONEER/rekordbox/exp
 assert(rec1.tracks.every((t) => existsSync(join(stick, t.usbPath)) && existsSync(join(stick, t.anlz.folder, `${t.anlz.stem}.DAT`)) && existsSync(join(stick, t.anlz.folder, `${t.anlz.stem}.EXT`))), 'audio and analysis for every track');
 const validate = Bun.spawnSync(['scripts/cdj-validate.sh', stick]);
 assert(validate.exitCode === 0, `both parsers accept the stick (${validate.stdout.toString().trim()} ${validate.stdout.toString().includes('FAIL') ? validate.stdout.toString() : ''})`);
+// Keys on the player (BOO-87): the key each track shows in Booth, one row per key; none for a track without one.
+const stickKeys = (root: string): Record<string, string | null> => {
+	const pdb = readFileSync(join(root, 'PIONEER/rekordbox/export.pdb'));
+	const u32 = (r: Uint8Array, at: number) => new DataView(r.buffer, r.byteOffset, r.byteLength).getUint32(at, true);
+	const rows = readTableRows(pdb, Table.keys);
+	const name = new Map(rows.map((r) => [u32(r, 0), String.fromCharCode(...r.subarray(9, 8 + (r[8] >> 1)))]));
+	if (name.size !== rows.length) return { duplicate: 'ids' };
+	if (new Set(name.values()).size !== rows.length) return { duplicate: 'names' };
+	const fileOf = new Map(readRecord(root)!.tracks.map((t) => [t.stickTrackId, t.fileId]));
+	return Object.fromEntries(readTableRows(pdb, Table.tracks).map((r) => [fileOf.get(u32(r, 0x48))!, u32(r, 0x20) ? (name.get(u32(r, 0x20)) ?? 'dangling') : null]));
+};
+assert(JSON.stringify(stickKeys(stick)) === JSON.stringify({ 'f-alpha': 'F#m', 'f-beta': 'F#m', 'f-gamma': 'Bb' }), `tracks carry the key Booth shows, its own analysis or the file's tag (${JSON.stringify(stickKeys(stick))})`);
 const lists = Bun.spawnSync([join(process.env.HOME!, '.cargo/bin/rekordcrate'), 'list-playlists', join(stick, 'PIONEER/rekordbox/export.pdb')]).stdout.toString();
 assert(lists.includes('First') && lists.includes('Second'), 'playlists on the stick');
 
@@ -78,10 +93,25 @@ assert(r2.ok && r2.copied === 0 && r2.kept === 3, 'second sync copies nothing');
 assert(readRecord(stick)!.tracks.every((t, i) => statSync(join(stick, t.usbPath)).mtimeMs === mtimes[i]), 'audio untouched');
 assert(JSON.stringify(readRecord(stick)!.tracks.map((t) => t.stickTrackId).sort()) === JSON.stringify(rec1.tracks.map((t) => t.stickTrackId).sort()), 'same track ids');
 
+// A key that changes in Booth reaches the stick at the next sync, with no audio or analysis rewritten.
+db.exec(`UPDATE file_analysis SET key = 'Am' WHERE file_id = 'f-beta'`);
+const { previewSync } = await import('../src/lib/server/stick/engine');
+const pKey = previewSync(db, stick, both, quiet);
+assert(pKey.rekey === 1 && !pKey.add && !pKey.recopy && !pKey.reanalyse, `the preview says one key is out of date (${pKey.rekey})`);
+const rKey = await syncStick(db, stick, both, quiet);
+assert(rKey.ok && rKey.copied === 0 && rKey.reanalysed === 0 && stickKeys(stick)['f-beta'] === 'Am' && stickKeys(stick)['f-alpha'] === 'F#m', `a changed key goes out (${JSON.stringify(stickKeys(stick))})`);
+
+assert(previewSync(db, stick, both, quiet).rekey === 0, 'and then nothing is');
+// A stick from before keys went out: the tracks that have one count.
+const { writeRecord } = await import('../src/lib/server/stick/record');
+const keyed = readRecord(stick)!;
+writeRecord(stick, { ...keyed, tracks: keyed.tracks.map(({ key: _, ...t }) => t) });
+assert(previewSync(db, stick, both, quiet).rekey === 3, 'an older stick wants its keys');
+writeRecord(stick, keyed);
+
 // 3. The player's history: one entry for a track that stays (beta), one for one that will go (alpha).
 const idOf = (k: string) => readRecord(stick)!.tracks.find((t) => t.fileId === `f-${k}`)!.stickTrackId;
 const pdbPath = join(stick, 'PIONEER/rekordbox/export.pdb');
-const { readTableRows } = await import('../src/lib/server/cdj/pdbRead');
 const current = readFileSync(pdbPath);
 const withHistory = (extraTrackRow = false) => buildDatabase(Object.values(Table).map((type) => ({
 	type,
@@ -119,6 +149,7 @@ assert(!cut.ok || cut.copied < 2, 'the sync stopped');
 assert(Buffer.compare(readFileSync(pdbPath), before) === 0, 'database untouched by the cut-short sync');
 const r5 = await syncStick(db, stick, { folderIds: [], playlistIds: [p2.id] }, quiet);
 assert(r5.ok && readRecord(stick)!.tracks.length === 4, 'the next sync completes');
+assert(stickKeys(stick)['f-delta'] === null, 'a track with no key has none on the stick');
 
 // 6. rekordbox running; a stick with someone else's export; no space.
 const blocked = await syncStick(db, stick, both, { ...quiet, rekordboxRunning: () => true });
@@ -139,7 +170,6 @@ assert(!!art && readFileSync(join(foreign, `PIONEER/Artwork/00001/a${art}.jpg`))
 const setUp = join(dir, 'setup');
 mkdirSync(join(setUp, 'PIONEER/rekordbox'), { recursive: true });
 writeFileSync(join(setUp, 'PIONEER/rekordbox/export.pdb'), readFileSync(pdbPath));
-const { writeRecord } = await import('../src/lib/server/stick/record');
 writeRecord(setUp, { version: 1, stickId: 'set-up', writtenAt: '', pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
 const fresh = await syncStick(db, setUp, both, quiet);
 assert(!fresh.ok && fresh.problem.kind === 'takeover-needed' && fresh.problem.reason === 'rekordbox-export', 'set up but never synced: the export is rekordbox\'s');
@@ -148,7 +178,6 @@ assert(freshOk.ok && readHistory(readFileSync(join(setUp, 'PIONEER/rekordbox/exp
 // 7. A takeover that clears rekordbox's leftovers, and one that keeps them.
 const { trackRow } = await import('../src/lib/server/cdj/pdb');
 const { anlzFolder, withPath } = await import('../src/lib/server/cdj/anlz');
-const { previewSync } = await import('../src/lib/server/stick/engine');
 const { cpSync, readdirSync } = await import('node:fs');
 const boothAlpha = readRecord(foreign)!.tracks.find((t) => t.usbPath.includes('alpha'))!.usbPath;
 const OLD = '/Contents/Old Artist/Old Album/old.mp3';
