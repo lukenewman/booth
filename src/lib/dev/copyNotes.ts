@@ -1,4 +1,4 @@
-// Copy-review notes made in the Your library gallery (BOO-214). They live in a file outside the
+// Copy-review notes made in the dev galleries (BOO-214). They live in a file outside the
 // repo (see the dev copy-notes endpoint) and attach to wording, not to a place on the page.
 
 export interface CopyNote {
@@ -11,6 +11,8 @@ export interface CopyNote {
   text: string;
   /** The card it sits in ("Sources", "Backups"…), or "Page". */
   card: string;
+  /** The gallery it was made in; missing means 'settings', the first one. */
+  gallery?: string;
   /** The state it was made in. */
   state: string;
   suggestion: string;
@@ -36,3 +38,5 @@ export const CARD_TICKET: Record<string, string> = {
 
 /** What a frame needs to draw a note's marker. */
 export interface NoteMarker { key: string; n: number; done: boolean }
+
+export const galleryOf = (n: Pick<CopyNote, 'gallery'>): string => n.gallery ?? 'settings';
