@@ -27,6 +27,7 @@
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
   import { hub } from '$lib/stores/hub.svelte';
+  import { statusBar } from '$lib/stores/statusBar.svelte';
   import { collection } from '$lib/stores/collection.svelte';
   import { onMount } from 'svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
@@ -95,6 +96,15 @@ import RecordingPill from './RecordingPill.svelte';
     if (res.ok) attnDetail = { id, data: await res.json() };
   }
   $effect(() => { if (!isAttention) attnDetail = null; });
+
+  // The title bar's status icons belong to this shell: the phone layout, pairing and the dev pages have none.
+  onMount(() => {
+    statusBar.available = true;
+    return () => {
+      statusBar.available = false;
+      statusBar.close();
+    };
+  });
 
   // First run lands on Your library: no nav in the URL and nothing connected yet. Daily launches open the library.
   // To open the hub on every launch, drop the anyConnected check.
@@ -206,7 +216,7 @@ import RecordingPill from './RecordingPill.svelte';
         onDeleted={() => explorerState.setNav({ section: 'library', item: 'all' })}
       />
     {:else if isAttention}
-      <AttentionView onChanged={() => c.reloadCounts()} openReleaseId={attnDetail?.id ?? null} onOpenRelease={openAttentionRelease} />
+      <AttentionView onChanged={() => { c.reloadCounts(); void hub.load(); }} openReleaseId={attnDetail?.id ?? null} onOpenRelease={openAttentionRelease} />
     {:else}
     <ListviewToolbar
       bind:query={explorerState.q}

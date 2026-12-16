@@ -1,10 +1,16 @@
 <script lang="ts">
   /**
-   * The desktop app's title bar (the window's own is hidden). Mostly a drag
-   * handle around the traffic lights; when an update has downloaded it carries
-   * a quiet "Restart to Update" callout, Zed-style, instead of a dialog.
+   * The desktop app's title bar (the window's own is hidden): a drag handle
+   * around the traffic lights, with the status icons at its right end. When an
+   * update has downloaded it also carries a quiet "Restart to Update" callout,
+   * Zed-style, instead of a dialog. A browser gets the same bar for the icons
+   * (`browser`), where there is no window to drag and nothing to update.
    */
   import { onMount } from 'svelte';
+  import StatusIcons from './status/StatusIcons.svelte';
+  import { statusBar } from '$lib/stores/statusBar.svelte';
+
+  let { browser = false }: { browser?: boolean } = $props();
 
   const POLL_MS = 60_000;
 
@@ -33,11 +39,21 @@
 
   /** Native title bars zoom (or minimize) on double-click; the page has to ask. */
   function onDoubleClick(e: MouseEvent) {
-    if ((e.target as HTMLElement).closest('.callout')) return;
+    if ((e.target as HTMLElement).closest('.callout, .status')) return;
     void fetch('/api/desktop/titlebar', { method: 'POST' });
   }
 
+  // The app's Space, Enter and Tab shortcuts would cancel those keys on the bar's buttons; with a popover open, no key is the app's.
+  function onKeydown(e: KeyboardEvent) {
+    if (statusBar.open || e.key === 'Enter' || e.key === ' ' || e.key === 'Tab') e.stopPropagation();
+  }
+
   onMount(() => {
+    if (browser) {
+      // Gives the page the same 38px the desktop app's mark does (app.css).
+      document.documentElement.setAttribute('data-titlebar', '');
+      return () => document.documentElement.removeAttribute('data-titlebar');
+    }
     void poll();
     const timer = setInterval(poll, POLL_MS);
     // "Check for Updates…" ends in a native dialog pointing at this button;
@@ -54,7 +70,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="titlebar" ondblclick={onDoubleClick}>
+<div class="titlebar" class:window={!browser} ondblclick={browser ? undefined : onDoubleClick} onkeydown={onKeydown}>
   <span class="title">booth</span>
   {#if pending && dismissed !== pending}
     <div class="callout" title="booth {pending} has downloaded">
@@ -64,6 +80,7 @@
       <button class="dismiss" onclick={() => (dismissed = pending)} aria-label="Dismiss until next launch">×</button>
     </div>
   {/if}
+  {#if statusBar.available}<StatusIcons />{/if}
 </div>
 
 <style>
@@ -80,10 +97,10 @@
     padding: 0 var(--space-3);
     background: var(--bg);
     border-bottom: 1px solid var(--border);
-    /* The whole strip moves the window, like a native title bar. */
-    -webkit-app-region: drag;
     user-select: none;
   }
+  /* The whole strip moves the window, like a native title bar. */
+  .titlebar.window { -webkit-app-region: drag; }
   .title {
     position: absolute;
     left: 50%;

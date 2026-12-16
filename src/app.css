@@ -35,8 +35,8 @@
      RecordingPill's lifted offset both derive from it, so they can't drift out
      of step when the art is resized. 8px of breathing room above and below. */
   --player-art: 72px;
-  /* Desktop app only: Booth draws the window's title bar itself (it carries
-     the "Restart to Update" callout), so the shells start below it. */
+  /* Booth draws its own title bar, in the desktop app (data-desktop) and in a
+     desktop-width browser (data-titlebar), so the shells start below it. */
   --titlebar-h: 0px;
   --player-bar-h: calc(var(--player-art) + 16px);
 
@@ -67,7 +67,7 @@
   --wave-compare-rekordbox: rgba(255, 210, 40, .8);
 }
 
-html[data-desktop] { --titlebar-h: 38px; }
+html[data-desktop], html[data-titlebar] { --titlebar-h: 38px; }
 
 * { box-sizing: border-box; }
 

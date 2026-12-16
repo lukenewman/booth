@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import DesktopShell from '$lib/components/DesktopShell.svelte';
+  import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
   import MobileShell from '$lib/components/MobileShell.svelte';
   import ShortcutOverlay from '$lib/components/ShortcutOverlay.svelte';
   import { installKeyboard } from '$lib/keyboard.svelte';
@@ -23,6 +24,9 @@
   // for this route (see +page.ts) — the server cannot know it, and rendering
   // one shell then hydrating into the other would flash and double-fetch.
   let isMobile = $state(false);
+
+  // The desktop app's bar is drawn by the layout; a desktop-width browser gets its own, for the status icons.
+  const inDesktopApp = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-desktop');
 
   let probed = $state(false);
   let shortcutOpen = $state(false);
@@ -320,6 +324,7 @@
   {#if isMobile}
     <MobileShell />
   {:else}
+    {#if !inDesktopApp && !CLOUD}<DesktopTitlebar browser />{/if}
     <DesktopShell />
   {/if}
   <ShortcutOverlay open={shortcutOpen} onClose={() => (shortcutOpen = false)} />
