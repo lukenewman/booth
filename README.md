@@ -15,8 +15,8 @@ bun install
 bun dev          # http://localhost:5173
 ```
 
-The first run walks you through pasting a Discogs token and connecting the
-Apple Music library. Data lives in `~/.booth/`. `ffmpeg` (`brew install ffmpeg`)
+The first run explains what a source is and walks you through connecting your
+first one: iTunes, a folder of files, or Discogs. Data lives in `~/.booth/`. `ffmpeg` (`brew install ffmpeg`)
 is needed for tempo analysis, artwork and audio fingerprints.
 
 - `bun check`: type-check
