@@ -96,6 +96,10 @@ const at = (name: string) => `/Contents/Synth/Tones/${name}`;
 	writeFileSync(join(root, 'Contents/Synth/Blocked'), 'a file where a folder should be');
 	assert(!moveIntoPlace(root, 'House/beta.mp3', '/Contents/Synth/Blocked/beta.mp3') && existsSync(join(root, 'House/beta.mp3')), "a move that can't happen leaves the song where it was");
 
+	copy(L('spare.mp3'), join(root, at('occupied.mp3')));
+	const size = statSync(join(root, at('occupied.mp3'))).size;
+	assert(!moveIntoPlace(root, 'House/beta.mp3', at('occupied.mp3')) && existsSync(join(root, 'House/beta.mp3')) && statSync(join(root, at('occupied.mp3'))).size === size, 'a move never lands on top of another song');
+
 	const stopped = new AbortController();
 	stopped.abort();
 	const cut = await findReusable(db, root, ['House'], [], { signal: stopped.signal });

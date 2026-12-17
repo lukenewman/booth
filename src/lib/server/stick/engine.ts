@@ -496,9 +496,16 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	let reuse: Reuse | null = null;
 	let toMove: PlannedTrack[] = [];
 	if (folders.length) {
-		const found = await findReusable(db, root, folders, plan.copy, { signal: opts.signal, onProgress: (done, total) => progress({ phase: 'reusing', done, total }) });
+		const found = await findReusable(db, root, folders, plan.copy, {
+			signal: opts.signal,
+			onProgress: (done, total) => progress({ phase: 'reusing', done, total }),
+			own: [...(record?.tracks ?? []).map((t) => t.usbPath), ...(record?.claimed ?? [])],
+			taken: [...[...plan.copy, ...plan.reanalyse, ...plan.keep].map((p) => p.usbPath), ...(record?.tracks ?? []).map((t) => t.usbPath)],
+		});
 		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
 		reuse = found;
+		// Something of yours is at the path Booth would use: the track goes beside it.
+		for (const p of plan.copy) p.usbPath = found.paths.get(p.fileId) ?? p.usbPath;
 		toMove = plan.copy.filter((p) => found.moves.has(p.fileId));
 		plan.copy = plan.copy.filter((p) => !found.moves.has(p.fileId));
 		plan.bytesToCopy = plan.copy.reduce((n, p) => n + p.bytes, 0);
@@ -513,6 +520,12 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const failed: SyncResult['failed'] = [];
 	const today = new Date().toISOString().slice(0, 10);
 	const label = (p: PlannedTrack) => `${p.desired.artist} — ${p.desired.title}`;
+
+	// Until the first sync completes, note which paths were free when it started, so a sync cut short can tell its own files from yours.
+	if (record && !record.pdbSha1) {
+		const free = [...toMove, ...plan.copy].map((p) => p.usbPath).filter((p) => !existsSync(join(root, p)));
+		if (free.length) writeRecord(root, { ...record, claimed: [...new Set([...(record.claimed ?? []), ...free])] });
+	}
 
 	// 2. Move, then copy.
 	const copied: PlannedTrack[] = [];
@@ -790,6 +803,8 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		// A track that didn't reach the stick keeps its original, though the library has it too.
 		const notPlaced = new Set(plan.copy.filter((p) => !placedIds.has(p.fileId)).map((p) => reuse.fingerprints.get(p.fileId)).filter((f): f is string => !!f && !onStickAudio.has(f)));
 		leftInOldFolders = await clearOldFolders(db, root, folders, reuse.songs.filter((s) => !s.fingerprint || !notPlaced.has(s.fingerprint)), onStickAudio);
+		// Files missing because they're cleared and because the stick is gone look alike: make sure it's still there.
+		if (readRecord(root)?.stickId !== next.stickId) throw new Error('the stick went away while its old folders were being cleared');
 	}
 	progress({ phase: 'done', done: 1, total: 1 });
 	return {

@@ -59,6 +59,11 @@ export interface StickRecord {
 	nextTrackId: number;
 	tracks: StickTrack[];
 	artwork: { id: number; hash: string }[];
+	/**
+	 * While a stick's first sync is under way: paths that were free when it started, so what's there after a
+	 * sync cut short is Booth's own and can be written over. Gone once a sync completes (BOO-269).
+	 */
+	claimed?: string[];
 }
 
 export const recordPath = (root: string) => join(root, 'PIONEER/booth/stick.json');

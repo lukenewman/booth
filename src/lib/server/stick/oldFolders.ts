@@ -6,7 +6,8 @@
  * known to be somewhere else: in Booth's area on the stick, or in a library
  * file off it. A library file that lives on the stick itself (a folder source
  * pointing at it) is never moved or cleared, and doesn't make a copy safe to
- * clear. Anything not recognised stays, and so does its folder.
+ * clear. Anything not recognised stays, and so does its folder. Nor does a song
+ * ever go on top of one already at its path, unless Booth put that there.
  */
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
@@ -28,6 +29,8 @@ export interface Reuse {
 	moves: Map<string, string>;
 	/** File id → the library file's fingerprint, for the planned copies. */
 	fingerprints: Map<string, string>;
+	/** File id → another usbPath, for planned copies whose own is taken by something that isn't Booth's. */
+	paths: Map<string, string>;
 }
 
 /** The MD5 of nothing: what any file with no audio in it fingerprints as, so never proof of a match. */
@@ -91,21 +94,31 @@ function songsIn(root: string, folder: string): string[] {
 	}
 }
 
+/** "/a/b.mp3" → "/a/b (2).mp3", as stickPathFor numbers them. */
+const numbered = (path: string, n: number) => `${path.slice(0, path.length - extname(path).length)} (${n})${extname(path)}`;
+
 /** Reads only: nothing on the stick or in the library changes. Cut short by `signal`, it promises nothing. */
 export async function findReusable(
 	db: Database,
 	root: string,
 	folders: string[],
 	copies: PlannedTrack[],
-	opts: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal } = {},
+	opts: {
+		onProgress?: (done: number, total: number) => void;
+		signal?: AbortSignal;
+		/** Stick paths Booth wrote itself, which a copy may replace. */
+		own?: Iterable<string>;
+		/** Every stick path this sync uses, so a renumbered one doesn't land on another track's. */
+		taken?: Iterable<string>;
+	} = {},
 ): Promise<Reuse> {
-	const paths = [...new Set(folders)].flatMap((f) => songsIn(root, f));
+	const found = [...new Set(folders)].flatMap((f) => songsIn(root, f));
 	const songs: OldSong[] = [];
-	opts.onProgress?.(0, paths.length);
-	for (const path of paths) {
+	opts.onProgress?.(0, found.length);
+	for (const path of found) {
 		if (opts.signal?.aborted) break;
 		songs.push({ path, fingerprint: await fingerprintOf(join(root, path)) });
-		opts.onProgress?.(songs.length, paths.length);
+		opts.onProgress?.(songs.length, found.length);
 	}
 
 	const isLibraryFile = libraryOnStick(db, root);
@@ -113,16 +126,34 @@ export async function findReusable(
 	const row = db.prepare(`SELECT path, fingerprint, size, mtime_ms FROM audio_file WHERE id = ?`);
 	const moves = new Map<string, string>();
 	const fingerprints = new Map<string, string>();
+	const paths = new Map<string, string>();
 	const promised = new Set<string>();
+	const own = new Set([...(opts.own ?? [])].map(fold));
+	const taken = new Set([...(opts.taken ?? [])].map(fold));
+	/** A path the track may use, and whether its audio is there already (moved by a sync that was cut short). */
+	const settle = async (p: PlannedTrack, fp: string | null): Promise<{ path: string; there: boolean }> => {
+		for (let path = p.usbPath, n = 2; ; path = numbered(p.usbPath, n++)) {
+			if (path !== p.usbPath && taken.has(fold(path))) continue;
+			if (!existsSync(join(root, path))) return { path, there: false };
+			// A library file living there is yours: taking it on as Booth's copy would mean deleting it one day.
+			if (isLibraryFile.has(fold(path.slice(1)))) continue;
+			if (!p.convert && fp && (await fingerprintOf(join(root, path))) === fp) return { path, there: true };
+			if (own.has(fold(path))) return { path, there: false };
+		}
+	};
 	for (const p of copies) {
 		if (opts.signal?.aborted) break;
 		const fp = await libraryFingerprint(p.desired.path, row.get(p.fileId) as LibraryFile | null);
+		const at = await settle(p, fp);
+		if (at.path !== p.usbPath) {
+			paths.set(p.fileId, at.path);
+			taken.add(fold(at.path));
+		}
 		if (!fp) continue;
 		fingerprints.set(p.fileId, fp);
 		if (p.convert) continue;
-		// Moved by an earlier sync that was cut short before it could write that down.
-		if (existsSync(join(root, p.usbPath)) && (await fingerprintOf(join(root, p.usbPath))) === fp) {
-			moves.set(p.fileId, p.usbPath);
+		if (at.there) {
+			moves.set(p.fileId, at.path);
 			continue;
 		}
 		const ext = extname(p.usbPath).toLowerCase();
@@ -132,18 +163,19 @@ export async function findReusable(
 		moves.set(p.fileId, song.path);
 	}
 	if (opts.signal?.aborted) moves.clear();
-	return { songs, moves, fingerprints };
+	return { songs, moves, fingerprints, paths };
 }
 
 /** The `._` file macOS keeps beside a file on a FAT drive. */
 const companion = (path: string) => join(dirname(path), `._${basename(path)}`);
 
-/** Moves one song to usbPath; true when the right audio is there afterwards. */
+/** Moves one song to usbPath; true when the right audio is there afterwards. Never onto another file. */
 export function moveIntoPlace(root: string, from: string, usbPath: string): boolean {
 	const src = join(root, from);
 	const dest = join(root, usbPath);
 	try {
 		if (src !== dest) {
+			if (existsSync(dest)) return false;
 			mkdirSync(dirname(dest), { recursive: true });
 			renameSync(src, dest);
 		}

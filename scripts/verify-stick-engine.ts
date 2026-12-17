@@ -3,7 +3,7 @@
 // short, rekordbox checks and takeover, and running out of space.
 // Needs ffmpeg; also runs scripts/cdj-validate.sh on the result.
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -351,6 +351,47 @@ assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD
 	const gBefore = JSON.stringify(shas(g));
 	const rg = await syncStick(db8, g, sel(first, second, longList), { ...quiet, oldFolders, freeBytes: () => MARGIN + 1000 });
 	assert(!rg.ok && rg.problem.kind === 'no-space' && JSON.stringify(shas(g)) === gBefore, 'one that still does not fit stops with nothing changed');
+
+	// Something already sits where Booth would put a song: a rekordbox export's own version, say.
+	const CONTENTS = 'Contents/Synth/Tones';
+	const k = used('old-occupied');
+	tone(join(k, CONTENTS, 'one.mp3'), 2600);
+	tone(join(k, CONTENTS, 'two.mp3'), 2700);
+	db8.prepare(`INSERT INTO audio_file (id, path) VALUES ('g-there', ?)`).run(join(k, CONTENTS, 'two.mp3'));
+	tone(join(k, CONTENTS, 'lossless.aif'), 2800);
+	const kBefore = shas(k, 'Contents');
+	const rk = await syncStick(db8, k, sel(first, second, losslessList), { ...quiet, oldFolders });
+	const kAfter = shas(k, 'Contents');
+	assert(rk.ok && rk.reused === 3 && rk.copied === 1 && Object.entries(kBefore).every(([p, sha]) => kAfter[p] === sha), `a different song already at a path is never overwritten, by a move or a copy (${JSON.stringify(kAfter)})`);
+	assert(readRecord(k)!.tracks.every((t) => !(t.usbPath.slice(1) in kBefore) && existsSync(join(k, t.usbPath)) && t.anlz.folder === anlzFolder(t.usbPath)) && Bun.spawnSync(['scripts/cdj-validate.sh', k]).exitCode === 0, "Booth's songs go beside it, and the database points at them");
+
+	// The library file itself at that path: Booth mustn't take it on as its own copy, or it would go when unticked.
+	const m = join(dir, 'old-library-there');
+	mkdirSync(join(m, CONTENTS), { recursive: true });
+	mkdirSync(join(m, 'First'), { recursive: true });
+	writeFileSync(join(m, CONTENTS, 'one.mp3'), readFileSync(join(lib8, 'one.mp3')));
+	db8.prepare(`UPDATE audio_file SET path = ? WHERE id = 'g-there'`).run(join(m, CONTENTS, 'one.mp3'));
+	const rm = await syncStick(db8, m, sel(first), { ...quiet, oldFolders });
+	assert(rm.ok && !readRecord(m)!.tracks.some((t) => t.usbPath === `/${CONTENTS}/one.mp3`) && existsSync(join(m, CONTENTS, 'one.mp3')), "a library file on the stick isn't taken on as Booth's copy");
+	db8.prepare(`DELETE FROM audio_file WHERE id = 'g-there'`).run();
+
+	// A converted song left by a sync that was cut short is Booth's own: no second copy.
+	const c2 = join(dir, 'old-flac-cut');
+	mkdirSync(join(c2, 'Lossless'), { recursive: true });
+	writeFileSync(join(c2, 'Lossless/lossless.flac'), readFileSync(join(lib8, 'lossless.flac')));
+	writeRecord(c2, { version: 1, stickId: 'cut', writtenAt: '', pdbSha1: null, nextTrackId: 1, tracks: [], artwork: [] });
+	const halt = new AbortController();
+	const cut1 = await syncStick(db8, c2, sel(losslessList), { ...quiet, oldFolders: flacFolder, signal: halt.signal, onProgress: (p) => { if (p.phase === 'copying' && p.done === 1) halt.abort(); } });
+	const cut2 = await syncStick(db8, c2, sel(losslessList), { ...quiet, oldFolders: flacFolder });
+	assert(!cut1.ok && cut2.ok && JSON.stringify(Object.keys(shas(c2, 'Contents'))) === JSON.stringify([`${CONTENTS}/lossless.aif`]), `a converted song is written again in place (${Object.keys(shas(c2, 'Contents')).join(', ')})`);
+
+	// Pulled while the old folders are being cleared: not a finished sync.
+	const pulled = used('old-pulled');
+	const pulledRun = await syncStick(db8, pulled, sel(first, second), { ...quiet, oldFolders, onProgress: (p) => { if (p.phase === 'cleaning' && existsSync(join(pulled, 'PIONEER/booth/stick.json')) && readRecord(pulled)!.tracks.length) renameSync(pulled, `${pulled}-away`); } }).then((r) => r.ok, () => 'threw');
+	renameSync(`${pulled}-away`, pulled);
+	assert(pulledRun === 'threw', `a stick pulled while clearing isn't reported as synced (${pulledRun})`);
+	const rp = await syncStick(db8, pulled, sel(first, second), { ...quiet, oldFolders });
+	assert(rp.ok && rp.copied === 0 && rp.leftInOldFolders.includes('Second/unknown.mp3') && existsSync(join(pulled, 'Second/unknown.mp3')), 'and the next sync carries on from there');
 
 	const h = used('old-cut');
 	const tonesBefore = await audioOn(h);
