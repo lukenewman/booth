@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * What a source is, before the first run asks for one (BOO-251): three places music lives, drawn
-   * flowing into one library, where a record that's in two of them is one entry. Made-up music.
+   * flowing into one library, with notes in the margins pointing at what to see. Made-up music.
    */
   import { onMount } from 'svelte';
   import type { SourceChoice } from '$lib/firstRun';
@@ -21,6 +21,15 @@
     { title: 'Paper Lanterns', artist: 'Night Bus Trio', art: '#94784a', from: ['discogs'] },
   ];
 
+  /** From the notes to the three cards, the library and Slow Tide. */
+  const ARROWS = [
+    'M46 160 C52 122 84 102 124 102',
+    'M100 196 L124 197',
+    'M46 228 C52 272 84 294 124 294',
+    'M532 44 C566 48 590 66 600 100',
+    'M824 216 C824 186 800 170 766 170',
+  ];
+
   let heading: HTMLElement;
   onMount(() => heading.focus({ preventScroll: true }));
 </script>
@@ -31,9 +40,10 @@
 
 <div class="intro">
   <h1 bind:this={heading} tabindex="-1">Your music lives in a few places</h1>
-  <p class="sub">Booth calls each one a source. Connect them, and everything shows up as one library. Your files stay where they are.</p>
 
-  <div class="picture" role="img" aria-label="iTunes, a folder and Discogs each hold a few records. Lines lead from all three into one Booth library, where a record that is in both iTunes and Discogs is listed once.">
+  <div class="picture" role="img" aria-label="iTunes, a folder, Discogs and more each hold some of your music. Booth calls each one a source. Everything shows up as one library in Booth, where a record you have in two places shows up once.">
+    <p class="note each">Booth calls each one a source</p>
+    <p class="note all">Everything shows up as one library in Booth</p>
     <div class="sources">
       {#each SOURCES as s (s.kind)}
         <div class="source" style:--tone={SOURCE_ICONS[s.kind].tone}>
@@ -41,11 +51,13 @@
           {#each s.holds as title (title)}<span class="holds">{title}</span>{/each}
         </div>
       {/each}
+      <div class="more">and more…</div>
     </div>
-    <svg class="lines" viewBox="0 0 100 300" preserveAspectRatio="none">
-      <path d="M0 50 C60 50 40 150 100 150" style:stroke={SOURCE_ICONS.itunes.tone} />
-      <path d="M0 150 L100 150" style:stroke={SOURCE_ICONS.folder.tone} />
-      <path d="M0 250 C60 250 40 150 100 150" style:stroke={SOURCE_ICONS.discogs.tone} />
+    <svg class="lines" viewBox="0 0 100 328" preserveAspectRatio="none">
+      <path d="M0 42 C60 42 40 164 100 164" style:stroke={SOURCE_ICONS.itunes.tone} />
+      <path d="M0 138 C50 138 50 164 100 164" style:stroke={SOURCE_ICONS.folder.tone} />
+      <path d="M0 234 C60 234 40 164 100 164" style:stroke={SOURCE_ICONS.discogs.tone} />
+      <path d="M0 308 C60 308 40 164 100 164" style:stroke="var(--text-subtle)" />
     </svg>
     <div class="library">
       <span class="label">Your library in Booth</span>
@@ -57,23 +69,36 @@
         </div>
       {/each}
     </div>
+    <p class="note twice">A record you have in two places shows up once</p>
+    <!-- Drawn over the picture at its full width, where everything has a fixed place. -->
+    <svg class="arrows" viewBox="0 0 900 388">
+      <defs><marker id="intro-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M2 1 L8 5 L2 9" /></marker></defs>
+      {#each ARROWS as d (d)}<path {d} marker-end="url(#intro-arrow)" />{/each}
+    </svg>
   </div>
 
-  <p class="aside">A record you have in two places shows up once.</p>
   <button class="next" onclick={onNext}>Get started</button>
 </div>
 
 <style>
-  .intro { width: 100%; max-width: 780px; text-align: center; }
-  h1 { font-size: 26px; font-weight: 600; margin: 0 0 8px; outline: none; }
-  .sub { color: var(--text-muted); margin: 0 auto 30px; max-width: 560px; line-height: 1.5; }
-  .picture { display: grid; grid-template-columns: minmax(0, 220px) minmax(50px, 120px) minmax(0, 300px); justify-content: center; align-items: center; text-align: left; }
-  .sources { display: grid; grid-template-rows: repeat(3, 84px); gap: 12px; }
+  .intro { width: 100%; max-width: 900px; text-align: center; }
+  h1 { font-size: 26px; font-weight: 600; margin: 0 0 24px; outline: none; }
+  .picture { position: relative; display: grid; grid-template-columns: 130px 220px 120px 290px 140px; grid-template-rows: 60px 328px; align-items: center; text-align: left; margin-bottom: 30px; }
+  .note { margin: 0; color: var(--accent-strong); font-size: 14px; line-height: 1.35; text-wrap: balance; }
+  .each { grid-area: 2 / 1; width: 96px; padding-bottom: 60px; }
+  .all { grid-area: 1 / 2 / 2 / 5; align-self: start; margin-left: 226px; width: 172px; text-align: center; }
+  .twice { grid-area: 2 / 5; width: 112px; margin-left: 24px; padding-top: 60px; }
+  .sources { grid-area: 2 / 2; }
+  .lines { grid-area: 2 / 3; }
+  .library { grid-area: 2 / 4; }
+  .arrows { position: absolute; inset: 0; width: 900px; height: 388px; pointer-events: none; fill: none; stroke: var(--accent-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .sources { display: grid; grid-template-rows: repeat(3, 84px) 40px; gap: 12px; }
+  .more { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border); border-radius: 8px; color: var(--text-subtle); font-size: 12px; }
   .source { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 14px; background: var(--bg-raised); border: 1px solid var(--border); border-left: 3px solid var(--tone); border-radius: 8px; }
   .name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; margin-bottom: 2px; }
   .holds { color: var(--text-subtle); font-size: 12px; padding-left: 24px; }
   .icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .lines { width: 100%; height: 276px; }
+  .lines { width: 100%; height: 328px; }
   .lines path { fill: none; stroke-width: 2; stroke-dasharray: 5 6; vector-effect: non-scaling-stroke; opacity: 0.75; animation: flow 1.2s linear infinite; }
   @keyframes flow { to { stroke-dashoffset: -11; } }
   @media (prefers-reduced-motion: reduce) { .lines path { animation: none; } }
@@ -86,6 +111,18 @@
   .title { font-size: 13px; }
   .artist { color: var(--text-subtle); font-size: 11px; }
   .from { display: flex; gap: 6px; }
+  /* No room for margins: the notes go above and below the picture, without arrows. */
+  @media (max-width: 947px) {
+    .picture { grid-template-columns: minmax(0, 220px) minmax(50px, 120px) minmax(0, 300px); grid-template-rows: auto; justify-content: center; row-gap: 14px; }
+    .note { width: auto; margin: 0; padding: 0; text-align: center; }
+    .each { grid-area: 1 / 1 / 2 / 4; }
+    .sources { grid-area: 2 / 1; }
+    .lines { grid-area: 2 / 2; }
+    .library { grid-area: 2 / 3; }
+    .all { grid-area: 3 / 1 / 4 / 4; }
+    .twice { grid-area: 4 / 1 / 5 / 4; margin-top: -8px; }
+    .arrows { display: none; }
+  }
   /* A narrow window: the sleeves and artists go, so titles keep to a line. */
   @media (max-width: 620px) {
     .picture { grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1.25fr); }
@@ -95,7 +132,6 @@
     .record { gap: 6px; }
     .from { gap: 3px; }
   }
-  .aside { margin: 18px 0 22px; color: var(--text-subtle); font-size: 12px; }
   .next { height: 36px; padding: 0 20px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--bg-sunken); font: inherit; font-weight: 500; cursor: pointer; }
   .next:hover { background: var(--accent-strong); }
   .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
