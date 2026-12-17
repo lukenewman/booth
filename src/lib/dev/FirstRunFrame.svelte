@@ -3,6 +3,8 @@
    * One made-up state of the first run, for the gallery's frames (BOO-205). The fake server is in
    * place before any screen mounts, so nothing reaches the real one.
    */
+  import './ownStorage';
+  import DesktopShell from '$lib/components/DesktopShell.svelte';
   import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
   import FirstRun from '$lib/components/firstrun/FirstRun.svelte';
   import { firstRun } from '$lib/stores/firstRun.svelte';
@@ -14,7 +16,7 @@
   const id = new URLSearchParams(location.search).get('state');
   const state = FIRST_RUN_STATES.find((s) => s.id === id) ?? FIRST_RUN_STATES[0];
 
-  const fake = createFakeServer({ itunes: 'works', folder: 'works', discogs: 'works', view: state.view });
+  const fake = createFakeServer({ itunes: 'works', folder: 'works', discogs: 'works', view: state.view, furnished: true });
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
     const answer = state.answers?.[`${init?.method ?? 'GET'} ${path}`];
@@ -53,7 +55,7 @@
 
 <GalleryFrame id={state.id} {drive}>
   <DesktopTitlebar browser />
-  <div class="page"><FirstRun offerRestore={!state.noRestore} /></div>
+  <div class="page">{#if state.nav}<DesktopShell />{:else}<FirstRun offerRestore={!state.noRestore} />{/if}</div>
 </GalleryFrame>
 
 <style>
@@ -61,4 +63,5 @@
   .page { display: flow-root; }
   /* The frame is as tall as its page, so the page can't be as tall as its frame. */
   .page :global(.first-run) { height: auto; min-height: 480px; overflow: visible; }
+  .page :global(.shell) { height: 640px; }
 </style>

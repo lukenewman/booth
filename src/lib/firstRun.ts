@@ -1,4 +1,5 @@
 // The first run's rules (BOO-251): what each connected source is doing and when Continue opens. Shared by server and page, so no server imports.
+import type { NavValue } from './nav';
 
 /** The first-visit notes, in the order someone would meet them. */
 export const NOTE_KEYS = ['browse', 'gig', 'stick', 'settings', 'intake'] as const;
@@ -58,4 +59,14 @@ export function broughtIn(was: FirstRunView | null, now: FirstRunView): boolean 
   if (was.tracks !== now.tracks || was.releases !== now.releases) return true;
   const working = new Set(was.sources.filter((s) => s.state === 'working').map((s) => s.id));
   return now.sources.some((s) => s.state !== 'working' && working.has(s.id));
+}
+
+/** The note for a place in the app, if it has one. Needs attention and plain playlists don't. */
+export function noteFor(nav: NavValue, isGig: boolean): NoteKey | null {
+  if (nav.section === 'hub') return 'settings';
+  if (nav.section === 'stick') return 'stick';
+  if (nav.section === 'playlist') return isGig ? 'gig' : null;
+  if (nav.section !== 'library') return null;
+  if (nav.item === 'all') return 'browse';
+  return nav.item === 'unvetted' || nav.item === 'untagged' ? 'intake' : null;
 }

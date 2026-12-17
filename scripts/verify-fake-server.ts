@@ -90,6 +90,25 @@ for (const kind of connects) {
   eq([pick.length > 0, made.playlists], [true, pick.length], 'iTunes playlists can be picked and brought in');
 }
 {
+  const s = fake({ discogs: 'slow' });
+  const list = async (what: string) => (await (await s.f(`/api/library/${what}`)).json()) as { items: unknown[]; total: number };
+  eq((await list('releases')).total, 0, 'Browse is empty before anything lands');
+  await s.itunes(); await s.discogs();
+  s.wait(3);
+  const before = await list('releases?limit=50');
+  eq([before.items.length > 0, before.total], [true, (await s.view()).releases], 'Browse has what landed, and says the same total');
+  s.wait(25);
+  eq((await list('releases?limit=50')).items.length > before.items.length, true, 'and more once the next source lands');
+  eq((await list('tracks?starred=1')).total, 0, 'nothing is starred yet');
+}
+{
+  const s = fake({});
+  const made = await (await s.post('/api/playlists', { name: 'Friday', targetMinutes: 90 })).json() as { id: string };
+  const listed = await (await s.f('/api/playlists')).json() as { items: { id: string }[] };
+  const open = await (await s.f(`/api/playlists/${made.id}`)).json() as { name: string; isGig: boolean };
+  eq([listed.items.map((p) => p.id), open.name, open.isGig], [[made.id], 'Friday', true], 'a new gig can be made and opened');
+}
+{
   const pinned: FirstRunView = { step: 'coming-in', releases: 1, tracks: 2, sources: [], canContinue: true, notes: ['gig'] };
   eq(await fake({ view: pinned }).view(), pinned, 'a given view is the answer');
 }

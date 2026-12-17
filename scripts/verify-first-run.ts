@@ -13,7 +13,7 @@
  */
 import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
-import { arrivalState, broughtIn, type ArrivalInput, type FirstRunView } from '../src/lib/firstRun';
+import { arrivalState, broughtIn, noteFor, type ArrivalInput, type FirstRunView } from '../src/lib/firstRun';
 import { dismissNote, finishFirstRun, firstRunView, type FirstRunDeps } from '../src/lib/server/library/firstRun';
 
 let failed = 0;
@@ -78,6 +78,16 @@ eq(v({ online: false, items: 0 }), 'offline', 'drive unplugged');
   eq(broughtIn(at(1, 'done'), at(1, 'working')), false, 'a source that started');
   eq(broughtIn(null, at(1, 'done')), false, 'the first look has nothing to compare with');
 }
+
+// Which first-visit note goes where.
+eq(noteFor({ section: 'library', item: 'all' }, false), 'browse', 'browse');
+eq(noteFor({ section: 'library', item: 'unvetted' }, false), 'intake', 'unvetted');
+eq(noteFor({ section: 'library', item: 'untagged' }, false), 'intake', 'untagged');
+eq(noteFor({ section: 'hub', item: 'library' }, false), 'settings', 'settings');
+eq(noteFor({ section: 'stick', item: 's1' }, false), 'stick', 'stick');
+eq(noteFor({ section: 'playlist', item: 'p1' }, true), 'gig', 'gig');
+eq(noteFor({ section: 'playlist', item: 'p1' }, false), null, 'a plain playlist has none');
+eq(noteFor({ section: 'library', item: 'attention' }, false), null, 'nor does needs attention');
 
 // Who sees it, and where they resume.
 const emptyDb = newDb();

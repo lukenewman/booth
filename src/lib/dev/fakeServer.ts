@@ -2,6 +2,7 @@
 // what the first run's screens ask, with each source behaving as chosen, and nothing it's asked
 // reaches the real one. What a source is doing comes from the same rules the real server uses.
 import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
+import { createFakeLibrary } from './fakeLibrary';
 
 export type Behaviour = 'works' | 'slow' | 'empty' | 'blocked' | 'fails';
 export interface FakeOptions {
@@ -10,6 +11,8 @@ export interface FakeOptions {
   discogs: Behaviour;
   /** Pins /api/first-run to this view, for a gallery state. */
   view?: FirstRunView;
+  /** The library already has a playlist, a gig and a stick. */
+  furnished?: boolean;
   now?: () => number;
 }
 
@@ -60,6 +63,8 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
     return { step: finished ? 'done' : sources.length ? 'coming-in' : 'question', ...v, canContinue: canContinue(v), notes: NOTE_KEYS.filter((k) => !seen.has(k)) };
   }
 
+  const library = createFakeLibrary(view, !!o.furnished);
+
   const connect = (kind: SourceChoice, id: string, name: string) => {
     const there = sources.find((s) => s.id === id);
     if (there) there.syncedFrom = now();
@@ -104,6 +109,7 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
         return json({ items: o.itunes === 'empty' ? [] : PLAYLISTS });
       case 'POST /api/playlists/import/music': {
         const picked = PLAYLISTS.filter((p) => (body.pick as string[] | undefined)?.includes(p.sourceId));
+        for (const p of picked) library.addPlaylist(p.name, p.count);
         return json({ playlists: picked.length, folders: 0, tracks: picked.reduce((n, p) => n + p.count, 0), missing: 0, duplicates: 0 });
       }
 
@@ -132,6 +138,8 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
       case 'GET /api/cloud/status':
         return json({ configured: false, detached: false });
     }
+    const known = library.answer(method, url, body);
+    if (known !== undefined) return json(known);
     console.info('[fake server] not sent:', method, url.pathname);
     return json({});
   }) as typeof fetch;

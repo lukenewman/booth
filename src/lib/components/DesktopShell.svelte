@@ -25,6 +25,8 @@
   import SourceModal from './hub/SourceModal.svelte';
   import LibraryHub from './hub/LibraryHub.svelte';
   import BackupNudge from './BackupNudge.svelte';
+  import FirstVisitNote from './firstrun/FirstVisitNote.svelte';
+  import { noteFor } from '$lib/firstRun';
 import RecordingPill from './RecordingPill.svelte';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { hub } from '$lib/stores/hub.svelte';
@@ -105,6 +107,12 @@ import RecordingPill from './RecordingPill.svelte';
       statusBar.available = false;
       statusBar.close();
     };
+  });
+
+  // A new DJ's first visit to each part of the app. The open playlist can still be the last one while the next loads.
+  const note = $derived.by(() => {
+    const key = noteFor(explorerState.nav, isGig && playlists.openPlaylist?.id === explorerState.nav.item);
+    return key && firstRun.view?.step === 'done' && firstRun.view.notes.includes(key) ? key : null;
   });
 
   // Continue can be pressed with music still arriving: Browse fills in as it lands.
@@ -199,6 +207,7 @@ import RecordingPill from './RecordingPill.svelte';
   />
 
   <section class="middle">
+    {#if note}<FirstVisitNote {note} />{/if}
     {#if isHub}
       <LibraryHub />
     {:else if isStick}

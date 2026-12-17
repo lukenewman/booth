@@ -1,6 +1,6 @@
 // The first run's states for its gallery (dev only, BOO-205), in the order a new DJ meets them.
 // Each is the made-up server's answers plus the presses that get the real screens there.
-import type { ArrivingSource, FirstRunView, SourceChoice } from '$lib/firstRun';
+import type { ArrivingSource, FirstRunView, NoteKey, SourceChoice } from '$lib/firstRun';
 import { canContinue, NOTE_KEYS } from '$lib/firstRun';
 import type { ConnectPhase } from '$lib/stores/musicLibrary.svelte';
 
@@ -16,6 +16,8 @@ export interface FirstRunState {
   screen?: SourceChoice | 'restore';
   /** A release build has no restore link. */
   noRestore?: boolean;
+  /** Past the first run: the app itself, open here ("section:item"). */
+  nav?: string;
   /** How far connecting iTunes has got. */
   phase?: ConnectPhase;
   /** Answers given instead of the fake server's, by "METHOD /path"; 'never' leaves it hanging. */
@@ -45,6 +47,10 @@ const coming = (tracks: number, releases: number, ...sources: ArrivingSource[]):
   return { step: 'coming-in', ...v, canContinue: canContinue(v), notes: [...NOTE_KEYS] };
 };
 const imported: ConnectPhase = { kind: 'done', trackCount: 12_400, modifiedAt: '2026-12-01T12:00:00.000Z', failed: false, live: true };
+
+const inApp = (id: string, title: string, shows: string, nav: string, note: NoteKey): FirstRunState => ({
+  id, title, shows, nav, view: { ...coming(15_270, 1_827, from('itunes', 'done', 12_400), from('discogs', 'done', 312)), step: 'done', notes: [note] },
+});
 
 export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'question', title: 'The question', shows: 'The first thing a new DJ sees, in a build without Booth Cloud, as releases are today.', view: question, noRestore: true },
@@ -88,4 +94,16 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'coming-failed', title: 'Coming in: a source failed', shows: 'The small line is whatever the source said. Continue still opens.', view: coming(0, 0, from('discogs', 'failed', 0, { problem: 'Discogs didn’t answer (503).' })) },
   { id: 'coming-unread', title: 'Coming in: iTunes couldn’t be read', shows: 'iTunes failed behind another source’s screen.', view: coming(2_870, 312, from('discogs', 'done', 312)), phase: { kind: 'problem', problem: 'no_permission' } },
   { id: 'coming-offline', title: 'Coming in: the drive is gone', shows: 'A folder on a drive that was unplugged.', view: coming(0, 0, from('folder', 'offline', 0, { name: '/Volumes/Old USB/Music' })) },
+
+  inApp('browse', 'Landing in Browse', 'After Continue: their own music, with one line on what to do with it.', 'library:all', 'browse'),
+  inApp('note-gig', 'First visit: a gig', 'A gig they just made.', 'playlist:p2', 'gig'),
+  inApp('note-stick', 'First visit: a stick', 'A stick with nothing chosen for it yet.', 'stick:stick1', 'stick'),
+  inApp('note-settings', 'First visit: Settings', 'The bottom of the rail.', 'hub:library', 'settings'),
+  inApp('note-unvetted', 'First visit: Intake', 'Unvetted. Untagged shows the same note until it’s dismissed on either.', 'library:unvetted', 'intake'),
 ];
+
+/** Where a state's frame is. The app reads what to open from its own address, so that goes along. */
+export function frameAddress(id: string): string {
+  const nav = FIRST_RUN_STATES.find((s) => s.id === id)?.nav;
+  return `/dev/first-run/frame?state=${id}${nav ? `&nav=${nav}` : ''}`;
+}
