@@ -94,6 +94,43 @@ await settle(() => jobFor('s1')?.state === 'problem', 3000);
 const un = jobFor('s1');
 assert(answered === null && un?.state === 'problem' && un.problem.kind === 'unplugged' && Date.now() - t0 < 2500, `unplugged at the screen → unplugged within ~2 s (${Date.now() - t0} ms)`);
 
+// Old playlist folders: only with the box ticked, and only until the first sync completes (BOO-269).
+{
+	const { createPlaylist } = await import('../src/lib/server/library/playlists');
+	const { recordSync, setClearFolders, setFound, setSelection } = await import('../src/lib/server/stick/sticks');
+	const p = createPlaylist(db, 'House');
+	createStick(db, 'Used', 's2');
+	setSelection(db, 's2', { folderIds: [], playlistIds: [p.id] });
+	setFound(db, 's2', { folders: [{ path: 'House', name: 'House', parent: null, playlistId: p.id }, { path: 'Mystery', name: 'Mystery', parent: null, playlistId: null }], rekordbox: null, playlistIds: [p.id] });
+	let passed: unknown;
+	let full = false;
+	const spy = (async (_db: unknown, _root: string, _sel: unknown, opts: { oldFolders?: unknown }) => {
+		passed = opts.oldFolders;
+		return full ? { ok: false, problem: { kind: 'no-space', needed: 2, free: 1 } } : { ok: false, problem: { kind: 'not-writable' } };
+	}) as never;
+	const run = async () => {
+		passed = undefined;
+		startSync(db, 's2', root, { files: () => [], sync: spy });
+		await settle(() => jobFor('s2')?.state === 'problem');
+		const j = jobFor('s2');
+		return j?.state === 'problem' && j.problem.kind === 'no-space' ? !!j.problem.canClearFolders : null;
+	};
+	const none = () => !passed || (passed as unknown[]).length === 0;
+	await run();
+	assert(none(), 'box off: no old folders are touched');
+	full = true;
+	assert((await run()) === true, 'out of space with the box off: clearing the folders is offered');
+	setSelection(db, 's2', { folderIds: [], playlistIds: [] });
+	assert((await run()) === false, 'but not for a playlist no longer ticked');
+	setSelection(db, 's2', { folderIds: [], playlistIds: [p.id] });
+	setClearFolders(db, 's2', true);
+	assert((await run()) === false && JSON.stringify(passed) === JSON.stringify([{ path: 'House', playlistId: p.id }]), `box on: the matched folders go to the sync, unmatched ones don't (${JSON.stringify(passed)})`);
+	recordSync(db, 's2', { ok: true, stickId: 's2', copied: 0, playlistKeys: {} } as never);
+	assert((await run()) === false && none(), 'after a completed sync, never again');
+	setClearFolders(db, 's2', false);
+	assert((await run()) === false, 'nor offered');
+}
+
 db.prepare(`INSERT INTO audio_file (id, path) VALUES ('a', '/a'), ('b', '/b'), ('c', '/c')`).run();
 db.prepare(`INSERT INTO file_analysis (file_id, version, status) VALUES ('a', 1, 'ok'), ('b', 1, 'failed')`).run();
 assert(JSON.stringify(unanalysed(db, ['a', 'b', 'c'])) === '["c"]', 'unanalysed: no row yet (a decode failure is final)');

@@ -4,16 +4,21 @@
  *     what players changed on a Booth stick comes home as your edits; tracks
  *     changed on both sides wait for a choice (`choose`), and what's left
  *     unsettled is held exactly as it is (BOO-212);
- *     then space and file sizes;
- *  2. copy new and changed audio (each through a .part file);
+ *     then, on a stick with old playlist folders to clear (`oldFolders`),
+ *     which of their songs can be reused; then space and file sizes;
+ *  2. move reusable songs into place, then copy new and changed audio (each
+ *     through a .part file);
  *  3. write analysis files where players look for them;
  *  4. rebuild the database with the player's history carried over, written
  *     beside the old one and swapped in last, after checking rekordbox again;
  *  5. remove what's no longer wanted;
- *  6. update Booth's record of what's on the stick.
+ *  6. update Booth's record of what's on the stick;
+ *  7. clear the old playlist folders, last, so a stick pulled meanwhile is
+ *     already a finished Booth stick.
  * Until step 4's swap the player sees the previous set. Only files the record
- * names are ever removed, except rekordbox's old files after a takeover
- * when asked to clear them (rekordboxLeftovers.ts).
+ * names are ever removed, with two exceptions, each only when asked for:
+ * rekordbox's old files after a takeover (rekordboxLeftovers.ts), and songs in
+ * old playlist folders whose audio is safe elsewhere (oldFolders.ts, BOO-269).
  */
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -34,6 +39,7 @@ import { playerVersion, saveBroughtBack, type BroughtBack } from './bringBack';
 import { readBack, type HoldReason, type ReadBack } from './readback';
 import type { StickCue, StickGrid } from './stickAnalysis';
 import { desiredState, type DesiredNode, type DesiredState, type StickSelection } from './desired';
+import { clearOldFolders, findReusable, moveIntoPlace, type Reuse } from './oldFolders';
 import { planSync, type PlannedTrack } from './plan';
 import { readRecord, sha1File, writeRecord, type StickRecord, type StickTrack, type Wrote } from './record';
 import { countLeftovers, findLeftovers, removeLeftovers } from './rekordboxLeftovers';
@@ -44,13 +50,15 @@ import { ffprobePath } from '../ffmpeg';
 export type SyncProblem =
 	| { kind: 'rekordbox-running' }
 	| { kind: 'not-writable' }
-	| { kind: 'no-space'; needed: number; free: number }
+	/** canClearFolders: the stick has old playlist folders Booth could clear, and wasn't asked to. */
+	| { kind: 'no-space'; needed: number; free: number; canClearFolders?: boolean }
 	| { kind: 'too-big'; files: string[] }
 	| { kind: 'takeover-needed'; reason: 'rekordbox-export' | 'rekordbox-changed' }
 	| { kind: 'cancelled'; copied: number };
 
 export interface SyncProgress {
-	phase: 'checking' | 'copying' | 'analysis' | 'artwork' | 'database' | 'cleaning' | 'done';
+	/** 'reusing': reading the songs in old playlist folders, then (with `current` set) moving them into place. */
+	phase: 'checking' | 'reusing' | 'copying' | 'analysis' | 'artwork' | 'database' | 'cleaning' | 'done';
 	done: number;
 	total: number;
 	current?: string;
@@ -62,7 +70,9 @@ export interface SyncProgress {
 export interface SyncResult {
 	ok: true;
 	stickId: string;
+	/** Copied or converted from the library; songs moved out of old folders are counted in `reused`. */
 	copied: number;
+	reused: number;
 	reanalysed: number;
 	removed: number;
 	kept: number;
@@ -72,6 +82,8 @@ export interface SyncResult {
 	playlistKeys: Record<string, string>;
 	/** rekordbox's old tracks removed after a takeover (clearRekordbox). */
 	rekordboxRemoved: number;
+	/** Songs left in the old playlist folders, as paths on the stick: not in the library, or unreadable. */
+	leftInOldFolders: string[];
 	/** What the read-back brought home from the players, and what it left alone (BOO-212). */
 	fromPlayers: FromPlayers;
 }
@@ -90,6 +102,11 @@ export interface SyncOptions {
 	confirmTakeover?: boolean;
 	/** With a confirmed takeover: also delete the audio and analysis rekordbox's export left. */
 	clearRekordbox?: boolean;
+	/**
+	 * Playlist folders that were on the stick before Booth, and the playlist each matches: for playlists going on
+	 * the stick, their songs are moved into place rather than copied, and the folders cleared. Absent: left alone.
+	 */
+	oldFolders?: { path: string; playlistId: string }[];
 	onProgress?: (p: SyncProgress) => void;
 	signal?: AbortSignal;
 	rekordboxRunning?: () => boolean;
@@ -474,6 +491,18 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const rewrite = new Set([...(back?.tracks ?? []).filter((t) => t.guarded && !t.hold).map((t) => t.fileId), ...(back?.unreadable ?? []).map((u) => u.fileId), ...chosen]);
 	plan.reanalyse.push(...plan.keep.filter((p) => rewrite.has(p.fileId)));
 	plan.keep = plan.keep.filter((p) => !rewrite.has(p.fileId));
+	// Songs in the old playlist folders that can move into place. Only looks, for now.
+	const folders = (opts.oldFolders ?? []).filter((f) => f.playlistId in desired.playlistKeys).map((f) => f.path);
+	let reuse: Reuse | null = null;
+	let toMove: PlannedTrack[] = [];
+	if (folders.length) {
+		const found = await findReusable(db, root, folders, plan.copy, { signal: opts.signal, onProgress: (done, total) => progress({ phase: 'reusing', done, total }) });
+		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
+		reuse = found;
+		toMove = plan.copy.filter((p) => found.moves.has(p.fileId));
+		plan.copy = plan.copy.filter((p) => !found.moves.has(p.fileId));
+		plan.bytesToCopy = plan.copy.reduce((n, p) => n + p.bytes, 0);
+	}
 	if (plan.bytesToCopy + MARGIN > free) return { ok: false, problem: { kind: 'no-space', needed: plan.bytesToCopy + MARGIN, free } };
 	if (fsType === 'msdos') {
 		const big = plan.copy.filter((p) => p.bytes > FAT_MAX).map((p) => `${p.desired.artist} — ${p.desired.title}`);
@@ -485,9 +514,24 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const today = new Date().toISOString().slice(0, 10);
 	const label = (p: PlannedTrack) => `${p.desired.artist} — ${p.desired.title}`;
 
-	// 2. Copy.
+	// 2. Move, then copy.
 	const copied: PlannedTrack[] = [];
+	const reused: PlannedTrack[] = [];
 	const facts = new Map<string, { size: number; sampleRate: number; bitrate: number }>();
+	const noteFacts = (p: PlannedTrack) => {
+		const pr = probe(join(root, p.usbPath));
+		facts.set(p.fileId, { size: statSync(join(root, p.usbPath)).size, sampleRate: pr.sampleRate, bitrate: pr.bitrate });
+	};
+	for (const [i, p] of toMove.entries()) {
+		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
+		progress({ phase: 'reusing', done: i, total: toMove.length, current: label(p) });
+		await yieldToServer();
+		// A song that won't move is copied like any other.
+		if (moveIntoPlace(root, reuse!.moves.get(p.fileId)!, p.usbPath)) {
+			noteFacts(p);
+			reused.push(p);
+		} else plan.copy.push(p);
+	}
 	const bytesTotal = plan.copy.reduce((a, p) => a + p.bytes, 0);
 	let bytesBefore = 0;
 	for (const [i, p] of plan.copy.entries()) {
@@ -496,8 +540,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		step(bytesBefore);
 		try {
 			await copyAudio(p.desired.path, join(root, p.usbPath), p.convert, (n) => step(bytesBefore + Math.min(n, p.bytes)));
-			const pr = probe(join(root, p.usbPath));
-			facts.set(p.fileId, { size: statSync(join(root, p.usbPath)).size, sampleRate: pr.sampleRate, bitrate: pr.bitrate });
+			noteFacts(p);
 			copied.push(p);
 		} catch (e) {
 			failed.push({ label: label(p), reason: (e as Error).message });
@@ -506,9 +549,12 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		progress({ phase: 'copying', done: i + 1, total: plan.copy.length, current: label(p), bytesDone: bytesBefore, bytesTotal });
 	}
 	if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: copied.length } };
-	const copiedIds = new Set(copied.map((p) => p.fileId));
+	/** Tracks whose audio this sync put in place, moved or copied. */
+	const placed = [...reused, ...copied];
+	const placedIds = new Set(placed.map((p) => p.fileId));
+	const reusedIds = new Set(reused.map((p) => p.fileId));
 	// A failed re-copy of a track already on the stick leaves its old copy in place: keep it.
-	const stillOn = plan.copy.filter((p) => !copiedIds.has(p.fileId) && byFile.has(p.fileId));
+	const stillOn = plan.copy.filter((p) => !placedIds.has(p.fileId) && byFile.has(p.fileId));
 
 	// 3. Analysis.
 	const usedStems = new Map<string, Set<string>>();
@@ -533,7 +579,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const tempo = new Map<string, number>();
 	/** What went into each track's analysis files, as the record keeps it (BOO-212). */
 	const wrote = new Map<string, Wrote>();
-	const toAnalyse = [...copied, ...plan.reanalyse];
+	const toAnalyse = [...placed, ...plan.reanalyse];
 	// Kept tracks from a record written before `wrote` existed: their key matches, so what Booth builds now is what it built then.
 	const toWorkOut = plan.keep.filter((p) => p.analysisKey !== 'none' && !byFile.get(p.fileId)?.wrote);
 	const analysisTotal = toAnalyse.length + toWorkOut.length;
@@ -576,10 +622,12 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const artwork = new Map((record?.artwork ?? []).map((a) => [a.hash, a.id]));
 	let nextArt = Math.max(0, ...artwork.values()) + 1;
 	const artOf = new Map<string, number>();
-	for (const [i, p] of copied.entries()) {
-		progress({ phase: 'artwork', done: i, total: copied.length, current: label(p) });
+	for (const [i, p] of placed.entries()) {
+		progress({ phase: 'artwork', done: i, total: placed.length, current: label(p) });
 		await yieldToServer();
-		const thumbs = thumbnailsFor(join(root, p.usbPath)) ?? thumbnailsFor(p.desired.path);
+		// A moved song still has its old tags, so the library's picture comes first.
+		const [from, orFrom] = reusedIds.has(p.fileId) ? [p.desired.path, join(root, p.usbPath)] : [join(root, p.usbPath), p.desired.path];
+		const thumbs = thumbnailsFor(from) ?? thumbnailsFor(orFrom);
 		if (!thumbs) {
 			artOf.set(p.fileId, 0);
 			continue;
@@ -605,17 +653,17 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		return w ? { wrote: w } : {};
 	};
 	const onStick: StickTrack[] = [];
-	for (const p of [...copied, ...plan.reanalyse, ...plan.keep, ...stillOn]) {
+	for (const p of [...placed, ...plan.reanalyse, ...plan.keep, ...stillOn]) {
 		const was = byFile.get(p.fileId);
 		const f = facts.get(p.fileId);
 		const src = statSync(p.desired.path);
-		const isCopied = copiedIds.has(p.fileId);
+		const isPlaced = placedIds.has(p.fileId);
 		onStick.push({
 			fileId: p.fileId,
 			stickTrackId: p.stickTrackId,
 			usbPath: p.usbPath,
 			size: f?.size ?? was?.size ?? 0,
-			source: isCopied || !was ? { path: p.desired.path, size: src.size, mtimeMs: Math.round(src.mtimeMs) } : was.source,
+			source: isPlaced || !was ? { path: p.desired.path, size: src.size, mtimeMs: Math.round(src.mtimeMs) } : was.source,
 			converted: p.convert,
 			analysisKey: stillOn.includes(p) ? (was?.analysisKey ?? 'none') : p.analysisKey,
 			anlz: slotOf.get(p.fileId) ?? was?.anlz ?? { folder: anlzFolder(p.usbPath), stem: 'ANLZ0000' },
@@ -733,11 +781,22 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		artwork: [...artwork].map(([hash, aid]) => ({ id: aid, hash })),
 	};
 	writeRecord(root, next);
+
+	// 7. Old playlist folders.
+	let leftInOldFolders: string[] = [];
+	if (reuse) {
+		progress({ phase: 'cleaning', done: 0, total: reuse.songs.length });
+		const onStickAudio = new Set(placed.map((p) => reuse.fingerprints.get(p.fileId)).filter((f): f is string => !!f));
+		// A track that didn't reach the stick keeps its original, though the library has it too.
+		const notPlaced = new Set(plan.copy.filter((p) => !placedIds.has(p.fileId)).map((p) => reuse.fingerprints.get(p.fileId)).filter((f): f is string => !!f && !onStickAudio.has(f)));
+		leftInOldFolders = await clearOldFolders(db, root, folders, reuse.songs.filter((s) => !s.fingerprint || !notPlaced.has(s.fingerprint)), onStickAudio);
+	}
 	progress({ phase: 'done', done: 1, total: 1 });
 	return {
 		ok: true,
 		stickId: next.stickId,
 		copied: copied.length,
+		reused: reused.length,
 		reanalysed: plan.reanalyse.length,
 		removed: plan.remove.length,
 		kept: plan.keep.length,
@@ -746,6 +805,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		failed,
 		playlistKeys: desired.playlistKeys,
 		rekordboxRemoved,
+		leftInOldFolders,
 		fromPlayers,
 	};
 }

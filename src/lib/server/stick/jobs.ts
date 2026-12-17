@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { analysisStatus, kickAnalysisQueue } from '../analysis/queue';
 import { desiredState } from './desired';
 import { syncStick, type ChoicePick, type ChoiceRow, type SyncProblem, type SyncProgress, type SyncResult } from './engine';
-import { getStick, recordSync } from './sticks';
+import { getStick, recordSync, type Stick } from './sticks';
 import { writeTracksSoon } from '../library/ownedWritesLive';
 
 export type JobProblem = SyncProblem | { kind: 'unplugged' } | { kind: 'error'; message: string };
@@ -51,6 +51,12 @@ async function waitForQueue(db: Database, fileIds: string[], onWaiting: (n: numb
 		if (idle >= 3) return;
 		await Bun.sleep(2000);
 	}
+}
+
+/** The old playlist folders a stick held when it was set up that match a playlist, until its first sync completes. */
+function matchedFolders(stick: Stick): { path: string; playlistId: string }[] {
+	if (stick.lastSyncedAt) return [];
+	return (stick.found?.folders ?? []).flatMap((f) => (f.playlistId ? [{ path: f.path, playlistId: f.playlistId }] : []));
 }
 
 export function jobFor(stickId: string): JobState | null {
@@ -114,6 +120,7 @@ export function startSync(
 			const result = await (opts.sync ?? syncStick)(db, root, stick.selection, {
 				confirmTakeover: opts.confirmTakeover,
 				clearRekordbox: opts.clearRekordbox,
+				oldFolders: stick.clearFolders ? matchedFolders(stick) : undefined,
 				signal: job.abort.signal,
 				onProgress: (progress) => (job.state = { state: 'syncing', progress }),
 				onEdited: (ids) => writeTracksSoon(db, ids),
@@ -136,7 +143,14 @@ export function startSync(
 						if (signal.aborted) done(null);
 					}),
 			});
-			if (!result.ok) return finish({ state: 'problem', problem: existsSync(root) ? result.problem : { kind: 'unplugged' }, at: new Date().toISOString() });
+			if (!result.ok) {
+				let problem: JobProblem = existsSync(root) ? result.problem : { kind: 'unplugged' };
+				if (problem.kind === 'no-space' && !stick.clearFolders) {
+					const ticked = desiredState(db, stick.selection).playlistKeys;
+					if (matchedFolders(stick).some((f) => f.playlistId in ticked)) problem = { ...problem, canClearFolders: true };
+				}
+				return finish({ state: 'problem', problem, at: new Date().toISOString() });
+			}
 			recordSync(db, stickId, result);
 			const { playlistKeys: _, ...summary } = result;
 			finish({ state: 'done', result: summary, at: new Date().toISOString() });

@@ -258,6 +258,111 @@ assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD
 	assert(r.ok && pdbBytes.includes('Nothing yet') && pdbBytes.includes('First'), 'the empty playlist is on the stick beside the full one');
 	assert(Bun.spawnSync(['scripts/cdj-validate.sh', es]).exitCode === 0, 'both parsers accept a stick with an empty playlist');
 }
+// 8. A stick that already had playlist folders (BOO-269): its own library and sticks.
+{
+	const lib8 = join(dir, 'lib8');
+	mkdirSync(lib8);
+	const tone = (path: string, hz: number, secs = 3) => {
+		mkdirSync(dirname(path), { recursive: true });
+		Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=${secs}`, path]);
+	};
+	const songs = ['one.mp3', 'two.mp3', 'three.mp3', 'lossless.flac', 'long.wav'];
+	for (const [i, n] of songs.entries()) tone(join(lib8, n), 400 + i * 110, n === 'long.wav' ? 60 : 3);
+	const db8 = new Database(':memory:');
+	db8.exec('PRAGMA foreign_keys = ON');
+	runMigrations(db8);
+	collate(db8, 'local', {
+		releases: [{ externalId: 'alb', title: 'Tones', artist: 'Synth', year: 2024 }],
+		tracks: songs.map((k, i) => ({ externalId: `g-${k}`, title: k, artist: 'Synth', album: 'Tones', position: String(i + 1), filePath: join(lib8, k), releaseExternalId: 'alb', durationMs: 3000 })),
+	});
+	for (const k of songs) db8.prepare(`INSERT OR IGNORE INTO audio_file (id, path) VALUES (?, ?)`).run(`g-${k}`, join(lib8, k));
+	// Stored, as a real library's are, so the clean-up can tell the library has this one.
+	const { audioFingerprint } = await import('../src/lib/server/library/fingerprint');
+	db8.prepare(`UPDATE audio_file SET fingerprint = ? WHERE id = 'g-lossless.flac'`).run(await audioFingerprint(join(lib8, 'lossless.flac')));
+	const tid = Object.fromEntries((db8.prepare(`SELECT id, title FROM track`).all() as { id: string; title: string }[]).map((r) => [r.title, r.id]));
+	const list = (name: string, ...ks: string[]) => {
+		const p = createPlaylist(db8, name);
+		for (const k of ks) addTrack(db8, p.id, tid[k]);
+		return p.id;
+	};
+	const first = list('First', 'one.mp3', 'two.mp3');
+	const second = list('Second', 'two.mp3', 'three.mp3');
+	const losslessList = list('Lossless', 'lossless.flac');
+	const longList = list('Long', 'long.wav');
+	const sel = (...playlistIds: string[]) => ({ folderIds: [], playlistIds });
+	const retag = (k: string, to: string) => {
+		mkdirSync(dirname(to), { recursive: true });
+		Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-i', join(lib8, k), '-c', 'copy', '-metadata', 'title=Old title', to]);
+	};
+	const used = (name: string) => {
+		const root = join(dir, name);
+		retag('one.mp3', join(root, 'First/01 one.mp3'));
+		retag('two.mp3', join(root, 'First/02 two.mp3'));
+		retag('two.mp3', join(root, 'Second/01 two.mp3'));
+		retag('three.mp3', join(root, 'Second/02 three.mp3'));
+		tone(join(root, 'Second/unknown.mp3'), 3000);
+		return root;
+	};
+	const oldFolders = [{ path: 'First', playlistId: first }, { path: 'Second', playlistId: second }];
+	const shas = (root: string, under = '') => Object.fromEntries((existsSync(join(root, under)) ? readdirSync(join(root, under), { recursive: true, withFileTypes: true }) : []).filter((e) => e.isFile())
+		.map((e) => join(e.parentPath, e.name)).sort().map((p) => [p.slice(root.length + 1), new Bun.CryptoHasher('sha1').update(readFileSync(p)).digest('hex')]));
+	const audioOn = async (root: string) => new Set(await Promise.all(Object.keys(shas(root)).filter((p) => /\.(mp3|flac|wav|aif)$/.test(p)).map((p) => audioFingerprint(join(root, p)))));
+
+	const a = used('old-moved');
+	const ra = await syncStick(db8, a, sel(first, second), { ...quiet, oldFolders });
+	assert(ra.ok && ra.reused === 3 && ra.copied === 0 && JSON.stringify(ra.leftInOldFolders) === '["Second/unknown.mp3"]', `songs already on the stick move into place (${JSON.stringify(ra)})`);
+	assert(!existsSync(join(a, 'First')) && JSON.stringify(readdirSync(join(a, 'Second'))) === '["unknown.mp3"]', 'the old folders are cleared, apart from the song Booth does not know');
+	assert(readRecord(a)!.tracks.length === 3 && readRecord(a)!.tracks.every((t) => statSync(join(a, t.usbPath)).size === t.size), 'moved songs are in the record');
+	assert(Bun.spawnSync(['scripts/cdj-validate.sh', a]).exitCode === 0, 'both parsers accept the taken-over stick');
+	const again = await syncStick(db8, a, sel(first, second), quiet);
+	assert(again.ok && again.copied === 0 && again.reused === 0 && again.kept === 3, 'the next sync has nothing to do');
+
+	const b = used('old-kept');
+	const bBefore = { ...shas(b, 'First'), ...shas(b, 'Second') };
+	const rb = await syncStick(db8, b, sel(first, second), quiet);
+	assert(rb.ok && rb.copied === 3 && rb.reused === 0 && rb.leftInOldFolders.length === 0 && JSON.stringify({ ...shas(b, 'First'), ...shas(b, 'Second') }) === JSON.stringify(bBefore), 'without being asked, the old folders are untouched');
+
+	const c = used('old-unticked');
+	const cBefore = shas(c, 'Second');
+	const rc = await syncStick(db8, c, sel(first), { ...quiet, oldFolders });
+	assert(rc.ok && rc.reused === 2 && JSON.stringify(shas(c, 'Second')) === JSON.stringify(cBefore) && !existsSync(join(c, 'First')), "a folder whose playlist isn't ticked is untouched");
+
+	const d = join(dir, 'old-flac');
+	mkdirSync(join(d, 'Lossless'), { recursive: true });
+	writeFileSync(join(d, 'Lossless/lossless.flac'), readFileSync(join(lib8, 'lossless.flac')));
+	const flacFolder = [{ path: 'Lossless', playlistId: losslessList }];
+	const rd = await syncStick(db8, d, sel(losslessList), { ...quiet, oldFolders: flacFolder });
+	assert(rd.ok && rd.copied === 1 && rd.reused === 0 && rd.conversions === 1 && !existsSync(join(d, 'Lossless')), 'a song that needs converting is converted, then the original goes');
+
+	const e = join(dir, 'old-failed');
+	mkdirSync(join(e, 'Lossless'), { recursive: true });
+	writeFileSync(join(e, 'Lossless/lossless.flac'), readFileSync(join(lib8, 'lossless.flac')));
+	mkdirSync(join(e, 'Contents/Synth'), { recursive: true });
+	writeFileSync(join(e, 'Contents/Synth/Tones'), 'a file where the folder should be');
+	// The library's own copy is still there, so the song would be safe to clear; a track that didn't reach the stick must still keep its original.
+	const re = await syncStick(db8, e, sel(losslessList), { ...quiet, oldFolders: flacFolder });
+	assert(re.ok && re.failed.length === 1 && existsSync(join(e, 'Lossless/lossless.flac')), `a track that can't be converted keeps its original (${JSON.stringify(re.ok && re.failed)})`);
+
+	const MARGIN = 20 * 1024 ** 2;
+	const f = used('old-full');
+	const rf = await syncStick(db8, f, sel(first, second), { ...quiet, oldFolders, freeBytes: () => MARGIN + 1000 });
+	assert(rf.ok && rf.reused === 3, 'a nearly full stick syncs when its songs can be reused');
+	const g = used('old-too-full');
+	const gBefore = JSON.stringify(shas(g));
+	const rg = await syncStick(db8, g, sel(first, second, longList), { ...quiet, oldFolders, freeBytes: () => MARGIN + 1000 });
+	assert(!rg.ok && rg.problem.kind === 'no-space' && JSON.stringify(shas(g)) === gBefore, 'one that still does not fit stops with nothing changed');
+
+	const h = used('old-cut');
+	const tonesBefore = await audioOn(h);
+	const stop = new AbortController();
+	let moving = 0;
+	const rh = await syncStick(db8, h, sel(first, second), { ...quiet, oldFolders, signal: stop.signal, onProgress: (p) => { if (p.phase === 'reusing' && p.current && ++moving === 2) stop.abort(); } });
+	assert(!rh.ok && rh.problem.kind === 'cancelled' && moving === 2, 'stopped while moving');
+	const tonesAfter = await audioOn(h);
+	assert([...tonesBefore].every((t) => tonesAfter.has(t)), 'every song is still on the stick');
+	const rh2 = await syncStick(db8, h, sel(first, second), { ...quiet, oldFolders });
+	assert(rh2.ok && rh2.reused === 3 && rh2.copied === 0 && !existsSync(join(h, 'First')), `run again: nothing is copied twice (${JSON.stringify(rh2)})`);
+}
 const full = await syncStick(db, join(dir, 'empty'), both, { ...quiet, freeBytes: () => 0 });
 assert(!full.ok && full.problem.kind === 'no-space', 'refuses without space');
 if (failures) process.exit(1);
