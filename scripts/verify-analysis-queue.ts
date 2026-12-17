@@ -36,6 +36,8 @@ db.prepare(`INSERT INTO audio_file (id, path) VALUES ('forphan', ?)`).run(join(d
 
 const fakeWave = encodeWaveforms(waveforms(new Float32Array(22050), 22050));
 let dieOn: string | null = null;
+/** How many of the next workers die while starting up, before they say they're ready. */
+let dieStarting = 0;
 let spawned = 0;
 const seen: string[] = [];
 const spawner: q.WorkerSpawner = () => {
@@ -43,6 +45,8 @@ const spawner: q.WorkerSpawner = () => {
 	let onLine: (m: any) => void = () => {};
 	let onExit: (code: number) => void = () => {};
 	let dead = false;
+	const diesStarting = dieStarting > 0;
+	if (diesStarting) dieStarting--;
 	return {
 		send(job: { fileId: string; path: string; wavePath: string }) {
 			queueMicrotask(() => {
@@ -57,8 +61,8 @@ const spawner: q.WorkerSpawner = () => {
 				onLine({ fileId: job.fileId, ok: true, analysis: { status: 'ok', durationMs: 1000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120 } });
 			});
 		},
-		onLine(cb) { onLine = cb; queueMicrotask(() => cb({ ready: true, grids: true })); },
-		onExit(cb) { onExit = cb; },
+		onLine(cb) { onLine = cb; if (!diesStarting) queueMicrotask(() => cb({ ready: true, grids: true })); },
+		onExit(cb) { onExit = cb; if (diesStarting) queueMicrotask(() => { dead = true; cb(137); }); },
 		kill() { dead = true; },
 	};
 };
@@ -150,5 +154,63 @@ assert(q.pendingFiles(db).some((f) => f.fileId === 'fc'), 'a file with only a le
 q.setAnalysisScope('requested');
 utimesSync(files[1].path, new Date(), new Date(Date.now() + 9000));
 assert(q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'on request, an analysed file that changed is pending again');
+
+// A worker that dies while starting up (BOO-320): replaced, up to a limit, and no file is blamed.
+q.setAnalysisScope('library');
+await settle(() => q.analysisStatus().running === 0);
+const redo = () => db.prepare(`DELETE FROM file_analysis`).run();
+dieOn = null;
+redo();
+dieStarting = 2;
+let from = spawned;
+q.kickAnalysisQueue();
+assert(q.analysisStatus().running === 1 && !q.analysisStatus().stalled, 'waiting to start a replacement still counts as running');
+await settle(() => q.analysisStatus().analysed === 3);
+assert(q.analysisStatus().analysed === 3, 'two startup deaths: a replacement finishes the work');
+assert(spawned - from === 3, `one replacement for each death: ${spawned - from}`);
+await settle(() => q.analysisStatus().running === 0);
+assert(!q.analysisStatus().stalled, 'finished is not stalled');
+
+redo();
+dieStarting = Infinity;
+from = spawned;
+q.kickAnalysisQueue();
+await settle(() => q.analysisStatus().stalled);
+await Bun.sleep(50);
+assert(q.analysisStatus().stalled && q.analysisStatus().running === 0, 'dying every time: stalled');
+assert(spawned - from === 3, `and no more than three tries: ${spawned - from}`);
+assert((db.prepare(`SELECT COUNT(*) AS c FROM file_analysis`).get() as { c: number }).c === 0, 'no file is blamed for it');
+dieStarting = 0;
+q.kickAnalysisQueue();
+assert(!q.analysisStatus().stalled, 'the next sync tries again');
+await settle(() => q.analysisStatus().analysed === 3);
+assert(q.analysisStatus().analysed === 3, 'and gets through the files');
+await settle(() => q.analysisStatus().running === 0);
+
+// Faster: several dying together is one try, and the next try is a single worker, which needs less memory.
+redo();
+q.__setEnvironmentForTests({ cores: 10, memGb: 32, onBattery: false });
+dieStarting = 3;
+from = spawned;
+q.setQueueMode('fast', false);
+q.kickAnalysisQueue();
+await settle(() => q.analysisStatus().analysed === 3);
+assert(q.analysisStatus().analysed === 3 && spawned - from === 4, `all three die at once: one more does the work: ${spawned - from}`);
+await settle(() => q.analysisStatus().running === 0);
+redo();
+dieStarting = 2;
+from = spawned;
+q.kickAnalysisQueue();
+await settle(() => q.analysisStatus().analysed === 3);
+await settle(() => q.analysisStatus().running === 0);
+assert(q.analysisStatus().analysed === 3 && spawned - from === 3, `two of three die: the one that started does the work: ${spawned - from}`);
+
+// Files that can't be opened are not a stall.
+redo();
+dieStarting = Infinity;
+for (const f of files) rmSync(f.path);
+q.kickAnalysisQueue();
+await Bun.sleep(50);
+assert(!q.analysisStatus().stalled, 'files out of reach: not stalled');
 q.stopAnalysisQueue();
 if (failures) process.exit(1);

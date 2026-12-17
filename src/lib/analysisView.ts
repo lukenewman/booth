@@ -18,6 +18,8 @@ export interface AnalysisView {
 const CPU = 'Uses much more CPU: fans spin up, the battery drains faster, and your Mac may slow down.';
 const PREPARING = 'Booth downloads what it needs for beat grids once. Analysis starts when that’s done.';
 
+const STALLED = 'Booth couldn’t start analyzing. Your Mac may be low on memory: try closing other apps. Booth tries again after the next sync.';
+
 const n = (x: number) => x.toLocaleString();
 const files = (x: number) => `${n(x)} ${x === 1 ? 'file' : 'files'}`;
 const mb = (bytes: number) => Math.round(bytes / 1e6);
@@ -83,13 +85,14 @@ function statusLine(s: AnalysisStatus, eta: number | null, going: boolean, left:
   if (s.model === 'downloading' && s.modelProgress?.total) {
     return { text: `Getting ready: ${mb(s.modelProgress.bytes)} of ${mb(s.modelProgress.total)} MB`, small: PREPARING };
   }
+  if (s.stalled) return { text: `${n(s.analysed)} of ${files(s.library)} analyzed`, small: STALLED };
   if (left === 0) {
     if (s.failed) return { text: `${n(s.analysed)} of ${files(s.library)} analyzed`, small: null };
     return { text: s.library === 1 ? 'The 1 file in your library is analyzed' : `All ${files(s.library)} analyzed`, small: null };
   }
   const text = `${n(s.analysed)} of ${files(s.library)} analyzed`;
   if (s.scope === 'library') {
-    // Nothing running with files left means Booth couldn't open them: the queue skips those until a sync looks again.
+    // Not stalled, and nothing running with files left, means Booth couldn't open them: the queue skips those until a sync looks again.
     return { text, small: s.model === 'downloading' ? 'Getting ready…' : 'Booth can’t get to the rest right now. If they’re on a drive, plug it in and sync.' };
   }
   if (s.analysed === 0) return null; // The introduction says what to do.

@@ -10,7 +10,7 @@ function eq(actual: unknown, expected: unknown, m: string) {
 	failures++;
 }
 
-const base: AnalysisStatus = { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, maxWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', analysed: 0, library: 0, failed: 0, ffmpeg: true };
+const base: AnalysisStatus = { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, maxWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', analysed: 0, library: 0, failed: 0, ffmpeg: true, stalled: false };
 eq(analysisIcon(null), { tone: 'dim', text: null, mark: false, spoken: 'Analysis' }, 'loading');
 eq(analysisIcon({ ...base }), { tone: 'dim', text: 'Analyze', mark: false, spoken: 'Analysis: nothing to analyze yet' }, 'empty library');
 eq(analysisIcon({ ...base, library: 100 }), { tone: 'dim', text: 'Analyze', mark: false, spoken: 'Analysis: nothing analyzed yet' }, 'carries the word until something is analyzed');
@@ -22,6 +22,7 @@ eq(analysisIcon({ ...base, library: 100, analysed: 98, failed: 2 }), { tone: 'ne
 const both = analysisIcon({ ...base, library: 100, total: 50, done: 31, running: 1, failed: 1 });
 eq([both.tone, both.text, both.mark, both.spoken], ['running', '62%', true, 'Analysis: 62% done, 1 file couldn’t be analyzed'], 'percent and mark together');
 eq(analysisIcon({ ...base, library: 100, analysed: 10, ffmpeg: false }).spoken, 'Analysis can’t run', 'no ffmpeg');
+eq(analysisIcon({ ...base, library: 100, analysed: 10, stalled: true }), { tone: 'needs', text: null, mark: true, spoken: 'Analysis stopped' }, 'stalled (BOO-320)');
 eq(analysisIcon({ ...base, library: 100, failed: 100 }).text, null, 'every file failed: the mark, not the word');
 eq(analysisIcon({ ...base, library: 100, analysed: 10, gridsSupported: false, model: 'unavailable' }).mark, false, 'no beat grids is not a mark');
 eq(attentionIcon(null), { tone: 'dim', text: null, mark: false, spoken: 'Needs attention' }, 'attention loading');
@@ -72,6 +73,9 @@ eq([smallOnBattery.faster, smallOnBattery.battery], [small.faster, false], 'a Ma
 eq(view({ ...run, mode: 'fast', fastWorkers: 1, maxWorkers: 1 }).faster.disabled, false, 'left on from before, it can still be turned off');
 
 eq(view({ scope: 'library', analysed: 5000 }).status, { text: '5,000 of 12,400 files analyzed', small: 'Booth can’t get to the rest right now. If they’re on a drive, plug it in and sync.' }, 'automatic, stopped with files left');
+const STALLED = 'Booth couldn’t start analyzing. Your Mac may be low on memory: try closing other apps. Booth tries again after the next sync.';
+eq(view({ scope: 'library', analysed: 5000, stalled: true }).status, { text: '5,000 of 12,400 files analyzed', small: STALLED }, 'stalled: not blamed on files out of reach (BOO-320)');
+eq(view({ stalled: true }).status, { text: '0 of 12,400 files analyzed', small: STALLED }, 'stalled on request, before anything is analyzed');
 const PREPARING = 'Booth downloads what it needs for beat grids once. Analysis starts when that’s done.';
 eq(view({ model: 'downloading', modelProgress: { bytes: 32e6, total: 79e6 } }).status, { text: 'Getting ready: 32 of 79 MB', small: PREPARING }, 'downloading');
 eq(view({ scope: 'library', analysed: 5000, model: 'downloading' }).status, { text: '5,000 of 12,400 files analyzed', small: 'Getting ready…' }, 'opening: checking what it downloaded before');

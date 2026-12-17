@@ -75,7 +75,7 @@ function backup(dests: DestinationStatus[]): BackupStatus {
 }
 
 function analysis(a: Partial<AnalysisStatus>): AnalysisStatus {
-  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, maxWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, failed: 0, ffmpeg: true, ...a };
+  return { total: 0, done: 0, running: 0, mode: 'normal', fastWorkers: 6, maxWorkers: 6, scope: 'requested', onBattery: false, batteryOverride: false, gridsSupported: true, model: 'ready', modelError: null, analysed: 0, library: 0, failed: 0, ffmpeg: true, stalled: false, ...a };
 }
 
 /** A reason's failed files, with up to a screenful of made-up tracks. */
@@ -301,6 +301,7 @@ export const HUB_STATES: HubState[] = [
   analysisState('analysis-running-one-minute', 'running, a minute left', 'The last few of a small run, to check singular wording.', { analysed: 4250, total: 50, done: 48, running: 1 }, { earlier: { done: 28, minutesAgo: 5 } }),
   analysisState('analysis-part-way', 'idle part-way', 'Some files analyzed because they were asked for or headed to a stick.', { analysed: 340 }),
   analysisState('analysis-between-syncs', 'automatic, stopped with files left', 'Automatic is on but nothing is running with files left: Booth can’t open the rest.', { analysed: 5000, scope: 'library' }),
+  analysisState('analysis-stalled', 'couldn’t start', 'Files are waiting, but analysis failed to start several times in a row. The icon carries a mark.', { analysed: 5000, scope: 'library', stalled: true }),
   analysisState('analysis-setting-up', 'getting ready', 'Automatic is on while what beat grids need is still downloading.', { scope: 'library', model: 'downloading', modelProgress: { bytes: 32e6, total: 79e6 } }),
   analysisState('analysis-finished', 'finished', 'Every file analyzed. The icon is dim.', { analysed: 12400 }),
   analysisState('analysis-failed', 'some files failed', 'Finished, with failures for more than three reasons. The icon carries a mark.', { analysed: 12213, failed: 187 }, {

@@ -26,6 +26,7 @@ export interface PendingFile {
 export interface QueueStatus {
 	total: number;
 	done: number;
+	/** Workers running; one about to be replaced counts. */
 	running: number;
 	mode: 'normal' | 'fast';
 	/** Workers fast mode would run right now (1 on battery unless allowed): the card's fast-mode estimate. */
@@ -48,6 +49,8 @@ export interface QueueStatus {
 	failed: number;
 	/** False when Booth can't find ffmpeg, which every analysis needs. */
 	ffmpeg: boolean;
+	/** Files are waiting, but workers kept dying while starting up: nothing runs until the next kick (BOO-320). */
+	stalled: boolean;
 }
 
 export type AnalysisScope = 'requested' | 'library';
@@ -62,6 +65,8 @@ export type WorkerSpawner = (opts: { noGrid: boolean }) => WorkerHandle;
 
 /** A file that killed this many workers is left alone until it changes. */
 const MAX_WORKER_DEATHS = 2;
+/** Tries at getting a worker started before giving up until the next kick. */
+const MAX_FAILED_STARTS = 3;
 
 interface Environment {
 	cores: number;
@@ -177,6 +182,9 @@ let queue: PendingFile[] = [];
 let total = 0;
 let done = 0;
 let batteryTimer: ReturnType<typeof setInterval> | null = null;
+/** Tries in a row where every worker died before it was ready. */
+let failedStarts = 0;
+let replaceTimer: ReturnType<typeof setTimeout> | null = null;
 interface Worker {
 	handle: WorkerHandle;
 	job: (PendingFile & { size: number; mtimeMs: number }) | null;
@@ -209,7 +217,7 @@ export function analysisStatus(): QueueStatus {
 	return {
 		total,
 		done,
-		running: workers.filter((w) => !w.exited).length,
+		running: workers.length || (replaceTimer ? 1 : 0),
 		mode,
 		fastWorkers: fastWorkerTarget(),
 		maxWorkers: maxWorkerTarget(),
@@ -221,6 +229,7 @@ export function analysisStatus(): QueueStatus {
 		modelProgress,
 		modelError,
 		ffmpeg: environment.ffmpeg,
+		stalled: failedStarts >= MAX_FAILED_STARTS && queue.length > 0,
 		...counts,
 	};
 }
@@ -233,6 +242,7 @@ export function analysisActive(): boolean {
 export function setQueueMode(m: 'normal' | 'fast', override: boolean): void {
 	mode = m;
 	batteryOverride = override;
+	failedStarts = 0; // Asked for by hand, and slower may be what it takes to start.
 	fill();
 }
 
@@ -290,6 +300,7 @@ function beginInBackground(): void {
 /** Re-reads what's pending (after a library sync, or a stick's playlists change). */
 export function kickAnalysisQueue(): void {
 	if (!db || modelState === 'downloading') return;
+	failedStarts = 0;
 	try {
 		refill();
 	} catch (e) {
@@ -310,8 +321,9 @@ function refill(): void {
 }
 
 export function stopAnalysisQueue(): void {
-	for (const w of workers) w.handle.kill();
-	workers.length = 0;
+	for (const w of [...workers]) stopWorker(w);
+	if (replaceTimer) clearTimeout(replaceTimer);
+	replaceTimer = null;
 	queue = [];
 	if (batteryTimer) clearInterval(batteryTimer);
 	batteryTimer = null;
@@ -324,7 +336,9 @@ function fill(): void {
 	// Too many (mode changed down): stop idle ones.
 	for (const w of live.filter((w) => !w.job).slice(0, Math.max(0, live.length - workerTarget()))) stopWorker(w);
 	const alive = workers.filter((w) => !w.exited).length;
-	const wanted = Math.min(workerTarget(), queue.length + workers.filter((w) => w.job).length);
+	// After a failed start, one at a time: it's likely memory. After too many, none.
+	const target = failedStarts === 0 ? workerTarget() : failedStarts < MAX_FAILED_STARTS ? 1 : 0;
+	const wanted = Math.min(target, queue.length + workers.filter((w) => w.job).length);
 	for (let i = alive; i < wanted; i++) startWorker();
 	for (const w of workers) if (w.ready && !w.job && !w.exited) dispatch(w);
 }
@@ -337,6 +351,7 @@ function startWorker(): void {
 	handle.onLine((msg) => {
 		if (msg.ready) {
 			w.ready = true;
+			failedStarts = 0;
 			dispatch(w);
 			return;
 		}
@@ -359,14 +374,30 @@ function startWorker(): void {
 		if (w.exited) return; // Stopped on purpose.
 		w.exited = true;
 		workers.splice(workers.indexOf(w), 1);
-		if (w.job && db) {
+		if (!db) return;
+		if (w.job) {
 			noteWorkerDeath(db, w.job.fileId, w.job);
 			done++;
 			w.job = null;
-			// Replace it if work remains.
-			setTimeout(fill, testing ? 0 : 1000);
+		} else {
+			// Died starting up, which is no file's fault. Any others alive carry on without it.
+			if (workers.length) return;
+			failedStarts++;
+			if (failedStarts >= MAX_FAILED_STARTS) {
+				console.warn(`[analysis] stopped: workers died starting up, ${failedStarts} tries in a row`);
+				return;
+			}
 		}
+		replaceSoon();
 	});
+}
+
+/** Starts a replacement in a moment, if work remains. */
+function replaceSoon(): void {
+	replaceTimer ??= setTimeout(() => {
+		replaceTimer = null;
+		fill();
+	}, testing ? 0 : 1000);
 }
 
 function stopWorker(w: Worker): void {

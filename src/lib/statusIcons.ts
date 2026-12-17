@@ -22,6 +22,8 @@ export interface AnalysisStatus {
   library: number;
   failed: number;
   ffmpeg: boolean;
+  /** Files are waiting, but analysis couldn't start: it tries again at the next sync (BOO-320). */
+  stalled: boolean;
 }
 
 export interface IconView {
@@ -48,6 +50,7 @@ export function analysisIcon(s: AnalysisStatus | null): IconView {
     const percent = `${Math.min(99, Math.floor((s.done / s.total) * 100))}%`;
     return { tone: 'running', text: percent, mark, spoken: `Analysis: ${percent} done${mark ? `, ${failed}` : ''}` };
   }
+  if (s.stalled) return { tone: 'needs', text: null, mark: true, spoken: `Analysis stopped${mark ? `, ${failed}` : ''}` };
   if (mark) return { tone: 'needs', text: null, mark, spoken: `Analysis: ${failed}` };
   if (s.analysed === 0) return { tone: 'dim', text: 'Analyze', mark, spoken: s.library === 0 ? 'Analysis: nothing to analyze yet' : 'Analysis: nothing analyzed yet' };
   const spoken = s.analysed >= s.library ? 'Analysis: up to date' : `Analysis: idle, ${n(s.analysed)} of ${n(s.library)} files analyzed`;
