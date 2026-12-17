@@ -53,10 +53,13 @@ export function canContinue(v: Pick<FirstRunView, 'releases' | 'tracks' | 'sourc
 
 export const stillArriving = (v: Pick<FirstRunView, 'sources'> | null) => !!v?.sources.some((s) => s.state === 'working');
 
-/** Whether a newer view means Browse is out of date: the totals moved, or a source that was working stopped. */
+/**
+ * Whether a newer view means Browse is out of date: releases landed, or a source that was working
+ * stopped. Not tracks alone: Discogs adds tracklists one record at a time, for many minutes.
+ */
 export function broughtIn(was: FirstRunView | null, now: FirstRunView): boolean {
   if (!was) return false;
-  if (was.tracks !== now.tracks || was.releases !== now.releases) return true;
+  if (was.releases !== now.releases) return true;
   const working = new Set(was.sources.filter((s) => s.state === 'working').map((s) => s.id));
   return now.sources.some((s) => s.state !== 'working' && working.has(s.id));
 }

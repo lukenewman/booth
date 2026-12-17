@@ -73,7 +73,8 @@ eq(v({ online: false, items: 0 }), 'offline', 'drive unplugged');
     sources: states.map((state, i) => ({ id: `s${i}`, kind: 'folder', name: 'x', state, items: 0, problem: null })),
   });
   eq(broughtIn(at(1, 'working'), at(1, 'working')), false, 'nothing new while it still reads');
-  eq(broughtIn(at(1, 'working'), at(2, 'working')), true, 'more tracks');
+  eq(broughtIn(at(1, 'working'), at(2, 'working')), false, 'more tracks alone: Discogs adds tracklists one record at a time, for minutes');
+  eq(broughtIn(at(1, 'working'), { ...at(1, 'working'), releases: at(1, 'working').releases + 1 }), true, 'more releases');
   eq(broughtIn(at(1, 'working'), at(1, 'done')), true, 'a source that stopped, though the totals look the same');
   eq(broughtIn(at(1, 'done'), at(1, 'working')), false, 'a source that started');
   eq(broughtIn(null, at(1, 'done')), false, 'the first look has nothing to compare with');

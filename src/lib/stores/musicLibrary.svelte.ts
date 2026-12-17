@@ -57,7 +57,7 @@ class MusicLibraryStore {
     this.phase = { kind: 'importing', trackCount: data.trackCount };
     let failed = false;
     try {
-      const res = await fetch('/api/sources/local/sync', { method: 'POST' });
+      const res = await fetch('/api/sources/local/sync?fresh', { method: 'POST' });
       failed = !res.ok;
     } catch {
       failed = true;
