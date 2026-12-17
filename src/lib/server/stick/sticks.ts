@@ -6,6 +6,7 @@ import type { Database } from 'bun:sqlite';
 import { ulid } from 'ulid';
 import { desiredState, type StickSelection } from './desired';
 import type { SyncResult } from './engine';
+import type { Matched } from './onStick';
 
 export interface Stick {
 	id: string;
@@ -16,9 +17,13 @@ export interface Stick {
 	lastSyncedAt: string | null;
 	lastPlaylistKeys: Record<string, string> | null;
 	lastResult: Omit<SyncResult, 'playlistKeys'> | null;
+	/** What the drive held when it was set up, matched to Booth's playlists; null when nothing was looked for. */
+	found: Matched | null;
+	/** The first sync moves songs out of the matched folders and clears them. */
+	clearFolders: boolean;
 }
 
-interface Row { id: string; name: string; volume_uuid: string | null; selection: string; last_synced_at: string | null; last_playlist_keys: string | null; last_result: string | null }
+interface Row { id: string; name: string; volume_uuid: string | null; selection: string; last_synced_at: string | null; last_playlist_keys: string | null; last_result: string | null; found: string | null; clear_folders: number }
 
 const parse = <T>(s: string | null, fallback: T): T => {
 	try {
@@ -36,6 +41,8 @@ const toStick = (r: Row): Stick => ({
 	lastSyncedAt: r.last_synced_at,
 	lastPlaylistKeys: parse(r.last_playlist_keys, null),
 	lastResult: parse(r.last_result, null),
+	found: parse(r.found, null),
+	clearFolders: !!r.clear_folders,
 });
 
 export function listSticks(db: Database): Stick[] {
@@ -64,6 +71,14 @@ export function rememberVolume(db: Database, id: string, uuid: string): void {
 
 export function setSelection(db: Database, id: string, sel: StickSelection): void {
 	db.prepare(`UPDATE stick SET selection = ? WHERE id = ?`).run(JSON.stringify({ folderIds: [...new Set(sel.folderIds)], playlistIds: [...new Set(sel.playlistIds)] }), id);
+}
+
+export function setFound(db: Database, id: string, found: Matched): void {
+	db.prepare(`UPDATE stick SET found = ? WHERE id = ?`).run(JSON.stringify(found), id);
+}
+
+export function setClearFolders(db: Database, id: string, on: boolean): void {
+	db.prepare(`UPDATE stick SET clear_folders = ? WHERE id = ?`).run(on ? 1 : 0, id);
 }
 
 export function deleteStick(db: Database, id: string): void {

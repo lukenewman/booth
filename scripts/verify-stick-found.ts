@@ -88,4 +88,44 @@ const on = (folders: string[], rekordbox: OnStick['rekordbox'] = null): OnStick 
 	assert(same(matchOnStick(db, on(['___'])).playlistIds, []), 'names made only of symbols match nothing');
 }
 
+// 4. Setting a drive up remembers the match and ticks it, and writes only Booth's record.
+{
+	process.env.BOOTH_FAKE_VOLUMES = join(dir, 'volumes');
+	const { setUpVolume } = await import('../src/lib/server/stick/service');
+	const { forgetVolumeCache } = await import('../src/lib/server/stick/volumes');
+	const { deleteStick, getStick, setClearFolders, setSelection } = await import('../src/lib/server/stick/sticks');
+	const db = newDb();
+	const house = createPlaylist(db, 'House');
+	const deep = createPlaylist(db, 'Deep');
+	const drive = join(dir, 'volumes/USED');
+	for (const f of ['House/a.mp3', 'Sets/Deep/b.wav', 'Mystery/c.mp3']) put(drive, f, f);
+	const listing = () =>
+		readdirSync(drive, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+			.map((e) => join(e.parentPath, e.name)).map((p) => `${p.slice(drive.length + 1)} ${statSync(p).size} ${statSync(p).mtimeMs}`).sort();
+	const before = listing();
+	const s = setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive))!;
+	assert(same([...s.selection.playlistIds].sort(), [house.id, deep.id].sort()) && same(s.selection.folderIds, []), 'the matching playlists start ticked, never a folder');
+	assert(s.clearFolders === false && s.found?.folders.length === 3, 'clearing the old folders starts off, and what was found is kept');
+	const added = listing().filter((l) => !before.includes(l));
+	assert(before.every((l) => listing().includes(l)) && added.length === 1 && added[0].startsWith('PIONEER/booth/stick.json '), `only Booth's record is written (${added.join(', ')})`);
+	setClearFolders(db, s.id, true);
+	assert(getStick(db, s.id)!.clearFolders === true, 'the choice to clear is remembered');
+
+	// A drive Booth already knows keeps its ticks.
+	setSelection(db, s.id, { folderIds: [], playlistIds: [deep.id] });
+	forgetVolumeCache();
+	const again = setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive))!;
+	assert(again.id === s.id && same(again.selection.playlistIds, [deep.id]), 'set up again: its ticks stay');
+	deleteStick(db, s.id);
+	forgetVolumeCache();
+	const back = setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive))!;
+	assert(back.id === s.id && same(back.selection.playlistIds, []) && back.found === null, 'a drive with a record already starts with nothing ticked');
+
+	// No scan (it failed): set up as before.
+	mkdirSync(join(dir, 'volumes/PLAIN'));
+	forgetVolumeCache();
+	const plain = setUpVolume(db, 'fake-PLAIN', 'Plain', null)!;
+	assert(plain.found === null && same(plain.selection, { folderIds: [], playlistIds: [] }), 'a failed scan sets the drive up with nothing ticked');
+}
+
 if (failures) process.exit(1);

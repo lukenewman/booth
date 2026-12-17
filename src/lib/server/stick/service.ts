@@ -14,8 +14,9 @@ import { needsPrep } from '$lib/deck/prep';
 import { getTracksByIds } from '../library/queries';
 import { jobFor, unanalysed } from './jobs';
 import { analysisActive } from '../analysis/queue';
+import { matchOnStick, scanStick, type Matched, type OnStick } from './onStick';
 import { readRecord, writeRecord } from './record';
-import { behindBy, createStick, getStick, isVolumeIgnored, listSticks, rememberVolume, type Stick } from './sticks';
+import { behindBy, createStick, getStick, isVolumeIgnored, listSticks, rememberVolume, setFound, setSelection, type Stick } from './sticks';
 import { forgetVolumeCache, listVolumes, type Volume } from './volumes';
 
 /** A plugged-in drive, as far as the sticks screens are concerned. */
@@ -79,8 +80,27 @@ export function restoreRecord(v: StickDrive): void {
 	forgetVolumeCache();
 }
 
-/** Turns a plugged-in drive into a stick: a record on it (so it's recognised) and a row here. */
-export function setUpVolume(db: Database, uuid: string, name: string): Stick | null {
+/**
+ * What a plugged-in drive holds, or null when it can't be read. A drive with
+ * Booth's record on it isn't scanned: its playlists are Booth's own.
+ */
+export async function scanVolume(v: Volume): Promise<OnStick | null> {
+	if (readRecord(v.mountPoint)) return null;
+	return scanStick(v.mountPoint).catch(() => null);
+}
+
+/** For the new-drive page: what the drive holds, matched to Booth's playlists. */
+export async function foundOn(db: Database, v: Volume): Promise<Matched | null> {
+	const found = await scanVolume(v);
+	return found && matchOnStick(db, found);
+}
+
+/**
+ * Turns a plugged-in drive into a stick: a record on it (so it's recognised)
+ * and a row here. The playlists it already holds start ticked, one by one,
+ * never as a folder, which would also tick whatever is added to it later.
+ */
+export function setUpVolume(db: Database, uuid: string, name: string, found: OnStick | null = null): Stick | null {
 	const v = listVolumes().find((x) => x.uuid === uuid);
 	if (!v) return null;
 	const existing = readRecord(v.mountPoint);
@@ -91,6 +111,11 @@ export function setUpVolume(db: Database, uuid: string, name: string): Stick | n
 	forgetVolumeCache();
 	const stick = createStick(db, name || v.name, stickId);
 	if (realUuid(v.uuid)) rememberVolume(db, stick.id, v.uuid);
+	if (found) {
+		const matched = matchOnStick(db, found);
+		setFound(db, stick.id, matched);
+		setSelection(db, stick.id, { folderIds: [], playlistIds: matched.playlistIds });
+	}
 	return getStick(db, stick.id);
 }
 
