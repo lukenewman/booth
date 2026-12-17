@@ -1,7 +1,7 @@
 /**
- * Reading rows back out of an export.pdb, for the one thing a sync must keep
- * from the old database: the history playlists a player wrote while it played
- * from the stick. Layout as pdb.ts writes it (and crate-digger documents):
+ * Reading rows back out of an export.pdb: the history playlists a player wrote
+ * while it played from the stick, which a sync must keep, and the tracks and
+ * playlists a rekordbox export lists. Layout as pdb.ts writes it (and crate-digger documents):
  * each table's pages chain from the header; a data page's rows sit in a heap
  * after a 0x28-byte header, indexed from the end of the page in groups of 16
  * (offsets, then presence flags marking which rows are live).
@@ -91,6 +91,18 @@ export function readTrackFiles(pdb: Uint8Array): { id: number; filePath: string;
 			const str = (k: number) => readDeviceString(r, v.getUint16(TRACK_STRINGS + 2 * k, true));
 			return { id: v.getUint32(0x48, true), filePath: str(FILE_PATH), analyzePath: str(ANALYZE_PATH) };
 		});
+}
+
+/** The playlists (not the folders) a stick's database lists, each with the name of the folder it's in. */
+export function readPlaylists(pdb: Uint8Array): { name: string; parent: string | null }[] {
+	const nodes = readTableRows(pdb, Table.playlistTree)
+		.filter((r) => r.length > 20)
+		.map((r) => {
+			const v = new DataView(r.buffer, r.byteOffset, r.byteLength);
+			return { parentId: v.getUint32(0, true), id: v.getUint32(12, true), isFolder: v.getUint32(16, true) !== 0, name: readDeviceString(r, 20) };
+		});
+	const folders = new Map(nodes.filter((n) => n.isFolder).map((n) => [n.id, n.name]));
+	return nodes.filter((n) => !n.isFolder && n.name).map((n) => ({ name: n.name, parent: folders.get(n.parentId) ?? null }));
 }
 
 export interface HistoryEntry {
