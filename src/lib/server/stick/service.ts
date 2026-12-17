@@ -71,8 +71,8 @@ export function mountedVolume(db: Database, stickId: string): StickDrive | null 
 /**
  * Before syncing a stick recognised by its drive id: put a fresh record back
  * with the stick's id, so the sync keeps it this stick. Its tracks start
- * again (the old record is gone), at the same paths, so copies overwrite the
- * files still there rather than sitting beside them.
+ * again (the old record is gone), but finds its audio still there and uses it,
+ * rather than putting second copies beside it.
  */
 export function restoreRecord(v: StickDrive): void {
 	if (!v.recordLost || !v.stickId || readRecord(v.mountPoint)) return;

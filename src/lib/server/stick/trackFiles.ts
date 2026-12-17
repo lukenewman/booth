@@ -116,6 +116,16 @@ function withTrackCues(db: Database, t: AnalysisTarget, stickFile: string | null
 	return { dat: withCues(files.dat, 'DAT', cues, bpm, seek), ext: withCues(files.ext, 'EXT', cues, bpm, seek), tempoCenti: files.tempoCenti };
 }
 
+/** How each conversion encodes audio. */
+const ENCODE = { aiff: ['-c:a', 'pcm_s16be'], mp3: ['-c:a', 'libmp3lame', '-b:a', '320k'] };
+
+/** The fingerprint (as audioFingerprint's) that copyAudio's converted file has, without writing it. */
+export async function convertedFingerprint(src: string, convert: 'aiff' | 'mp3'): Promise<string | null> {
+	const p = Bun.spawn([ffmpegPath(), '-loglevel', 'error', '-i', src, '-map', '0:a:0', ...ENCODE[convert], '-f', 'md5', '-'], { stdout: 'pipe', stderr: 'ignore' });
+	const out = await new Response(p.stdout).text();
+	return (await p.exited) === 0 ? (out.match(/MD5=([0-9a-f]{32})/)?.[1] ?? null) : null;
+}
+
 /** Copies (or converts) a track's audio to `dest` through a `.part` file, so a pulled stick never holds a half file under the real name.
  * A plain copy streams in chunks, reporting bytes as it goes and leaving the server free to answer progress checks meanwhile. */
 export async function copyAudio(src: string, dest: string, convert: 'aiff' | 'mp3' | null, onBytes?: (copied: number) => void): Promise<void> {
@@ -125,7 +135,7 @@ export async function copyAudio(src: string, dest: string, convert: 'aiff' | 'mp
 		if (!convert) {
 			await streamCopy(src, part, onBytes);
 		} else {
-			const codec = convert === 'aiff' ? ['-f', 'aiff', '-c:a', 'pcm_s16be', '-write_id3v2', '1'] : ['-f', 'mp3', '-c:a', 'libmp3lame', '-b:a', '320k', '-id3v2_version', '3'];
+			const codec = convert === 'aiff' ? ['-f', 'aiff', ...ENCODE.aiff, '-write_id3v2', '1'] : ['-f', 'mp3', ...ENCODE.mp3, '-id3v2_version', '3'];
 			const run = async (withArt: boolean) => {
 				const maps = withArt ? ['-map', '0:a:0', '-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : ['-map', '0:a:0'];
 				const p = Bun.spawn([ffmpegPath(), '-y', '-loglevel', 'error', '-i', src, ...maps, '-map_metadata', '0', ...codec, part], { stdout: 'ignore', stderr: 'pipe' });

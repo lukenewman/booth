@@ -231,8 +231,9 @@ const validate7 = Bun.spawnSync(['scripts/cdj-validate.sh', rbStick]);
 assert(validate7.exitCode === 0, 'both parsers accept the cleared stick');
 const keptRb = await syncStick(db, rbKeep, both, { ...quiet, confirmTakeover: true });
 assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD)) && existsSync(join(rbKeep, `${oldSlot}.DAT`)), 'a plain takeover keeps rekordbox\'s files');
+assert(readFileSync(join(rbKeep, boothAlpha)).toString() === "rekordbox's alpha" && readRecord(rbKeep)!.tracks.every((t) => t.usbPath !== boothAlpha), "its version of a song Booth also has stays, with Booth's beside it (BOO-330)");
 // A stick whose PIONEER folder was thrown away, its record put back by the service (BOO-268):
-// the sync rewrites everything at the old paths, without a second copy of each file.
+// the sync finds its songs at the old paths, without a second copy of each file.
 {
 	const { restoreRecord } = await import('../src/lib/server/stick/service');
 	const lost = join(dir, 'lost');
@@ -244,7 +245,7 @@ assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD
 	restoreRecord({ mountPoint: lost, name: 'lost', uuid: 'fake-lost', fsType: 'exfat', totalBytes: 0, freeBytes: 0, stickId: id, hasRekordboxExport: false, recordLost: true });
 	const again = await syncStick(db, lost, both, quiet);
 	assert(again.ok && again.stickId === id, 'a stick with its record put back syncs as the same stick');
-	assert(JSON.stringify(filesOf(join(lost, 'Contents')).sort()) === JSON.stringify(audioBefore), 'its audio is rewritten in place, no second copies');
+	assert(JSON.stringify(filesOf(join(lost, 'Contents')).sort()) === JSON.stringify(audioBefore), 'its audio is found in place, no second copies');
 	assert(Bun.spawnSync(['scripts/cdj-validate.sh', lost]).exitCode === 0, 'both parsers accept it');
 }
 // A ticked playlist with nothing in it right now goes on empty, and the stick stays valid (BOO-267).
@@ -403,6 +404,64 @@ assert(keptRb.ok && keptRb.rekordboxRemoved === 0 && existsSync(join(rbKeep, OLD
 	assert([...tonesBefore].every((t) => tonesAfter.has(t)), 'every song is still on the stick');
 	const rh2 = await syncStick(db8, h, sel(first, second), { ...quiet, oldFolders });
 	assert(rh2.ok && rh2.reused === 3 && rh2.copied === 0 && !existsSync(join(h, 'First')), `run again: nothing is copied twice (${JSON.stringify(rh2)})`);
+
+	// 9. An ordinary sync never writes over a song that isn't Booth's either (BOO-330).
+	const { restoreRecord } = await import('../src/lib/server/stick/service');
+	const loseRecord = (root: string) => {
+		rmSync(join(root, 'PIONEER'), { recursive: true });
+		restoreRecord({ mountPoint: root, name: 'x', uuid: 'fake', fsType: 'exfat', totalBytes: 0, freeBytes: 0, stickId: 'fake-id', hasRekordboxExport: false, recordLost: true });
+	};
+	const intact = (root: string, was: Record<string, string>) => {
+		const now = shas(root, 'Contents');
+		return Object.entries(was).every(([p, sha]) => now[p] === sha);
+	};
+	const songsOn = (root: string) => Object.keys(shas(root, 'Contents')).map((p) => p.slice(CONTENTS.length + 1)).join(', ');
+
+	const q = join(dir, 'plain-occupied');
+	tone(join(q, CONTENTS, 'one.mp3'), 2600);
+	tone(join(q, CONTENTS, 'lossless.aif'), 2800);
+	const qBefore = shas(q, 'Contents');
+	const rq = await syncStick(db8, q, sel(first, losslessList), quiet);
+	assert(rq.ok && rq.copied === 3 && intact(q, qBefore), `a plain first sync leaves a different song at the same path alone (${songsOn(q)})`);
+	assert(readRecord(q)!.tracks.every((t) => !(t.usbPath.slice(1) in qBefore) && existsSync(join(q, t.usbPath)) && t.anlz.folder === anlzFolder(t.usbPath)) && Bun.spawnSync(['scripts/cdj-validate.sh', q]).exitCode === 0, "Booth's copies go beside it, and the database points at them");
+	const qAfter = songsOn(q);
+	loseRecord(q);
+	const rq2 = await syncStick(db8, q, sel(first, losslessList), quiet);
+	assert(rq2.ok && songsOn(q) === qAfter && intact(q, qBefore) && readRecord(q)!.tracks.every((t) => !(t.usbPath.slice(1) in qBefore)), `with its record lost too: no second copies, and the other songs still untouched (${songsOn(q)})`);
+
+	// A track added later, over a song that was there all along.
+	tone(join(q, CONTENTS, 'three.mp3'), 2900);
+	const threeBefore = shas(q, 'Contents');
+	const rq3 = await syncStick(db8, q, sel(first, second, losslessList), quiet);
+	assert(rq3.ok && rq3.copied === 1 && intact(q, threeBefore) && songsOn(q).includes('three (2).mp3'), `nor does a later sync (${songsOn(q)})`);
+	assert((await syncStick(db8, q, sel(losslessList), quiet)).ok && intact(q, qBefore) && existsSync(join(q, CONTENTS, 'three.mp3')), "unticking removes only Booth's copies");
+
+	// Converted songs are recognised when the record is lost, and after a later sync was cut short.
+	const v = join(dir, 'plain-converted');
+	await syncStick(db8, v, sel(first), quiet);
+	const brake = new AbortController();
+	const cutLater = await syncStick(db8, v, sel(first, losslessList), { ...quiet, signal: brake.signal, onProgress: (p) => { if (p.phase === 'copying' && p.done === 1) brake.abort(); } });
+	const resumed = await syncStick(db8, v, sel(first, losslessList), quiet);
+	assert(!cutLater.ok && resumed.ok && songsOn(v) === 'lossless.aif, one.mp3, two.mp3', `a later sync cut short leaves no second copy (${songsOn(v)})`);
+	loseRecord(v);
+	assert((await syncStick(db8, v, sel(losslessList, first), quiet)).ok && songsOn(v) === 'lossless.aif, one.mp3, two.mp3', `nor does a lost record with a converted song (${songsOn(v)})`);
+
+	// Two library songs of the same name, planned in the other order after the record is lost.
+	const twinPath = join(lib8, 'other/one.mp3');
+	tone(twinPath, 1900);
+	collate(db8, 'local', {
+		releases: [{ externalId: 'alb', title: 'Tones', artist: 'Synth', year: 2024 }],
+		tracks: [...songs.map((k, i) => ({ externalId: `g-${k}`, title: k, artist: 'Synth', album: 'Tones', position: String(i + 1), filePath: join(lib8, k), releaseExternalId: 'alb', durationMs: 3000 })), { externalId: 'g-twin', title: 'one twin', artist: 'Synth', album: 'Tones', position: '9', filePath: twinPath, releaseExternalId: 'alb', durationMs: 3000 }],
+	});
+	db8.prepare(`INSERT OR IGNORE INTO audio_file (id, path) VALUES ('g-twin', ?)`).run(twinPath);
+	const twinList = createPlaylist(db8, 'Twin');
+	addTrack(db8, twinList.id, (db8.prepare(`SELECT id FROM track WHERE title = 'one twin'`).get() as { id: string }).id);
+	const u = join(dir, 'plain-twins');
+	await syncStick(db8, u, sel(first, twinList.id), quiet);
+	const uBefore = shas(u, 'Contents');
+	loseRecord(u);
+	const ru = await syncStick(db8, u, sel(twinList.id, first), quiet);
+	assert(ru.ok && Object.keys(uBefore).length === 3 && JSON.stringify(shas(u, 'Contents')) === JSON.stringify(uBefore), `songs sharing a name each find their own copy again (${songsOn(u)})`);
 }
 const full = await syncStick(db, join(dir, 'empty'), both, { ...quiet, freeBytes: () => 0 });
 assert(!full.ok && full.problem.kind === 'no-space', 'refuses without space');

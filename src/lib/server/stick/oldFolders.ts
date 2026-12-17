@@ -7,14 +7,17 @@
  * file off it. A library file that lives on the stick itself (a folder source
  * pointing at it) is never moved or cleared, and doesn't make a copy safe to
  * clear. Anything not recognised stays, and so does its folder. Nor does a song
- * ever go on top of one already at its path, unless Booth put that there.
+ * ever go on top of one already at its path, unless Booth put that there: that
+ * part, where each copy may go, is worked out for every sync (BOO-330).
  */
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { audioFingerprint } from '../library/fingerprint';
 import { isSong } from './onStick';
-import type { PlannedTrack } from './plan';
+import { safeSegment } from './paths';
+import { stickName, type PlannedTrack } from './plan';
+import { convertedFingerprint } from './trackFiles';
 
 export interface OldSong {
 	/** Relative to the stick. */
@@ -25,9 +28,9 @@ export interface OldSong {
 
 export interface Reuse {
 	songs: OldSong[];
-	/** File id → where its audio is on the stick now: a song in an old folder, or already at its usbPath. */
+	/** File id → where its audio is on the stick now: a song in an old folder, or already at the path it will have. */
 	moves: Map<string, string>;
-	/** File id → the library file's fingerprint, for the planned copies. */
+	/** File id → the library file's fingerprint, for the planned copies (with no folders, only those it had to work out). */
 	fingerprints: Map<string, string>;
 	/** File id → another usbPath, for planned copies whose own is taken by something that isn't Booth's. */
 	paths: Map<string, string>;
@@ -97,7 +100,38 @@ function songsIn(root: string, folder: string): string[] {
 /** "/a/b.mp3" → "/a/b (2).mp3", as stickPathFor numbers them. */
 const numbered = (path: string, n: number) => `${path.slice(0, path.length - extname(path).length)} (${n})${extname(path)}`;
 
-/** Reads only: nothing on the stick or in the library changes. Cut short by `signal`, it promises nothing. */
+/** A copy's path before stickPathFor numbered it; its own path when that isn't what the number is. */
+function unnumbered(p: PlannedTrack): string {
+	const name = stickName(p.desired.path, p.convert);
+	const ext = extname(name);
+	const stem = safeSegment(name.slice(0, name.length - ext.length), 100);
+	const at = basename(p.usbPath, extname(p.usbPath));
+	return at.startsWith(`${stem} (`) && /^\d+\)$/.test(at.slice(stem.length + 2)) ? `${dirname(p.usbPath)}/${stem}${ext}` : p.usbPath;
+}
+
+/**
+ * Files on the stick a copy of this track could be: at its path first, then any numbered version of the name. A number
+ * already in its path is dropped first, since tracks sharing a name may be planned in another order than last time.
+ */
+function songsNamedFor(root: string, p: PlannedTrack): string[] {
+	const dir = dirname(p.usbPath);
+	const base = fold(basename(unnumbered(p)));
+	const ext = extname(base);
+	const stem = base.slice(0, base.length - ext.length);
+	const isNamed = (name: string) => name === base || (name.startsWith(`${stem} (`) && name.endsWith(`)${ext}`) && /^\d+$/.test(name.slice(stem.length + 2, name.length - ext.length - 1)));
+	try {
+		const first = fold(basename(p.usbPath));
+		return readdirSync(join(root, dir), { withFileTypes: true }).filter((e) => e.isFile() && isNamed(fold(e.name))).map((e) => e.name)
+			.sort((a, b) => Number(fold(b) === first) - Number(fold(a) === first) || a.length - b.length || (a < b ? -1 : 1)).map((name) => `${dir}/${name}`);
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * What's already on the stick for the planned copies: songs in `folders` that can move into place, copies already
+ * there, and a path for each that isn't taken by something of yours. `folders` may be empty.
+ * Reads only: nothing on the stick or in the library changes. Cut short by `signal`, it promises nothing. */
 export async function findReusable(
 	db: Database,
 	root: string,
@@ -129,33 +163,60 @@ export async function findReusable(
 	const paths = new Map<string, string>();
 	const promised = new Set<string>();
 	const own = new Set([...(opts.own ?? [])].map(fold));
-	const taken = new Set([...(opts.taken ?? [])].map(fold));
-	/** A path the track may use, and whether its audio is there already (moved by a sync that was cut short). */
-	const settle = async (p: PlannedTrack, fp: string | null): Promise<{ path: string; there: boolean }> => {
-		for (let path = p.usbPath, n = 2; ; path = numbered(p.usbPath, n++)) {
-			if (path !== p.usbPath && taken.has(fold(path))) continue;
-			if (!existsSync(join(root, path))) return { path, there: false };
-			// A library file living there is yours: taking it on as Booth's copy would mean deleting it one day.
-			if (isLibraryFile.has(fold(path.slice(1)))) continue;
-			if (!p.convert && fp && (await fingerprintOf(join(root, path))) === fp) return { path, there: true };
-			if (own.has(fold(path))) return { path, there: false };
-		}
+	const planned = new Set(copies.map((p) => fold(p.usbPath)));
+	/** Paths spoken for: other tracks' on the stick, then each copy's as it's settled. */
+	const taken = new Set([...(opts.taken ?? [])].map(fold).filter((p) => !planned.has(p)));
+	const settle = (p: PlannedTrack, path: string) => {
+		taken.add(fold(path));
+		if (path !== p.usbPath) paths.set(p.fileId, path);
 	};
+
+	// First, the copies whose audio is already on the stick, at their path or a numbered one beside it: Booth's own,
+	// from a sync cut short or one whose record was deleted. All of these before any new path is given out.
+	const there = new Set<string>();
+	const nearby = new Map(copies.map((p) => [p.fileId, songsNamedFor(root, p)]));
+	const checks = found.length ? 0 : [...nearby.values()].filter((n) => n.length).length;
+	let checked = 0;
 	for (const p of copies) {
 		if (opts.signal?.aborted) break;
+		const beside = nearby.get(p.fileId)!;
+		// Clearing the folders needs every fingerprint; otherwise only a song that might be this one is worth reading.
+		if (!folders.length && !beside.length) continue;
 		const fp = await libraryFingerprint(p.desired.path, row.get(p.fileId) as LibraryFile | null);
-		const at = await settle(p, fp);
-		if (at.path !== p.usbPath) {
-			paths.set(p.fileId, at.path);
-			taken.add(fold(at.path));
+		if (fp) fingerprints.set(p.fileId, fp);
+		let wanted: string | null | undefined = p.convert ? undefined : fp;
+		for (const path of beside) {
+			// A library file living there is yours: taking it on as Booth's copy would mean deleting it one day.
+			if (taken.has(fold(path)) || isLibraryFile.has(fold(path.slice(1)))) continue;
+			wanted ??= p.convert && fp ? await convertedFingerprint(p.desired.path, p.convert).catch(() => null) : null;
+			if (!wanted) break;
+			if ((await fingerprintOf(join(root, path))) !== wanted) continue;
+			settle(p, path);
+			there.add(p.fileId);
+			moves.set(p.fileId, path);
+			break;
 		}
-		if (!fp) continue;
-		fingerprints.set(p.fileId, fp);
-		if (p.convert) continue;
-		if (at.there) {
-			moves.set(p.fileId, at.path);
-			continue;
-		}
+		if (checks && beside.length) opts.onProgress?.(++checked, checks);
+	}
+
+	// Then the rest: at their own path if it's free or Booth's, else beside what's there.
+	const usable = (path: string) => !taken.has(fold(path)) && !isLibraryFile.has(fold(path.slice(1))) && (!existsSync(join(root, path)) || own.has(fold(path)));
+	const rest = copies.filter((p) => !there.has(p.fileId));
+	const crowded = rest.filter((p) => {
+		if (!usable(p.usbPath)) return true;
+		settle(p, p.usbPath);
+		return false;
+	});
+	for (const p of crowded) {
+		const base = unnumbered(p);
+		let path = base;
+		for (let n = 2; !usable(path); n++) path = numbered(base, n);
+		settle(p, path);
+	}
+
+	for (const p of rest) {
+		const fp = fingerprints.get(p.fileId);
+		if (!fp || p.convert) continue;
 		const ext = extname(p.usbPath).toLowerCase();
 		const song = free.find((s) => s.fingerprint === fp && !promised.has(s.path) && extname(s.path).toLowerCase() === ext);
 		if (!song) continue;

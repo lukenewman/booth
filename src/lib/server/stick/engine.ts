@@ -4,8 +4,10 @@
  *     what players changed on a Booth stick comes home as your edits; tracks
  *     changed on both sides wait for a choice (`choose`), and what's left
  *     unsettled is held exactly as it is (BOO-212);
- *     then, on a stick with old playlist folders to clear (`oldFolders`),
- *     which of their songs can be reused; then space and file sizes;
+ *     then which songs already on the stick can be reused (Booth's own
+ *     copies, and those in old playlist folders to clear, `oldFolders`), and
+ *     a path for each new one that isn't taken by a file of yours (BOO-330);
+ *     then space and file sizes;
  *  2. move reusable songs into place, then copy new and changed audio (each
  *     through a .part file);
  *  3. write analysis files where players look for them;
@@ -57,7 +59,7 @@ export type SyncProblem =
 	| { kind: 'cancelled'; copied: number };
 
 export interface SyncProgress {
-	/** 'reusing': reading the songs in old playlist folders, then (with `current` set) moving them into place. */
+	/** 'reusing': reading songs already on the stick, then (with `current` set) moving them into place. */
 	phase: 'checking' | 'reusing' | 'copying' | 'analysis' | 'artwork' | 'database' | 'cleaning' | 'done';
 	done: number;
 	total: number;
@@ -70,7 +72,7 @@ export interface SyncProgress {
 export interface SyncResult {
 	ok: true;
 	stickId: string;
-	/** Copied or converted from the library; songs moved out of old folders are counted in `reused`. */
+	/** Copied or converted from the library; songs already on the stick are counted in `reused`. */
 	copied: number;
 	reused: number;
 	reanalysed: number;
@@ -491,19 +493,26 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 	const rewrite = new Set([...(back?.tracks ?? []).filter((t) => t.guarded && !t.hold).map((t) => t.fileId), ...(back?.unreadable ?? []).map((u) => u.fileId), ...chosen]);
 	plan.reanalyse.push(...plan.keep.filter((p) => rewrite.has(p.fileId)));
 	plan.keep = plan.keep.filter((p) => !rewrite.has(p.fileId));
-	// Songs in the old playlist folders that can move into place. Only looks, for now.
+	// Songs in the old playlist folders that can move into place, and where each new copy may go. Only looks, for now.
 	const folders = (opts.oldFolders ?? []).filter((f) => f.playlistId in desired.playlistKeys).map((f) => f.path);
 	let reuse: Reuse | null = null;
+	let placeFrom: Reuse['moves'] = new Map();
 	let toMove: PlannedTrack[] = [];
-	if (folders.length) {
-		const found = await findReusable(db, root, folders, plan.copy, {
+	const recorded = new Set((record?.tracks ?? []).map((t) => t.fileId));
+	// A recorded track's path is Booth's own, and its library file changed, so it's always copied again.
+	const unplaced = folders.length ? plan.copy : plan.copy.filter((p) => !recorded.has(p.fileId));
+	if (unplaced.length || folders.length) {
+		// Clearing rekordbox's export deletes these anyway, so Booth can have their paths.
+		const going = oldPdb ? findLeftovers(root, oldPdb, { usbPaths: [], slots: [] }).audio : [];
+		const found = await findReusable(db, root, folders, unplaced, {
 			signal: opts.signal,
 			onProgress: (done, total) => progress({ phase: 'reusing', done, total }),
-			own: [...(record?.tracks ?? []).map((t) => t.usbPath), ...(record?.claimed ?? [])],
-			taken: [...[...plan.copy, ...plan.reanalyse, ...plan.keep].map((p) => p.usbPath), ...(record?.tracks ?? []).map((t) => t.usbPath)],
+			own: [...(record?.tracks ?? []).map((t) => t.usbPath), ...(record?.claimed ?? []), ...going],
+			taken: (record?.tracks ?? []).map((t) => t.usbPath),
 		});
 		if (opts.signal?.aborted) return { ok: false, problem: { kind: 'cancelled', copied: 0 } };
-		reuse = found;
+		if (folders.length) reuse = found;
+		placeFrom = found.moves;
 		// Something of yours is at the path Booth would use: the track goes beside it.
 		for (const p of plan.copy) p.usbPath = found.paths.get(p.fileId) ?? p.usbPath;
 		toMove = plan.copy.filter((p) => found.moves.has(p.fileId));
@@ -540,7 +549,7 @@ export async function syncStick(db: Database, root: string, sel: StickSelection,
 		progress({ phase: 'reusing', done: i, total: toMove.length, current: label(p) });
 		await yieldToServer();
 		// A song that won't move is copied like any other.
-		if (moveIntoPlace(root, reuse!.moves.get(p.fileId)!, p.usbPath)) {
+		if (moveIntoPlace(root, placeFrom.get(p.fileId)!, p.usbPath)) {
 			noteFacts(p);
 			reused.push(p);
 		} else plan.copy.push(p);

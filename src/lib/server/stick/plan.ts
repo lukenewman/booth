@@ -44,7 +44,8 @@ export function conversionFor(path: string, codec: string | null): 'aiff' | 'mp3
 	return 'mp3';
 }
 
-const stickName = (path: string, convert: 'aiff' | 'mp3' | null) => {
+/** A library file's name on the stick, before any numbering. */
+export const stickName = (path: string, convert: 'aiff' | 'mp3' | null) => {
 	const name = basename(path);
 	if (!convert) return name;
 	return `${name.slice(0, name.length - extname(name).length)}.${convert === 'aiff' ? 'aif' : 'mp3'}`;
