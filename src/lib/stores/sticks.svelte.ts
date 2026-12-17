@@ -9,8 +9,14 @@ export type StickJob =
   | { state: 'analysing'; waiting: number }
   | { state: 'syncing'; progress: { phase: string; done: number; total: number; current?: string; bytesDone?: number; bytesTotal?: number } }
   | { state: 'choosing'; rows: ChoiceRow[] }
-  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; rekordboxRemoved?: number; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[]; fromPlayers?: FromPlayers }; at: string }
-  | { state: 'problem'; problem: { kind: string; reason?: string; needed?: number; free?: number; files?: string[]; message?: string; copied?: number }; at: string };
+  | { state: 'done'; result: { copied: number; removed: number; kept: number; reanalysed: number; conversions: number; rekordboxRemoved?: number; reused?: number; leftInOldFolders?: string[]; skipped: { label: string; reason: string }[]; failed: { label: string; reason: string }[]; fromPlayers?: FromPlayers }; at: string }
+  | { state: 'problem'; problem: { kind: string; reason?: string; needed?: number; free?: number; canClearFolders?: boolean; files?: string[]; message?: string; copied?: number }; at: string };
+/** What a drive held before it was set up, matched to Booth's playlists by name (BOO-269). */
+export interface FoundOnStick {
+  folders: { path: string; name: string; parent: string | null; playlistId: string | null }[];
+  rekordbox: { playlists: number; matched: number } | null;
+  playlistIds: string[];
+}
 export interface StickSummary { id: string; name: string; mounted: StickVolume | null; behind: number; lastSyncedAt: string | null; job: StickJob | null }
 
 class SticksStore {

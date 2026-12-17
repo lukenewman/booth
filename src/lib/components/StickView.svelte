@@ -7,7 +7,7 @@
   import { untrack } from 'svelte';
   import type { NavValue } from '$lib/stores/explorerState.svelte';
   import { buildTree, type PlaylistFolder, type TreeNode } from '$lib/playlistTree';
-  import { sticks, isRunning, type FromPlayers, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
+  import { sticks, isRunning, type FoundOnStick, type FromPlayers, type StickJob, type StickVolume } from '$lib/stores/sticks.svelte';
   import { player } from '$lib/stores/player.svelte';
   import { deck } from '$lib/stores/deck.svelte';
   import type { PlaylistTrack } from '$lib/stores/playlists.svelte';
@@ -27,7 +27,7 @@
     rekordboxLeftovers: { tracks: number; bytes: number } | null;
   }
   interface Page {
-    stick: { id: string; name: string; selection: { folderIds: string[]; playlistIds: string[] }; lastSyncedAt: string | null };
+    stick: { id: string; name: string; selection: { folderIds: string[]; playlistIds: string[] }; lastSyncedAt: string | null; found: FoundOnStick | null; clearFolders: boolean };
     mounted: StickVolume | null;
     library: { folders: PlaylistFolder[]; playlists: LibPlaylist[] };
     preview: Preview | null;
@@ -40,6 +40,8 @@
   // rekordbox's own Sync Manager can rewrite a stick when rekordbox opens (BOO-146; BOO-210 checks it on hardware).
   const REKORDBOX_SYNC_NOTE = 'If rekordbox syncs this stick automatically, turn that off in rekordbox’s Sync Manager, or it will overwrite Booth’s work the next time you open rekordbox.';
   const TAKEOVER = 'This stick has a rekordbox export. Booth will replace its playlists on the player. Your other files stay. Don’t open this stick in rekordbox afterwards; it will rewrite it.';
+
+  const COULD_CLEAR = 'Clearing out the old folders could make room.';
 
   const volumeUuid = $derived(item.startsWith('v-') ? item.slice(2) : null);
   const volume = $derived(volumeUuid ? sticks.volumes.find((v) => v.uuid === volumeUuid) ?? null : null);
@@ -121,6 +123,31 @@
     if (volume && !setupName) setupName = volume.name;
   });
 
+  // What a new drive already holds. Reading it walks the whole drive, so it's asked once per drive:
+  // keyed on the id, which stays the same string while the sidebar's poll replaces the volume every 5 s.
+  let found = $state<FoundOnStick | null>(null);
+  const pluggedIn = $derived(volume?.uuid ?? null);
+  $effect(() => {
+    const uuid = pluggedIn;
+    found = null;
+    if (!uuid) return;
+    let stale = false;
+    void fetch(`/api/sticks/volumes/${encodeURIComponent(uuid)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ found: FoundOnStick | null }>) : null))
+      .then((b) => {
+        if (!stale) found = b?.found ?? null;
+      })
+      .catch(() => {}); // Nothing to say about it: the page reads as it does for an empty drive.
+    return () => {
+      stale = true;
+    };
+  });
+  const matchText = (total: number, matched: number) =>
+    total === 1 ? (matched ? 'It matches a playlist in Booth.' : 'It doesn’t match a playlist in Booth.')
+    : matched === 0 ? 'None match playlists in Booth.'
+    : matched === 1 ? '1 matches a playlist in Booth.'
+    : `${matched} match playlists in Booth.`;
+
   async function patch(body: object) {
     if (!page) return;
     const r = await fetch(`/api/sticks/${page.stick.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -144,6 +171,23 @@
     else list.push(id);
     void patch({ selection: sel });
   }
+  // Old playlist folders the first sync can clear: those matching a playlist ticked now, itself or through a folder.
+  const oldFolders = $derived.by(() => {
+    if (!page || page.stick.lastSyncedAt) return [];
+    const folderOf = new Map(page.library.playlists.map((l) => [l.id, l.folderId]));
+    return (page.stick.found?.folders ?? []).filter((f) => f.playlistId && folderOf.has(f.playlistId) && (ticked.has(f.playlistId) || coveredBy(folderOf.get(f.playlistId)!)));
+  });
+  const unmatched = $derived((page?.stick.found?.folders ?? []).filter((f) => !f.playlistId));
+  const clearing = $derived(oldFolders.length > 0 && !!page?.stick.clearFolders);
+  async function setClearing(on: boolean) {
+    busy = true; // Sync waits for the choice to be saved.
+    try {
+      await patch({ clearFolders: on });
+    } finally {
+      busy = false;
+    }
+  }
+
   const tree = $derived(page ? buildTree(page.library.folders, page.library.playlists, false) : []);
 
   async function sync(confirmTakeover = false) {
@@ -216,11 +260,15 @@
 
   const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(b / 1e6))} MB`);
   const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString()} ${x === 1 ? one : many}`;
+  const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+  const LIST = 8;
+  const some = (names: string[]) => names.length > LIST + 1 ? `${names.slice(0, LIST).join(', ')} and ${(names.length - LIST).toLocaleString()} more` : names.join(', ');
   const plural = (x: number, word: string) => `${x} ${word}${x === 1 ? '' : 's'}`;
 
   function phaseText(j: Extract<StickJob, { state: 'syncing' }>): string {
     const p = j.progress;
     const at = `${p.done + (p.done < p.total ? 1 : 0)} of ${p.total}`;
+    if (p.phase === 'reusing') return p.current ? `Moving songs into place, ${at} · ${p.current}` : `Checking songs already on the stick${p.total ? `, ${at}` : ''}`;
     if (p.phase === 'copying') return `Copying ${at}${p.current ? ` · ${p.current}` : ''}`;
     if (p.phase === 'analysis') return `Writing analysis ${at}${p.current ? ` · ${p.current}` : ''}`;
     if (p.phase === 'artwork') return `Adding artwork ${at}`;
@@ -233,7 +281,7 @@
     const p = j.problem;
     switch (p.kind) {
       case 'rekordbox-running': return 'rekordbox is open. Quit it, then sync again: rekordbox rewrites any stick it has open.';
-      case 'no-space': return `Not enough space: the sync needs ${gb(p.needed ?? 0)} and the stick has ${gb(p.free ?? 0)} free.`;
+      case 'no-space': return `Not enough space: the sync needs ${gb(p.needed ?? 0)} and the stick has ${gb(p.free ?? 0)} free.${p.canClearFolders ? ` ${COULD_CLEAR}` : ''}`;
       case 'too-big': return `Some files are over the 4 GB this stick’s format allows: ${(p.files ?? []).join(', ')}.`;
       case 'not-writable': return 'Booth can’t write to this stick. Is it locked?';
       case 'unplugged': return 'The stick was unplugged before the sync finished. The player still has the previous set; sync again to finish.';
@@ -271,7 +319,17 @@
         <h2>New drive: {volume.name}</h2>
         <p class="muted">{gb(volume.freeBytes)} free of {gb(volume.totalBytes)}</p>
       </header>
-      <p>Set this drive up as a stick and Booth will keep the playlists you choose on it, with Booth’s analysis, ready for the player.</p>
+      {#if found && (found.folders.length || found.rekordbox)}
+        {#if found.folders.length}
+          <p>Already on this stick: {n(found.folders.length, 'playlist folder')}. {matchText(found.folders.length, found.folders.filter((f) => f.playlistId).length)}</p>
+        {/if}
+        {#if found.rekordbox}
+          <p>Already on this stick: a rekordbox export{#if found.rekordbox.playlists}{' '}with {n(found.rekordbox.playlists, 'playlist')}. {matchText(found.rekordbox.playlists, found.rekordbox.matched)}{:else}.{/if}</p>
+        {/if}
+        <p>Set it up and Booth will rewrite the stick to hold the playlists you tick. {#if found.playlistIds.length === 1}The one that matches starts ticked.{' '}{:else if found.playlistIds.length}The {found.playlistIds.length.toLocaleString()} that match start ticked.{' '}{/if}Nothing changes until you sync.</p>
+      {:else}
+        <p>Set this drive up as a stick and Booth will keep the playlists you choose on it, with Booth’s analysis, ready for the player.</p>
+      {/if}
       {#if volume.hasRekordboxExport}<p class="warn">{TAKEOVER}</p>{/if}
       <form class="setup" onsubmit={(e) => { e.preventDefault(); void setUp(); }}>
         <label class="visually-hidden" for="stick-name">Stick name</label>
@@ -314,7 +372,7 @@
         <span class="booth" style:width="{(p.boothBytes / p.totalBytes) * 100}%"></span>
         <span class="other" style:width="{(other / p.totalBytes) * 100}%"></span>
       </div>
-      <p class="legend"><span class="sw booth"></span>Booth {gb(p.boothBytes)} <span class="sw other"></span>Other {gb(other)} <span class="sw free"></span>Free {gb(p.freeBytes)}{#if p.bytesToCopy || p.bytesFreed} · {gb(Math.max(0, after))} free after the sync{/if}</p>
+      <p class="legend"><span class="sw booth"></span>Booth {gb(p.boothBytes)} <span class="sw other"></span>Other {gb(other)} <span class="sw free"></span>Free {gb(p.freeBytes)}{#if (p.bytesToCopy || p.bytesFreed) && !clearing} · {gb(Math.max(0, after))} free after the sync{/if}</p>
     {/if}
 
     <section class="sync">
@@ -333,7 +391,14 @@
       {:else}
         {#if job?.state === 'done' && !ejectNote}
           {@const r = job.result}
-          <p class="ok">Synced: {n(r.copied, 'track')} copied{#if r.removed}, {r.removed} removed{/if}{#if r.reanalysed}, {r.reanalysed} with new analysis{/if}{#if r.conversions}, {r.conversions} converted{/if}{#if r.rekordboxRemoved}, {plural(r.rekordboxRemoved, 'old rekordbox track')} removed{/if}.{#if r.failed.length} {plural(r.failed.length, 'track')} couldn’t go: {r.failed.map((f) => f.label).join(', ')}.{/if}</p>
+          <p class="ok">Synced: {n(r.copied, 'track')} copied{#if r.reused}, {r.reused.toLocaleString()} already on the stick{/if}{#if r.removed}, {r.removed} removed{/if}{#if r.reanalysed}, {r.reanalysed} with new analysis{/if}{#if r.conversions}, {r.conversions} converted{/if}{#if r.rekordboxRemoved}, {plural(r.rekordboxRemoved, 'old rekordbox track')} removed{/if}.{#if r.failed.length} {plural(r.failed.length, 'track')} couldn’t go: {r.failed.map((f) => f.label).join(', ')}.{/if}</p>
+          {#if r.leftInOldFolders?.length}
+            {@const left = r.leftInOldFolders}
+            <details>
+              <summary>{n(left.length, 'song')} in the old folders {left.length === 1 ? 'isn’t' : 'aren’t'} in your library or couldn’t be read, so Booth left {left.length === 1 ? 'it' : 'them'}</summary>
+              <ul>{#each left as path (path)}<li>{path}</li>{/each}</ul>
+            </details>
+          {/if}
           {#if anyFromPlayers(r.fromPlayers)}
             {@const f = r.fromPlayers}
             {@const back = [...f.cues, ...f.grids.filter((g) => !f.cues.some((c) => c.trackId === g.trackId))]}
@@ -379,11 +444,22 @@
             <p class="problem">rekordbox is open. Quit it to sync: rekordbox rewrites any stick it has open.</p>
           {:else if p.tooBig.length}
             <p class="problem">Too big for this stick’s format (4 GB a file): {p.tooBig.join(', ')}.</p>
-          {:else if p.bytesToCopy > p.freeBytes}
-            <p class="problem">Not enough space: the sync needs {gb(p.bytesToCopy)} and the stick has {gb(p.freeBytes)} free.</p>
+          {:else if p.bytesToCopy > p.freeBytes && !clearing}
+            <p class="problem">Not enough space: the sync needs {gb(p.bytesToCopy)} and the stick has {gb(p.freeBytes)} free.{#if oldFolders.length}{' '}{COULD_CLEAR}{/if}</p>
           {/if}
+          {#if oldFolders.length}
+            <label class="clear">
+              <input type="checkbox" checked={page.stick.clearFolders} disabled={busy} onchange={(e) => setClearing(e.currentTarget.checked)} />
+              <span>Clear out the old {oldFolders.length === 1 ? 'folder for this playlist' : 'folders for these playlists'} ({n(oldFolders.length, 'folder')})
+                <span class="hint">Songs that are in your Booth library move into place, so they don’t need copying again. Anything else in {oldFolders.length === 1 ? 'that folder' : 'those folders'} stays.</span></span>
+            </label>
+            {#if unmatched.length}
+              <p class="hint">{WORDS[unmatched.length] ?? unmatched.length.toLocaleString()} {unmatched.length === 1 ? 'folder matches nothing in Booth and stays as it is' : 'folders match nothing in Booth and stay as they are'}: {some(unmatched.map((f) => f.path))}</p>
+            {/if}
+          {/if}
+          <!-- With the old folders being cleared, Booth can't say yet what will fit: the sync checks before it touches anything. -->
           <div class="actions">
-            <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || p.bytesToCopy > p.freeBytes || (!p.add && !p.remove && !p.recopy && !p.reanalyse && !p.rekey && page.behind === 0)} onclick={() => sync()}>Sync</button>
+            <button class="button primary" disabled={busy || p.rekordboxRunning || p.tooBig.length > 0 || (p.bytesToCopy > p.freeBytes && !clearing) || (!p.add && !p.remove && !p.recopy && !p.reanalyse && !p.rekey && page.behind === 0)} onclick={() => sync()}>Sync</button>
             <button class="button secondary" disabled={busy} onclick={eject}>{ejecting ? 'Ejecting…' : 'Eject'}</button>
           </div>
           <p class="hint">{REKORDBOX_SYNC_NOTE}</p>
