@@ -30,6 +30,14 @@
   let loaded = $state(false);
   const frames = $state<Record<string, HTMLIFrameElement>>({});
 
+  // A few frames at a time, top to bottom: each one loads the whole app, and all at once the browser
+  // runs out of requests and leaves frames blank.
+  const AT_ONCE = 3;
+  const settled = $state<Record<string, boolean>>({});
+  const started = $derived(AT_ONCE + states.filter((s) => settled[s.id]).length);
+  /** One that never reports (its page broke) mustn't hold up the rest. */
+  const onFrameLoad = (id: string, i: number) => { if (i < started) setTimeout(() => (settled[id] = true), 10_000); };
+
   const order = $derived(states.map((s) => s.id));
   const titleOf = $derived(Object.fromEntries(states.map((s) => [s.id, s.title])));
   // Wording whose note is applied has been reviewed, so it isn't marked as new.
@@ -125,7 +133,7 @@
       const d = e.data;
       if (e.origin !== location.origin || !d?.galleryState) return;
       if (d.height !== undefined) heights[d.galleryState] = d.height;
-      if (d.texts) texts[d.galleryState] = d.texts;
+      if (d.texts) { texts[d.galleryState] = d.texts; settled[d.galleryState] = true; }
       if (d.noteAt) void addNote(d.galleryState, d.noteAt);
     };
     addEventListener('message', onMessage);
@@ -186,7 +194,7 @@
     </section>
   {/if}
 
-  {#each states as s (s.id)}
+  {#each states as s, i (s.id)}
     <section id={s.id}>
       <h2>{s.title}{#if mode !== 'off' && texts[s.id]} <span class="count">{marked[s.id]?.length ?? 0} highlighted</span>{/if}</h2>
       <p class="shows">{s.shows}</p>
@@ -194,7 +202,8 @@
         <iframe
           title={s.title}
           bind:this={frames[s.id]}
-          src={frameSrc(s.id)}
+          src={i < started ? frameSrc(s.id) : undefined}
+          onload={() => onFrameLoad(s.id, i)}
           style:width="{width}px"
           style:height="{heights[s.id] ?? 600}px"
         ></iframe>
