@@ -118,17 +118,9 @@ import RecordingPill from './RecordingPill.svelte';
   // Continue can be pressed with music still arriving: Browse fills in as it lands.
   onMount(() => firstRun.follow());
 
-  // First run lands on Your library: no nav in the URL and nothing connected yet. Daily launches open the library.
-  // To open the hub on every launch, drop the anyConnected check.
   onMount(() => {
     // A hub sync or a newly connected source refreshes the rail counts, the list, genres and the collection marks.
     hub.afterSync = () => { void c.reloadAfterSync(); void collection.load(); };
-    if (new URLSearchParams(location.search).has('nav')) return;
-    void hub.load().then(() => {
-      if (hub.summary && !hub.summary.sources.anyConnected && explorerState.nav.section === 'library' && explorerState.nav.item === 'all') {
-        explorerState.setNav({ section: 'hub', item: 'library' });
-      }
-    });
   });
   // Sources left the desktop sidebar: their panels and history live in Your library's modals.
   $effect(() => {

@@ -9,6 +9,7 @@
  *   bun scripts/sandbox.ts reset fresh      empty data folder: a first launch, day one
  *   bun scripts/sandbox.ts reset fixture    a small made-up Apple Music library and a folder of loose files, real audio
  *   bun scripts/sandbox.ts reset folders    day one with only the folder of loose files: no Apple Music export
+ *   bun scripts/sandbox.ts reset first-run  the fixture's library and loose files on disk, with nothing connected yet
  *   bun scripts/sandbox.ts open             open the app
  *   bun scripts/sandbox.ts status           what's built, what's in the data folder, whether it's running
  *
@@ -105,7 +106,8 @@ function seedUsbDump() {
   console.log(`loose files: ${USB_DUMP.length} in ${root.replace(homedir(), '~')} (add it as a folder in Your library)`);
 }
 
-function seedFixture() {
+/** `connected`: save the export's path, as if iTunes had been set up; otherwise it's there to be chosen in the first run. */
+function seedFixture(connected: boolean) {
   const musicDir = join(DATA_DIR, 'fixture-music');
   const tracks: Record<string, Record<string, unknown>> = {};
   const playlistItems: { 'Track ID': number }[] = [];
@@ -145,9 +147,13 @@ function seedFixture() {
   const xmlPath = join(musicDir, 'Library.xml');
   writeFileSync(xmlPath, plist.build(library as plist.PlistValue));
 
+  console.log(`fixture: ${Object.keys(tracks).length} tracks on 2 releases, playlist "Sandbox Set", Apple Music export at ${xmlPath}`);
+  if (!connected) {
+    console.log('nothing is connected: in the first run, pick iTunes, then Choose file…, press ⌘⇧G and paste that path');
+    return;
+  }
   const template = readFileSync(join(ROOT, 'desktop', 'settings.env.example'), 'utf8');
   writeFileSync(join(DATA_DIR, 'settings.env'), template.replace(/^ITUNES_XML_PATH=.*$/m, `ITUNES_XML_PATH=${xmlPath}`));
-  console.log(`fixture: ${Object.keys(tracks).length} tracks on 2 releases, playlist "Sandbox Set", Apple Music export at ${xmlPath}`);
 }
 
 // --- Commands -----------------------------------------------------------------
@@ -158,14 +164,14 @@ switch (cmd) {
     build();
     break;
   case 'reset':
-    if (arg !== 'fresh' && arg !== 'fixture' && arg !== 'folders') die('usage: bun scripts/sandbox.ts reset fresh|fixture|folders');
+    if (arg !== 'fresh' && arg !== 'fixture' && arg !== 'folders' && arg !== 'first-run') die('usage: bun scripts/sandbox.ts reset fresh|fixture|folders|first-run');
     wipe();
     mkdirSync(DATA_DIR, { recursive: true });
     // A stand-in backup drive, wiped with everything else. The folder chooser
     // hides dot-folders, so it's typed into the backup path field instead.
     mkdirSync(BACKUP_DRIVE, { recursive: true });
-    if (arg === 'fixture') seedFixture();
-    if (arg === 'fixture' || arg === 'folders') seedUsbDump();
+    if (arg === 'fixture' || arg === 'first-run') seedFixture(arg === 'fixture');
+    if (arg !== 'fresh') seedUsbDump();
     console.log(`reset ${DATA_DIR} to "${arg}". Open with: bun scripts/sandbox.ts open`);
     console.log(`backup drive: type ${BACKUP_DRIVE.replace(homedir(), '~')} into the backup path field`);
     break;
@@ -187,5 +193,5 @@ switch (cmd) {
     break;
   }
   default:
-    die('usage: bun scripts/sandbox.ts build | reset fresh|fixture|folders | open | status');
+    die('usage: bun scripts/sandbox.ts build | reset fresh|fixture|folders|first-run | open | status');
 }

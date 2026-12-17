@@ -4,6 +4,9 @@ import type { ArrivingSource, FirstRunView, NoteKey, SourceChoice } from '$lib/f
 import { canContinue, NOTE_KEYS } from '$lib/firstRun';
 import type { ConnectPhase } from '$lib/stores/musicLibrary.svelte';
 
+/** The frames' page title, so a build can be checked for any of this (verify-cloud-feature). */
+export const DEV_MARKER = 'booth-dev-first-run';
+
 export interface Answer { status?: number; body: unknown }
 
 export interface FirstRunState {

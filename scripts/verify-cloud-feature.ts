@@ -5,6 +5,8 @@
  *    refuses the cloud routes (the flag folded in, not read at run time);
  *  - the same build with the flag at 1 (what desktop/build.sh makes off CI)
  *    carries the panel and serves the routes, the positive control;
+ *  - the same goes for the restore screens the first run opens, and neither
+ *    build carries the first-run gallery or pretend run (BOO-251, BOO-205);
  *  - desktop/build.sh and packaging/build-mac.sh pick 1 off CI and 0 on it,
  *    and the release workflow passes 0 explicitly.
  *
@@ -35,6 +37,11 @@ function buildWith(flag: '0' | '1') {
 // The panel's own markers: its test id and the pairing endpoint only it calls.
 const panel = (js: string[]) => js.some((s) => s.includes('data-testid="cloud-panel"') || s.includes('/api/cloud/pair'));
 
+// The restore screens, which the first run and Settings both open, and the dev gallery's marker (firstRunStates.ts).
+const restore = (js: string[]) => js.some((s) => s.includes('data-testid="restore-flow"'));
+const gallery = (b: { client: string[]; server: string[] }) => [...b.client, ...b.server].some((s) => s.includes('booth-dev-first-run'));
+assert(readFileSync(join(root, 'src/lib/dev/firstRunStates.ts'), 'utf8').includes('booth-dev-first-run'), 'the gallery lost the marker this looks for');
+
 const off = buildWith('0');
 assert(!panel(off.client), 'the release build still ships the Booth Cloud panel');
 assert(!off.client.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')) && !off.server.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')), 'the flag was left as a run-time lookup');
@@ -43,7 +50,12 @@ assert(!off.client.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')) && !off.s
 const gate = (js: string[]) => js.some((s) => s.includes('(cloud|restore|backup\\/cloud)'));
 assert(gate(off.server), 'the release build\'s server doesn\'t refuse the cloud routes');
 
+assert(!restore(off.client), 'the release build still ships the restore screens');
+assert(!gallery(off), 'the release build carries the first-run gallery');
+
 const on = buildWith('1');
+assert(restore(on.client), 'a local build lost the restore screens');
+assert(!gallery(on), 'a local build carries the first-run gallery');
 assert(panel(on.client), 'a local build lost the Booth Cloud panel');
 assert(!gate(on.server), 'a local build\'s server still refuses the cloud routes');
 

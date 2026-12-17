@@ -3,7 +3,10 @@
   import DesktopShell from '$lib/components/DesktopShell.svelte';
   import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
   import MobileShell from '$lib/components/MobileShell.svelte';
+  import FirstRun from '$lib/components/firstrun/FirstRun.svelte';
   import ShortcutOverlay from '$lib/components/ShortcutOverlay.svelte';
+  import { goto } from '$app/navigation';
+  import { firstRun } from '$lib/stores/firstRun.svelte';
   import { installKeyboard } from '$lib/keyboard.svelte';
   import { deck } from '$lib/stores/deck.svelte';
   import { session } from '$lib/stores/session.svelte';
@@ -29,6 +32,11 @@
   const inDesktopApp = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-desktop');
 
   let probed = $state(false);
+  // A new DJ starts at the first run instead of the desktop shell (BOO-251). The phone layout and
+  // the cloud have none. No answer draws the normal shell: nobody is kept out by a failed request.
+  let firstRunChecked = $state(false);
+  const deciding = $derived(!CLOUD && !isMobile && !firstRunChecked);
+  const inFirstRun = $derived(!CLOUD && !isMobile && !!firstRun.view && firstRun.view.step !== 'done');
   let shortcutOpen = $state(false);
   let pickerTarget = $state<{ kind: 'track' | 'release'; id: string } | null>(null);
   // Cloud mode: whether the first status check has answered (signed in, waiting or signed out).
@@ -91,11 +99,27 @@
       })();
     } else {
       probed = true;
+      void (async () => {
+        await firstRun.load();
+        // The first run ends in Browse, wherever an old address pointed.
+        if (firstRun.view && firstRun.view.step !== 'done' && location.search) await goto(location.pathname, { replaceState: true });
+        firstRunChecked = true;
+      })();
     }
 
+    return () => mq.removeEventListener('change', onShellChange);
+  });
+
+  // Only once there's an app for them to act on: the first run has no deck or search, and needs Enter and Space itself.
+  $effect(() => {
+    if (!probed || deciding || inFirstRun) return;
+    return untrack(() => installShortcuts());
+  });
+
+  function installShortcuts(): () => void {
     // Listview row navigation (↑/↓ and ⏎-to-open) lives inside Explorer
     // through DOM focus; deeper integration is in BACKLOG.md.
-    const teardown = installKeyboard(
+    return installKeyboard(
       {
         focusSearch: () => {
           document.querySelector<HTMLInputElement>('input.search')?.focus();
@@ -304,15 +328,10 @@
         isEntityToggleSuppressed: () => !document.querySelector('.bar .toggle'),
       },
     );
-
-    return () => {
-      mq.removeEventListener('change', onShellChange);
-      teardown();
-    };
-  });
+  }
 </script>
 
-{#if !probed}
+{#if !probed || deciding}
   <!-- Initial blank to avoid setup-flash. -->
 {:else if CLOUD && cloudUnreachable}
   <Unreachable onRetry={checkCloud} />
@@ -325,7 +344,7 @@
     <MobileShell />
   {:else}
     {#if !inDesktopApp && !CLOUD}<DesktopTitlebar browser />{/if}
-    <DesktopShell />
+    {#if inFirstRun}<FirstRun />{:else}<DesktopShell />{/if}
   {/if}
   <ShortcutOverlay open={shortcutOpen} onClose={() => (shortcutOpen = false)} />
   {#if pickerTarget}

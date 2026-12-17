@@ -10,7 +10,7 @@
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
   import { createFakeServer } from './fakeServer';
-  import { FIRST_RUN_STATES } from './firstRunStates';
+  import { DEV_MARKER, FIRST_RUN_STATES } from './firstRunStates';
   import GalleryFrame from './GalleryFrame.svelte';
 
   const id = new URLSearchParams(location.search).get('state');
@@ -52,6 +52,8 @@
     }
   }
 </script>
+
+<svelte:head><title>{DEV_MARKER}</title></svelte:head>
 
 <GalleryFrame id={state.id} {drive}>
   <DesktopTitlebar browser />
