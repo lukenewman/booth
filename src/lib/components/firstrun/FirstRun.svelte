@@ -21,8 +21,11 @@
   } = $props();
 
   // iTunes is in once its import starts, which can be minutes after the click, with another screen open by then.
+  // Its own step stays open for the playlists to be picked (BOO-333).
+  const itunesIn = $derived(musicLibrary.phase.kind === 'importing' || musicLibrary.phase.kind === 'done');
+  const picking = $derived(musicLibrary.pick.kind === 'choosing');
   $effect(() => {
-    if (musicLibrary.phase.kind === 'importing') void firstRun.connected('itunes');
+    if (itunesIn) void (picking ? firstRun.load() : firstRun.connected('itunes'));
   });
 
   /** The restore screens, and whether this Mac already entered a recovery code (so they skip asking). */

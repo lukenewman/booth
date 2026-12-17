@@ -29,6 +29,7 @@
   firstRun.introSeen = !state.intro;
   firstRun.screen = state.screen ?? null;
   if (state.phase) musicLibrary.phase = state.phase;
+  if (state.pick) musicLibrary.pick = state.pick;
 
   /** Waits up to 5 s for an element; a state that can't be reached says so, rather than passing for the one before it. */
   async function until<T extends HTMLElement>(what: string, find: () => T | null | undefined): Promise<T> {

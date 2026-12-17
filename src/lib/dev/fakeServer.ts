@@ -110,7 +110,11 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
       case 'POST /api/playlists/import/music': {
         const picked = PLAYLISTS.filter((p) => (body.pick as string[] | undefined)?.includes(p.sourceId));
         for (const p of picked) library.addPlaylist(p.name, p.count);
-        return json({ playlists: picked.length, folders: 0, tracks: picked.reduce((n, p) => n + p.count, 0), missing: 0, duplicates: 0 });
+        const entries = picked.reduce((n, p) => n + p.count, 0);
+        // As the real import does: an entry whose track hasn't come in yet is kept as missing.
+        const itunes = sources.find((s) => s.kind === 'itunes');
+        const tracksIn = !!o.view || (!!itunes && bringsAnything(itunes));
+        return json({ playlists: picked.length, folders: 0, tracks: tracksIn ? entries : 0, missing: tracksIn ? 0 : entries, duplicates: 0 });
       }
 
       case 'GET /api/folders':

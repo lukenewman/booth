@@ -14,8 +14,6 @@ class FirstRunStore {
   screen = $state<SourceChoice | 'restore' | null>(null);
   /** They've been past what a source is. Not saved: someone who quits at the question sees it again. */
   introSeen = $state(false);
-  /** The playlist picker opens by itself once; coming back from another source's step, it waits for a click. */
-  playlistsOffered = false;
   /** This session went through the first run, so Browse may still be filling. Anyone else has nothing to follow. */
   #here = false;
 
@@ -92,6 +90,9 @@ class FirstRunStore {
       if (view.step !== 'done') this.#here = true;
       // Compared here, not in follow(): any answer can be the one that says a source landed.
       if (this.#here && broughtIn(was, view)) hub.sourcesChanged();
+      // iTunes came in after its first try failed: playlists picked back then can follow.
+      const { phase } = musicLibrary;
+      if (phase.kind === 'done' && phase.failed && view.sources.some((s) => s.kind === 'itunes' && (s.state === 'done' || s.state === 'empty'))) musicLibrary.synced();
       return true;
     } catch {
       return false; // keep the last view

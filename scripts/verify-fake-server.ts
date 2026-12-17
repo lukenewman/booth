@@ -84,10 +84,15 @@ for (const kind of connects) {
 }
 {
   const s = fake({});
+  await s.itunes();
   const { items } = await (await s.f('/api/playlists/import/music')).json() as { items: { sourceId: string; kind: string }[] };
   const pick = items.filter((i) => i.kind !== 'folder').map((i) => i.sourceId);
-  const made = await (await s.post('/api/playlists/import/music', { pick })).json() as { playlists: number };
-  eq([pick.length > 0, made.playlists], [true, pick.length], 'iTunes playlists can be picked and brought in');
+  const bring = async () => await (await s.post('/api/playlists/import/music', { pick })).json() as { playlists: number; tracks: number; missing: number };
+  const early = await bring();
+  eq([early.tracks, early.missing > 0], [0, true], 'playlists brought in before the tracks are full of missing ones');
+  s.wait(3);
+  const made = await bring();
+  eq([pick.length > 0, made.playlists, made.missing], [true, pick.length, 0], 'iTunes playlists can be picked and brought in');
 }
 {
   const s = fake({ discogs: 'slow' });

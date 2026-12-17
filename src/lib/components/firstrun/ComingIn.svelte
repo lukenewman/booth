@@ -1,13 +1,13 @@
 <script lang="ts">
   /**
-   * The first run's second screen (BOO-251): what each source is doing, the playlists iTunes can
-   * bring, and Continue, which opens as soon as anything is in or any source has finished.
+   * The first run's second screen (BOO-251): what each source is doing, what's
+   * happening to the iTunes playlists they picked, and Continue, which opens as soon as anything is in or any source has finished.
    */
   import { onMount, untrack } from 'svelte';
   import type { ArrivingSource, FirstRunView, SourceChoice } from '$lib/firstRun';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
-  import PlaylistImportPanel from '../PlaylistImportPanel.svelte';
+  import { importSummary } from '$lib/playlistImport';
   import Choices from './Choices.svelte';
 
   let { view }: { view: FirstRunView } = $props();
@@ -33,15 +33,19 @@
     }
   }
 
-  // Once iTunes is in, its playlists stay on offer: a later sync mustn't take the picker away mid-choice.
-  let playlists = $state(false);
-  const imported = $derived(phase.kind === 'done' && !phase.failed);
-  const offeredBefore = firstRun.playlistsOffered;
-  const offer = $derived(imported && !offeredBefore);
-  $effect(() => {
-    if (imported || view.sources.some((s) => s.kind === 'itunes' && s.state === 'done')) playlists = true;
-    if (offer) firstRun.playlistsOffered = true;
-  });
+  const pick = $derived(musicLibrary.pick);
+  /** What became of the playlists picked while connecting iTunes. */
+  function playlistsSay(failed: boolean): string | null {
+    switch (pick.kind) {
+      case 'waiting': return failed
+        ? `${count(pick.ids.length, 'playlist')} picked. ${pick.ids.length === 1 ? 'It comes' : 'They come'} over once iTunes has been read.`
+        : `${count(pick.ids.length, 'playlist')} picked. ${pick.ids.length === 1 ? 'It comes' : 'They come'} over once the tracks are in.`;
+      case 'importing': return `Importing ${count(pick.ids.length, 'playlist')}…`;
+      case 'done': return importSummary(pick.summary);
+      case 'problem': return `Your playlists didn’t come over. ${pick.message}`;
+      default: return null;
+    }
+  }
 
   $effect(() => {
     if (firstRun.arriving) return untrack(() => firstRun.follow());
@@ -71,8 +75,11 @@
           <span class="name">{s.name}</span>
           <span class="says">{says(s)}</span>
           {#if s.problem}<span class="why">{s.problem}</span>{/if}
+          {#if s.kind === 'itunes' && playlistsSay(s.state === 'failed')}<span class="says">{playlistsSay(s.state === 'failed')}</span>{/if}
         </div>
-        {#if s.state === 'failed'}<button class="button secondary" onclick={() => void firstRun.retry(s.kind)}>Try again</button>{/if}
+        {#if s.state === 'failed'}<button class="button secondary" onclick={() => void firstRun.retry(s.kind)}>Try again</button>
+        {:else if s.kind === 'itunes' && pick.kind === 'choosing'}<button class="button secondary" onclick={() => (firstRun.screen = 'itunes')}>Choose playlists</button>
+        {:else if s.kind === 'itunes' && pick.kind === 'problem'}<button class="button secondary" onclick={() => void musicLibrary.bringPlaylists({ again: true })}>Try again</button>{/if}
       </li>
     {/each}
     {#if unlisted}
@@ -86,8 +93,6 @@
       </li>
     {/if}
   </ul>
-
-  {#if playlists}<div class="playlists"><PlaylistImportPanel {offer} /></div>{/if}
 
   <h2>Add another source</h2>
   <Choices small {connected} onPick={(kind) => (firstRun.screen = kind)} />
@@ -123,10 +128,7 @@
   .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .says { color: var(--text-muted); font-size: 13px; line-height: 1.4; }
   .why { color: var(--text-subtle); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
-  .playlists { margin-top: 14px; padding: 14px 16px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 10px; }
-  .playlists :global(.import) { margin: 0; padding: 0; border: 0; }
-  .playlists :global(.tree) { max-height: 240px; }
-  /* Stays in reach under a long playlist list. */
+  /* Stays in reach under a long list of folders. */
   .go { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 20px; padding: 14px 0; background: var(--bg); border-top: 1px solid var(--border); }
   .hint { color: var(--text-subtle); font-size: 12px; }
   .button { flex: none; height: 32px; padding: 0 14px; border-radius: var(--radius); border: 1px solid transparent; font: inherit; font-weight: 500; cursor: pointer; }

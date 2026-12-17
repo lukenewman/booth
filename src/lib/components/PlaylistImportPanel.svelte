@@ -5,8 +5,12 @@
    * and ones imported before unticked), then a one-time import into Booth.
    * The rekordbox panel shows only when rekordbox is connected.
    * `offer` opens the picker by itself, as the last step of connecting (BOO-221).
+   * With `onPick` it only asks: connecting iTunes brings the playlists over
+   * itself, once the tracks are in (BOO-333).
    */
   import { onMount } from 'svelte';
+  import { importSummary, type ImportSummary } from '$lib/playlistImport';
+  import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
 
   let {
@@ -14,6 +18,7 @@
     app = 'iTunes',
     available,
     offer = false,
+    onPick,
   }: {
     source?: 'music' | 'rekordbox';
     app?: string;
@@ -21,6 +26,8 @@
     available?: boolean;
     /** Just connected: open the picker straight away, worded as the last step. */
     offer?: boolean;
+    /** Given the picked playlists instead of importing them; none when there are none, or on Not now. */
+    onPick?: (ids: string[]) => void;
   } = $props();
   const api = $derived(`/api/playlists/import/${source}`);
   let probed = $state<boolean | null>(null);
@@ -35,16 +42,15 @@
   $effect(() => {
     if (offer && !offered) { offered = true; offering = true; void open(); }
   });
-  function close() { items = null; offering = false; }
+  function close() { items = null; offering = false; onPick?.([]); }
 
   interface Item { sourceId: string; name: string; parentId: string | null; kind: 'folder' | 'plain' | 'smart'; count: number; importedAt: string | null; stillInBooth: boolean }
-  interface Summary { playlists: number; folders: number; tracks: number; missing: number; duplicates: number }
 
   let items = $state<Item[] | null>(null);
   let picked = $state<Record<string, boolean>>({});
   let busy = $state(false);
   let problem = $state<string | null>(null);
-  let summary = $state<Summary | null>(null);
+  let summary = $state<ImportSummary | null>(null);
 
   async function open() {
     problem = null; summary = null; busy = true;
@@ -52,8 +58,11 @@
       const res = await fetch(api);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { problem = body.message ?? `Booth couldn’t read your ${app} playlists.`; return; }
+      if (onPick && !body.items.length) { onPick([]); return; }
       items = body.items as Item[];
       picked = Object.fromEntries(items.filter((i) => i.kind === 'plain' && !i.importedAt).map((i) => [i.sourceId, true]));
+    } catch {
+      problem = 'Booth didn’t answer. Try again.';
     } finally { busy = false; }
   }
 
@@ -73,12 +82,15 @@
   const day = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
   async function runImport() {
+    if (onPick) { onPick(chosen); return; }
     busy = true; problem = null;
     try {
       const res = await fetch(api, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pick: chosen }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { problem = body.message ?? 'The import didn’t work, and nothing was added.'; return; }
-      summary = body as Summary;
+      summary = body as ImportSummary;
+      // Picked while connecting and still waiting: bringing those in as well would make second copies.
+      if (source === 'music') void musicLibrary.pickPlaylists([]);
       close();
       await playlists.loadList();
     } finally { busy = false; }
@@ -125,12 +137,13 @@
   {:else if offering && busy}
     <p class="muted">Reading your {app} playlists…</p>
   {:else}
-    {#if summary}
-      <p>Imported {summary.playlists} playlist{summary.playlists === 1 ? '' : 's'} and {summary.tracks} track{summary.tracks === 1 ? '' : 's'}.
-        {#if summary.missing}{summary.missing} track{summary.missing === 1 ? '' : 's'} Booth doesn’t have {summary.missing === 1 ? 'is' : 'are'} kept as missing; add {summary.missing === 1 ? 'its' : 'their'} folder in Sources to connect {summary.missing === 1 ? 'it' : 'them'}.{/if}
-        {#if summary.duplicates}{summary.duplicates} duplicate entr{summary.duplicates === 1 ? 'y' : 'ies'} left out.{/if}</p>
-    {/if}
-    <button class="link" disabled={busy} onclick={open}>{busy ? `Reading your ${app} library…` : 'Import playlists…'}</button>
+    {#if summary}<p>{importSummary(summary)}</p>{/if}
+    {#if onPick}
+      <div class="actions">
+        <button onclick={open}>Try again</button>
+        <button class="link" onclick={close}>Not now</button>
+      </div>
+    {:else}<button class="link" disabled={busy} onclick={open}>{busy ? `Reading your ${app} library…` : 'Import playlists…'}</button>{/if}
   {/if}
   {#if problem}<p class="problem">{problem}</p>{/if}
 </section>

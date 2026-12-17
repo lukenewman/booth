@@ -1,3 +1,6 @@
+import type { ImportSummary } from '$lib/playlistImport';
+import { playlists } from './playlists.svelte';
+
 /**
  * Whether the Apple Music library is connected, for its connect step in
  * Your library's Apple Music modal, and how far a connect has got. The
@@ -11,6 +14,18 @@ export type ConnectPhase =
   | { kind: 'importing'; trackCount: number }
   | { kind: 'done'; trackCount: number; modifiedAt: string; failed: boolean; live: boolean };
 
+/**
+ * The playlists to bring over with the library (BOO-333). Asked for as soon as the library has been
+ * read, sent once its tracks are in: sooner would bring in playlists full of missing tracks.
+ */
+export type PlaylistPick =
+  | { kind: 'none' }
+  | { kind: 'choosing' }
+  | { kind: 'waiting'; ids: string[] }
+  | { kind: 'importing'; ids: string[] }
+  | { kind: 'done'; summary: ImportSummary }
+  | { kind: 'problem'; ids: string[]; message: string };
+
 class MusicLibraryStore {
   /** null until the first load lands. */
   connected = $state<boolean | null>(null);
@@ -22,6 +37,8 @@ class MusicLibraryStore {
   /** Whether this Mac can read the library live: the desktop app, or `bun dev` with Swift. */
   liveAvailable = $state(false);
   phase = $state<ConnectPhase>({ kind: 'idle' });
+  /** Kept only while Booth is open; after that, playlists come in from Settings. */
+  pick = $state<PlaylistPick>({ kind: 'none' });
 
   get busy() {
     return this.phase.kind === 'checking' || this.phase.kind === 'importing';
@@ -54,6 +71,8 @@ class MusicLibraryStore {
 
     this.connected = true;
     this.live = !!data.live;
+    // Switching an already connected library to live reading (`live`) isn't a first connect.
+    if (!opts.live) this.pick = { kind: 'choosing' };
     this.phase = { kind: 'importing', trackCount: data.trackCount };
     let failed = false;
     try {
@@ -63,7 +82,37 @@ class MusicLibraryStore {
       failed = true;
     }
     this.phase = { kind: 'done', trackCount: data.trackCount, modifiedAt: data.modifiedAt, failed, live: !!data.live };
+    void this.bringPlaylists();
     onDone?.({ failed });
+  }
+
+  /** The playlists picked while connecting; none means not now. */
+  async pickPlaylists(ids: string[]) {
+    this.pick = ids.length ? { kind: 'waiting', ids } : { kind: 'none' };
+    await this.bringPlaylists();
+  }
+
+  /** A later sync worked, so whatever waited on the first one can go ahead. */
+  synced() {
+    if (this.phase.kind === 'done' && this.phase.failed) this.phase = { ...this.phase, failed: false };
+    void this.bringPlaylists();
+  }
+
+  /** Imports the picked playlists, once the tracks are in. Does nothing until then, or with none waiting. */
+  async bringPlaylists({ again = false } = {}) {
+    const pick = this.pick;
+    if (pick.kind !== 'waiting' && !(again && pick.kind === 'problem')) return;
+    if (this.phase.kind !== 'done' || this.phase.failed) return;
+    const { ids } = pick;
+    this.pick = { kind: 'importing', ids };
+    try {
+      const res = await fetch('/api/playlists/import/music', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pick: ids }) });
+      const body = await res.json().catch(() => ({}));
+      this.pick = res.ok ? { kind: 'done', summary: body } : { kind: 'problem', ids, message: body.message ?? 'The import didn’t work, and nothing was added.' };
+    } catch {
+      this.pick = { kind: 'problem', ids, message: 'Booth didn’t answer.' };
+    }
+    if (this.pick.kind === 'done') await playlists.loadList();
   }
 
   async choose(onDone?: (r: { failed: boolean }) => void) {

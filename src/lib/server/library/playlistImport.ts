@@ -1,3 +1,4 @@
+import type { ImportSummary } from '$lib/playlistImport';
 import type { Database } from 'bun:sqlite';
 import { ulid } from 'ulid';
 import { applyEdit } from '../edits/apply';
@@ -20,8 +21,6 @@ import { folderExists } from './playlistFolders';
  * entries would flood the outbox.
  */
 export class ImportError extends Error {}
-
-export interface ImportSummary { playlists: number; folders: number; tracks: number; missing: number; duplicates: number }
 
 /** Music.app persistent id → Booth track, following a file onto Booth's copy. */
 export function musicTrackFor(db: Database): (persistentId: string) => string | null {

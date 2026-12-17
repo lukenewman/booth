@@ -30,6 +30,8 @@
 import RecordingPill from './RecordingPill.svelte';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { hub } from '$lib/stores/hub.svelte';
+  import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
+  import { importSummary } from '$lib/playlistImport';
   import { statusBar } from '$lib/stores/statusBar.svelte';
   import { collection } from '$lib/stores/collection.svelte';
   import { onMount } from 'svelte';
@@ -117,6 +119,16 @@ import RecordingPill from './RecordingPill.svelte';
 
   // Continue can be pressed with music still arriving: Browse fills in as it lands.
   onMount(() => firstRun.follow());
+  // So can playlists picked while connecting iTunes; its own window says how they did when it's open.
+  let playlistsWere = musicLibrary.pick.kind;
+  $effect(() => {
+    const { pick } = musicLibrary;
+    if (playlistsWere === 'importing' && hub.modal?.key !== 'apple-music') {
+      if (pick.kind === 'done') toast.show(importSummary(pick.summary), { kind: 'success', duration: 6000 });
+      if (pick.kind === 'problem') toast.show('Your iTunes playlists didn’t come over. You can import them from iTunes in Settings.', { kind: 'error', duration: 8000 });
+    }
+    playlistsWere = pick.kind;
+  });
 
   onMount(() => {
     // A hub sync or a newly connected source refreshes the rail counts, the list, genres and the collection marks.

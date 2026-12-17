@@ -2,10 +2,13 @@
   /**
    * Connecting the Apple Music library: read it straight from the Music app
    * where this Mac can (BOO-259), else find the export Music shares (or let
-   * the person pick one), save it, then run the first import. Used by Your
-   * library's iTunes window.
+   * the person pick one), save it, then run the first import and, while that
+   * runs, ask which playlists to bring (BOO-333). Used by the first run and
+   * Settings' iTunes window.
    */
   import ConnectPicture from './ConnectPicture.svelte';
+  import { importSummary } from '$lib/playlistImport';
+  import PlaylistImportPanel from './PlaylistImportPanel.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
 
   let {
@@ -16,6 +19,7 @@
   } = $props();
 
   const phase = $derived(musicLibrary.phase);
+  const pick = $derived(musicLibrary.pick);
   let typing = $state(false);
   let typedPath = $state('');
 
@@ -63,6 +67,21 @@
   {/if}
 {/snippet}
 
+{#snippet chosen()}
+  {#if pick.kind === 'choosing'}
+    <div class="playlists"><PlaylistImportPanel offer onPick={(ids) => void musicLibrary.pickPlaylists(ids)} /></div>
+  {:else if pick.kind === 'waiting'}
+    <p class="note">{phase.kind === 'done' && phase.failed ? 'The playlists you picked come over once a sync works. Press Sync now to try again.' : 'The playlists you picked come over once the tracks are in.'}</p>
+  {:else if pick.kind === 'importing'}
+    <p class="note" role="status">Importing your playlists…</p>
+  {:else if pick.kind === 'done'}
+    <p class="good" role="status">{importSummary(pick.summary)}</p>
+  {:else if pick.kind === 'problem'}
+    <p role="alert">Your playlists didn’t come over. {pick.message}</p>
+    <div class="actions"><button class="button secondary" onclick={() => void musicLibrary.bringPlaylists({ again: true })}>Try again</button></div>
+  {/if}
+{/snippet}
+
 <div class="connect">
   {#if phase.kind === 'done'}
     <div role="status">
@@ -84,8 +103,10 @@
         </p>
       {/if}
     </div>
+    {@render chosen()}
   {:else if phase.kind === 'importing'}
     <p role="status">Found {fmt.format(phase.trackCount)} tracks. Importing…</p>
+    {@render chosen()}
   {:else if phase.kind === 'checking'}
     <div class="reading" role="status">
       <span class="spinner" aria-hidden="true"></span>
@@ -168,6 +189,12 @@
   .spinner { width: 28px; height: 28px; margin-bottom: 14px; border: 3px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
+
+  .playlists { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .playlists :global(.import) { margin: 0; padding: 0; border: 0; }
+  /* Bringing them is what this step is asking; elsewhere the panel is one thing among several. */
+  .playlists :global(.actions button:not(.link)) { height: 32px; padding: 0 14px; font-weight: 500; background: var(--accent); border-color: transparent; color: var(--bg-sunken); }
+  .playlists :global(.actions button:not(.link):hover:not(:disabled)) { background: var(--accent-strong); }
 
   .actions, form { display: flex; gap: 8px; flex-wrap: wrap; }
   form { margin-top: 8px; }

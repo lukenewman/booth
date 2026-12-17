@@ -73,6 +73,7 @@ class HubStore {
       this.syncing = null;
     }
     if (!ok) toast.show('The sync didn’t finish. Its History tab says why.', { kind: 'error' });
+    else if (which === 'local') musicLibrary.synced();
     if (which === 'discogs') void this.checkDiscogs();
     await this.load();
     this.sourcesChanged();

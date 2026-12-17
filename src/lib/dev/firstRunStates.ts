@@ -2,7 +2,7 @@
 // Each is the made-up server's answers plus the presses that get the real screens there.
 import type { ArrivingSource, FirstRunView, NoteKey, SourceChoice } from '$lib/firstRun';
 import { canContinue, NOTE_KEYS } from '$lib/firstRun';
-import type { ConnectPhase } from '$lib/stores/musicLibrary.svelte';
+import type { ConnectPhase, PlaylistPick } from '$lib/stores/musicLibrary.svelte';
 
 /** The frames' page title, so a build can be checked for any of this (verify-cloud-feature). */
 export const DEV_MARKER = 'booth-dev-first-run';
@@ -25,6 +25,8 @@ export interface FirstRunState {
   nav?: string;
   /** How far connecting iTunes has got. */
   phase?: ConnectPhase;
+  /** What's happening to the iTunes playlists. */
+  pick?: PlaylistPick;
   /** Answers given instead of the fake server's, by "METHOD /path"; 'never' leaves it hanging. */
   answers?: Record<string, Answer | 'never'>;
   /** Buttons to press in order, by how their wording starts, once the screen is up. */
@@ -51,7 +53,10 @@ const coming = (tracks: number, releases: number, ...sources: ArrivingSource[]):
   const v = { tracks, releases, sources };
   return { step: 'coming-in', ...v, canContinue: canContinue(v), notes: [...NOTE_KEYS] };
 };
-const imported: ConnectPhase = { kind: 'done', trackCount: 12_400, modifiedAt: '2026-12-01T12:00:00.000Z', failed: false, live: true };
+const imported: Extract<ConnectPhase, { kind: 'done' }> = { kind: 'done', trackCount: 12_400, modifiedAt: '2026-12-01T12:00:00.000Z', failed: false, live: true };
+
+const importing: ConnectPhase = { kind: 'importing', trackCount: 12_400 };
+const ids = ['P1', 'P2', 'P3'];
 
 const inApp = (id: string, title: string, shows: string, nav: string, note: NoteKey): FirstRunState => ({
   id, title, shows, nav, view: { ...coming(15_270, 1_827, from('itunes', 'done', 12_400), from('discogs', 'done', 312)), step: 'done', notes: [note] },
@@ -69,6 +74,11 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   problem('unreadable', 'the library can’t be read', 'Reading the Music app took too long or stopped, often because a macOS prompt was left waiting.', { problem: 'unreadable', message: 'The Music library took too long to read. If macOS asked whether Booth may use your music library, allow it and try again.' }),
   problem('not-a-library', 'the wrong file', 'They chose a file that isn’t a library export.', { problem: 'not_a_library', path: '~/Downloads/Playlist.xml' }),
   problem('unreachable', 'something else went wrong', 'Booth didn’t answer, or failed in a way it has no wording for.', null),
+
+  { id: 'itunes-playlists', title: 'iTunes: which playlists', shows: 'As soon as the library has been read, while its tracks come in behind.', view: coming(0, 0, from('itunes', 'working')), screen: 'itunes', phase: importing, pick: { kind: 'choosing' } },
+  { id: 'itunes-playlists-reading', title: 'iTunes: reading the playlists', shows: 'A moment before that.', view: coming(0, 0, from('itunes', 'working')), screen: 'itunes', phase: importing, pick: { kind: 'choosing' }, answers: { 'GET /api/playlists/import/music': 'never' } },
+  { id: 'itunes-playlists-unread', title: 'iTunes: the playlists can’t be read', shows: 'Not now moves on without them.', view: coming(0, 0, from('itunes', 'working')), screen: 'itunes', phase: importing, pick: { kind: 'choosing' },
+    answers: { 'GET /api/playlists/import/music': { status: 400, body: { message: 'Booth couldn’t read the Music app’s library. Try again.' } } } },
 
   { id: 'folder-before', title: 'Folder: before choosing', shows: 'What Booth does with a folder, and why macOS may ask.', view: question, screen: 'folder' },
   { id: 'folder-choosing', title: 'Folder: choosing', shows: 'While the Mac’s folder chooser is open.', view: question, screen: 'folder', press: ['Add folder'], answers: { 'POST /api/pick-folder': 'never' } },
@@ -92,10 +102,14 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'coming-discogs', title: 'Coming in: Discogs', shows: 'A Discogs collection being read.', view: coming(0, 0, from('discogs', 'working')) },
   { id: 'coming-several', title: 'Coming in: several at once', shows: 'All three sources still being read. iTunes and Discogs can’t be added twice; another folder can.', view: coming(0, 0, from('itunes', 'working'), from('folder', 'working'), from('discogs', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
   { id: 'coming-slow', title: 'Coming in: iTunes still being looked for', shows: 'They connected Discogs while iTunes was taking its time.', view: coming(0, 0, from('discogs', 'working')), phase: { kind: 'checking' } },
+  { id: 'coming-choose', title: 'Coming in: playlists not picked yet', shows: 'iTunes was read while they were connecting Discogs, so nobody has asked about playlists yet.', view: coming(0, 0, from('itunes', 'working'), from('discogs', 'working')), phase: importing, pick: { kind: 'choosing' } },
   { id: 'coming-mixed', title: 'Coming in: one in, one working', shows: 'Continue is open, and says the rest carries on.', view: coming(2_870, 312, from('folder', 'working'), from('discogs', 'done', 312)) },
   { id: 'coming-done', title: 'Coming in: everything in', shows: 'Nothing left to wait for.', view: coming(3_710, 408, from('folder', 'done', 840), from('discogs', 'done', 312)) },
-  { id: 'coming-playlists', title: 'Coming in: the playlist picker', shows: 'Opens by itself once iTunes is in. Continue doesn’t wait for it.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported },
-  { id: 'coming-imported', title: 'Coming in: playlists brought over', shows: 'After pressing Import.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported, press: ['Import 3 playlists'] },
+  { id: 'coming-playlists', title: 'Coming in: playlists picked', shows: 'They wait for the tracks, so none come in half empty.', view: coming(0, 0, from('itunes', 'working')), phase: importing, pick: { kind: 'waiting', ids } },
+  { id: 'coming-importing', title: 'Coming in: playlists importing', shows: 'The tracks are in; the playlists follow by themselves.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported, pick: { kind: 'importing', ids } },
+  { id: 'coming-imported', title: 'Coming in: playlists brought over', shows: 'With a few tracks Booth doesn’t have.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported, pick: { kind: 'done', summary: { playlists: 3, folders: 1, tracks: 153, missing: 3, duplicates: 0 } } },
+  { id: 'coming-playlists-failed', title: 'Coming in: playlists didn’t come over', shows: 'The tracks are in, but importing the playlists went wrong.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported, pick: { kind: 'problem', ids, message: 'Booth didn’t answer.' } },
+  { id: 'coming-playlists-kept', title: 'Coming in: iTunes failed with playlists picked', shows: 'The pick is kept, and goes ahead once Try again works.', view: coming(0, 0, from('itunes', 'failed', 0, { problem: 'The library file couldn’t be read.' })), phase: { ...imported, failed: true }, pick: { kind: 'waiting', ids } },
   { id: 'coming-empty', title: 'Coming in: nothing there', shows: 'A folder with no music, or an empty Discogs collection. Continue still opens.', view: coming(0, 0, from('folder', 'empty')) },
   { id: 'coming-failed', title: 'Coming in: a source failed', shows: 'The small line is whatever the source said. Continue still opens.', view: coming(0, 0, from('discogs', 'failed', 0, { problem: 'Discogs didn’t answer (503).' })) },
   { id: 'coming-unread', title: 'Coming in: iTunes couldn’t be read', shows: 'iTunes failed behind another source’s screen.', view: coming(2_870, 312, from('discogs', 'done', 312)), phase: { kind: 'problem', problem: 'no_permission' } },

@@ -38,7 +38,9 @@
   const key = $derived(hub.modal?.key ?? null);
   const discogsNeedsKey = $derived(!hub.summary?.sources.discogs.connected || hub.discogsProblem !== null || replacingKey);
 
-  // Set when a connect finishes, so the playlist picker opens as its last step (BOO-221).
+  // Connecting iTunes asks about playlists itself; the panel under it would ask twice.
+  const connectAsks = $derived(hub.appleMusicConnect && musicLibrary.pick.kind !== 'none' && musicLibrary.pick.kind !== 'done');
+  // Set when rekordbox's first import lands, so the playlist picker opens as its last step (BOO-221).
   let offerPlaylists = $state(false);
   // Keeps the switch to reading live showing its progress once the library counts as live.
   let switchingToLive = $state(false);
@@ -64,9 +66,9 @@
       {#if WITH_HISTORY.includes(key) && hub.modal.tab === 'history'}
         <SyncRunList sourceId={key === 'discogs' ? 'discogs' : 'local'} syncing={hub.syncing === (key === 'discogs' ? 'discogs' : 'local')} {reloadKey} />
       {:else if key === 'apple-music'}
-        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={({ failed }) => { bump(); if (!failed) offerPlaylists = true; }} />
+        {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={bump} />
         {:else if hub.summary?.sources.appleMusic && musicLibrary.liveAvailable && (!musicLibrary.live || switchingToLive)}<MusicLiveSwitch onStart={() => (switchingToLive = true)} onSwitched={bump} />{/if}
-        {#if !musicLibrary.busy}<PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} offer={offerPlaylists} />{/if}
+        {#if !musicLibrary.busy && !connectAsks}<PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} />{/if}
       {:else if key === 'rekordbox'}
         <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />
         <PlaylistImportPanel source="rekordbox" app="rekordbox" offer={offerPlaylists} />
