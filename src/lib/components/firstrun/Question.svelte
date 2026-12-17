@@ -9,15 +9,15 @@
   } = $props();
 
   const CHOICES: { kind: SourceChoice; title: string; what: string; icon: string[] }[] = [
-    { kind: 'itunes', title: 'iTunes', what: 'Every track in your library', icon: ['M9 18V5l12-2v13', 'M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', 'M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'] },
+    { kind: 'itunes', title: 'iTunes', what: 'Library and playlists', icon: ['M9 18V5l12-2v13', 'M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', 'M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'] },
     { kind: 'folder', title: 'A folder', what: 'Downloads, USB dumps, a drive', icon: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'] },
     { kind: 'discogs', title: 'Discogs', what: 'Your record collection', icon: ['M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'] },
   ];
 </script>
 
 <div class="question">
-  <h1>Where’s your music?</h1>
-  <p class="sub">Pick one to start. You can add more next.</p>
+  <h1>Connect your first source</h1>
+  <p class="sub">Booth brings your sources together into one library. Pick one to start. You can add more later.</p>
   <div class="choices">
     {#each CHOICES as c (c.kind)}
       <button class="choice {c.kind}" onclick={() => onPick(c.kind)}>

@@ -19,6 +19,7 @@
   let folders = $state<Folder[]>([]);
   let path = $state('');
   let busy = $state(false);
+  /** Typing a path is only for when the Mac's folder chooser couldn't open. */
   let typing = $state(false);
   let problem = $state<string | null>(null);
   let removing = $state<{ id: string; impact: Impact } | null>(null);
@@ -97,7 +98,7 @@
   {#if !folders.length}
     <p>Point Booth at a folder of music, like a downloads folder or a drive. It reads the files where they are and never changes them.</p>
   {/if}
-  <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Allow it.</p>
+  <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</p>
   {#if typing}
     <form onsubmit={(e) => { e.preventDefault(); if (path.trim()) void add(); }}>
       <label class="visually-hidden" for="folder-path">Folder path</label>
@@ -108,7 +109,6 @@
   {:else}
     <div class="row">
       <button class="button secondary" disabled={busy} onclick={pick}>{busy ? 'Choosing…' : 'Add folder…'}</button>
-      <button class="inline-link" type="button" onclick={() => (typing = true)}>type a path</button>
     </div>
   {/if}
   {#if problem}<p class="problem">{problem}</p>{/if}

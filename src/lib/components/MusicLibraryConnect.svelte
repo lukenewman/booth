@@ -5,6 +5,7 @@
    * the person pick one), save it, then run the first import. Used by Your
    * library's iTunes window.
    */
+  import ConnectPicture from './ConnectPicture.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
 
   let {
@@ -29,12 +30,38 @@
     return Date.now() - new Date(iso).getTime() > STALE_DAYS * 86_400_000;
   }
 
-  const busy = $derived(musicLibrary.busy);
+  /** The way on is an exported file, so choosing one is the main button. */
+  const needsFile = $derived(phase.kind === 'problem' && (phase.problem === 'missing' || phase.problem === 'not_a_library'));
+  /** macOS guards the Music folder with its own switch; an export saved elsewhere falls under Files & Folders. */
+  const inMusicFolder = (path?: string) => !path || path.startsWith('~/Music/');
   const fmt = new Intl.NumberFormat();
 </script>
 
-{#snippet whatComesIn()}<p>Every track in your library comes in. Playlists are extra: you can pick those next.</p>{/snippet}
-{#snippet whyMacosAsks()}<p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Allow it.</p>{/snippet}
+{#snippet exportSteps()}
+  <ol>
+    <li>In the Music app, choose <em>File → Library → Export Library…</em></li>
+    <li>Save it anywhere, under any name.</li>
+    <li>Come back here and choose that file.</li>
+  </ol>
+  <ConnectPicture of="music-export" />
+  <p class="note">An exported copy doesn’t update on its own. To bring in new music later, export again over the same file.</p>
+{/snippet}
+
+{#snippet privacySteps()}
+  <p>
+    macOS is keeping Booth out of your music library. Open <em>System Settings → Privacy &amp; Security →
+    Media &amp; Apple Music</em>, turn on <em>booth</em>, then try again. If macOS asks to quit and reopen it, let it.
+  </p>
+  <ConnectPicture of="macos-privacy" />
+{/snippet}
+
+{#snippet chooseFile(look: 'primary' | 'secondary')}
+  {#if musicLibrary.canChooseFile}
+    <button class="button {look}" onclick={choose}>Choose file…</button>
+  {:else if !typing}
+    <button class="button {look}" onclick={() => (typing = true)}>Enter its location…</button>
+  {/if}
+{/snippet}
 
 <div class="connect">
   {#if phase.kind === 'done'}
@@ -53,64 +80,63 @@
       {#if !phase.live && isStale(phase.modifiedAt)}
         <p class="note">
           Music last updated this file on {new Date(phase.modifiedAt).toLocaleDateString()}. If you’ve
-          changed your library since, check that sharing is still on (Music → Settings → Advanced).
+          changed your library since, export it again over the same file.
         </p>
       {/if}
     </div>
   {:else if phase.kind === 'importing'}
     <p role="status">Found {fmt.format(phase.trackCount)} tracks. Importing…</p>
+  {:else if phase.kind === 'checking'}
+    <div class="reading" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <p class="good">Reading your iTunes library…</p>
+      {#if musicLibrary.liveAvailable}<p>The first time can take a few minutes.</p>{/if}
+      <p>If macOS asks whether Booth can access your music, click “Allow”.</p>
+    </div>
   {:else}
     {#if phase.kind === 'problem'}
       <div class="problem" role="alert">
         {#if phase.problem === 'missing'}
-          <p>
-            Booth couldn’t find the library file. In Music, choose <em>Music → Settings…</em>, open
-            <em>Advanced</em>, and turn on <em>Share iTunes Library XML with other applications</em>.
-            Music writes the file a few seconds later.
-          </p>
+          <p>Booth couldn’t find your iTunes library. You can export a copy for it instead:</p>
+          {@render exportSteps()}
         {:else if phase.problem === 'no_permission'}
-          <p>
-            macOS is keeping Booth out of your Music folder. Open <em>System Settings → Privacy &amp; Security
-            → Files and Folders</em>, turn on <em>Music Folder</em> under Booth, then try again.
-          </p>
+          {#if inMusicFolder(phase.path)}
+            {@render privacySteps()}
+          {:else}
+            <p>
+              macOS is keeping Booth out of the folder that file is in. Open <em>System Settings → Privacy &amp; Security →
+              Files &amp; Folders</em>, turn on that folder under <em>booth</em>, then choose the file again.
+            </p>
+          {/if}
         {:else if phase.problem === 'unreadable'}
           <p>Booth couldn’t read your library from the Music app. {phase.message ?? ''}</p>
-          <p>You can choose an exported copy instead: in Music, <em>File → Library → Export Library…</em></p>
+          <p>
+            If you clicked “Don’t Allow”, open <em>System Settings → Privacy &amp; Security → Media &amp; Apple Music</em>,
+            turn on <em>booth</em>, then try again.
+          </p>
+          <p>If that doesn’t help, export a copy for Booth instead:</p>
+          {@render exportSteps()}
         {:else if phase.problem === 'another_library'}
           <p>{phase.message}</p>
         {:else if phase.problem === 'not_a_library'}
-          <p>
-            {phase.path ?? 'That file'} isn’t an iTunes library export. The one Booth needs is
-            <em>Library.xml</em>, in the Music folder inside your Music folder.
-          </p>
+          <p>{phase.path ?? 'That file'} isn’t a whole iTunes library. To get one:</p>
+          {@render exportSteps()}
         {:else}
           <p>Something went wrong talking to Booth. Try again.</p>
         {/if}
       </div>
-    {:else if musicLibrary.liveAvailable}
-      {@render whatComesIn()}
-      <p>
-        Booth reads your library straight from the Music app, so new tracks arrive on their own. The
-        Music app doesn’t need to be open.
-      </p>
-      {@render whyMacosAsks()}
     {:else}
-      {@render whatComesIn()}
-      <p>Booth reads the library file Music shares, so your tracks show up here and play in Booth.</p>
-      {@render whyMacosAsks()}
+      <p>Every track in your library comes in. Playlists are extra: you can pick those next.</p>
+      <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</p>
     {/if}
 
-    {#if phase.kind === 'checking' && musicLibrary.liveAvailable}
-      <p role="status">Reading your library from the Music app. The first read can take a few minutes.</p>
-    {/if}
     <div class="actions">
-      <button class="button primary" onclick={() => connect()} disabled={busy}>
-        {phase.kind === 'checking' ? 'Looking…' : phase.kind === 'problem' ? 'Try again' : 'Find my iTunes library'}
-      </button>
-      {#if musicLibrary.canChooseFile}
-        <button class="button secondary" onclick={choose} disabled={busy}>Choose file…</button>
-      {:else if !typing}
-        <button class="button secondary" onclick={() => (typing = true)} disabled={busy}>Enter its location…</button>
+      {#if needsFile}
+        {@render chooseFile('primary')}
+        <button class="button secondary" onclick={() => connect()}>Try again</button>
+      {:else}
+        <button class="button primary" onclick={() => connect()}>{phase.kind === 'problem' ? 'Try again' : 'Find my iTunes library'}</button>
+        {@render chooseFile('secondary')}
       {/if}
     </div>
 
@@ -123,9 +149,8 @@
           spellcheck="false"
           autocomplete="off"
           placeholder="~/Music/Music/Library.xml"
-          disabled={busy}
         />
-        <button class="button secondary" type="submit" disabled={!typedPath.trim() || busy}>Use this file</button>
+        <button class="button secondary" type="submit" disabled={!typedPath.trim()}>Use this file</button>
       </form>
     {/if}
   {/if}
@@ -136,7 +161,13 @@
   .connect em { font-style: normal; color: var(--text); }
   .connect .good { color: var(--text); }
   .connect .note { font-size: 12px; color: var(--text-subtle); }
-  .problem p { color: var(--text); }
+  .problem p:not(.note), .problem li { color: var(--text); }
+  ol { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }
+  .reading { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px 0 14px; }
+  .reading p { margin: 0 0 6px; }
+  .spinner { width: 28px; height: 28px; margin-bottom: 14px; border: 3px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 
   .actions, form { display: flex; gap: 8px; flex-wrap: wrap; }
   form { margin-top: 8px; }

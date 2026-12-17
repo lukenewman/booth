@@ -5,6 +5,8 @@
    * settings file, so Booth carries on without a restart. Opens from the
    * library hub's Discogs row and from Add when no token is saved.
    */
+  import ConnectPicture from './ConnectPicture.svelte';
+
   let {
     reason,
     onConnected,
@@ -68,8 +70,8 @@
 <section class="discogs-connect">
   <h2 class="title">Connect your Discogs collection</h2>
   <p class="lede">
-    Your Discogs collection is what you’ll browse in Booth, and records you add in Booth are added to it
-    on Discogs. Connecting takes a personal access token from your Discogs account: three steps, about a minute.
+    Booth lets you browse and edit your Discogs collection alongside your local files. Connecting requires
+    creating a personal access token from your Discogs account.
   </p>
 
   {#if reason === 'invalid_token' && !connected}
@@ -84,7 +86,7 @@
       <span class="marker">{openedDiscogs || connected ? '✓' : '1'}</span>
       <div class="body">
         <h3>Open your Discogs developer settings</h3>
-        <p>Sign in to Discogs if it asks.</p>
+        <p>The button opens the right page in your web browser. Sign in to Discogs if it asks.</p>
         <a class="button secondary" href={DEVELOPERS_URL} target="_blank" rel="noreferrer" onclick={() => (openedDiscogs = true)}>Open Discogs settings ↗</a>
       </div>
     </li>
@@ -93,7 +95,8 @@
       <span class="marker">{connected ? '✓' : '2'}</span>
       <div class="body">
         <h3>Generate a token and copy it</h3>
-        <p>Under <em>Personal access token</em>, click <em>Generate new token</em>, then copy the token it shows.</p>
+        <p>Under <em>Personal access token</em>, click <em>Generate new token</em>, then copy the long code it shows.</p>
+        <ConnectPicture of="discogs-token" />
       </div>
     </li>
 
@@ -127,7 +130,7 @@
           {#if phase.kind === 'error'}
             <p class="error" id="token-error" role="alert">{phase.message}</p>
           {:else}
-            <p class="hint">Booth checks it with Discogs, then saves it on this computer.</p>
+            <p class="hint">Your personal access token is saved on this computer, and Booth only uses it to authenticate with Discogs.</p>
           {/if}
         {/if}
       </div>
