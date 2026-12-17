@@ -106,3 +106,15 @@ input::placeholder {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* Something went wrong and the person has to act on it. The component sets the margins. */
+.error-callout {
+  padding: 10px 12px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}

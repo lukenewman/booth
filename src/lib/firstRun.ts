@@ -2,7 +2,7 @@
 import type { NavValue } from './nav';
 
 /** The first-visit notes, in the order someone would meet them. */
-export const NOTE_KEYS = ['browse', 'gig', 'stick', 'settings', 'intake'] as const;
+export const NOTE_KEYS = ['gig', 'stick', 'settings', 'intake'] as const;
 export type NoteKey = (typeof NOTE_KEYS)[number];
 export type SourceChoice = 'itunes' | 'folder' | 'discogs';
 export type ArrivalState = 'working' | 'done' | 'empty' | 'offline' | 'failed';
@@ -64,12 +64,10 @@ export function broughtIn(was: FirstRunView | null, now: FirstRunView): boolean 
   return now.sources.some((s) => s.state !== 'working' && working.has(s.id));
 }
 
-/** The note for a place in the app, if it has one. Needs attention and plain playlists don't. */
+/** The note for a place in the app, if it has one. Browse, Untagged and plain playlists don't. */
 export function noteFor(nav: NavValue, isGig: boolean): NoteKey | null {
   if (nav.section === 'hub') return 'settings';
   if (nav.section === 'stick') return 'stick';
   if (nav.section === 'playlist') return isGig ? 'gig' : null;
-  if (nav.section !== 'library') return null;
-  if (nav.item === 'all') return 'browse';
-  return nav.item === 'unvetted' || nav.item === 'untagged' ? 'intake' : null;
+  return nav.section === 'library' && nav.item === 'unvetted' ? 'intake' : null;
 }

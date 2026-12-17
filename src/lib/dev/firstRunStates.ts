@@ -58,8 +58,8 @@ const imported: Extract<ConnectPhase, { kind: 'done' }> = { kind: 'done', trackC
 const importing: ConnectPhase = { kind: 'importing', trackCount: 12_400 };
 const ids = ['P1', 'P2', 'P3'];
 
-const inApp = (id: string, title: string, shows: string, nav: string, note: NoteKey): FirstRunState => ({
-  id, title, shows, nav, view: { ...coming(15_270, 1_827, from('itunes', 'done', 12_400), from('discogs', 'done', 312)), step: 'done', notes: [note] },
+const inApp = (id: string, title: string, shows: string, nav: string, note?: NoteKey): FirstRunState => ({
+  id, title, shows, nav, view: { ...coming(15_270, 1_827, from('itunes', 'done', 12_400), from('discogs', 'done', 312)), step: 'done', notes: note ? [note] : [] },
 });
 
 export const FIRST_RUN_STATES: FirstRunState[] = [
@@ -115,11 +115,11 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'coming-unread', title: 'Coming in: iTunes couldn’t be read', shows: 'iTunes failed behind another source’s screen.', view: coming(2_870, 312, from('discogs', 'done', 312)), phase: { kind: 'problem', problem: 'no_permission' } },
   { id: 'coming-offline', title: 'Coming in: the drive is gone', shows: 'A folder on a drive that was unplugged.', view: coming(0, 0, from('folder', 'offline', 0, { name: '/Volumes/Old USB/Music' })) },
 
-  inApp('browse', 'Landing in Browse', 'After Continue: their own music, with one line on what to do with it.', 'library:all', 'browse'),
+  inApp('browse', 'Landing in Browse', 'After Continue: their own music.', 'library:all'),
   inApp('note-gig', 'First visit: a gig', 'A gig they just made.', 'playlist:p2', 'gig'),
   inApp('note-stick', 'First visit: a stick', 'A stick with nothing chosen for it yet.', 'stick:stick1', 'stick'),
   inApp('note-settings', 'First visit: Settings', 'The bottom of the rail.', 'hub:library', 'settings'),
-  inApp('note-unvetted', 'First visit: Intake', 'Unvetted. Untagged shows the same note until it’s dismissed on either.', 'library:unvetted', 'intake'),
+  inApp('note-unvetted', 'First visit: Intake', 'Unvetted, where new releases wait.', 'library:unvetted', 'intake'),
 ];
 
 /** Where a state's frame is. The app reads what to open from its own address, so that goes along. */

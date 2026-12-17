@@ -513,7 +513,7 @@
       {/if}
     </section>
 
-    <p class="forget"><button class="button link" onclick={forget}>Forget this stick</button> <span class="muted">Its files stay on it.</span></p>
+    <p class="forget"><button class="button link" onclick={forget}>Forget this stick</button> <span class="muted">Nothing gets deleted.</span></p>
   {/if}
 </div>
 

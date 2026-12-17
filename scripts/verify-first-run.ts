@@ -81,9 +81,9 @@ eq(v({ online: false, items: 0 }), 'offline', 'drive unplugged');
 }
 
 // Which first-visit note goes where.
-eq(noteFor({ section: 'library', item: 'all' }, false), 'browse', 'browse');
+eq(noteFor({ section: 'library', item: 'all' }, false), null, 'Browse has none');
 eq(noteFor({ section: 'library', item: 'unvetted' }, false), 'intake', 'unvetted');
-eq(noteFor({ section: 'library', item: 'untagged' }, false), 'intake', 'untagged');
+eq(noteFor({ section: 'library', item: 'untagged' }, false), null, 'nor does Untagged');
 eq(noteFor({ section: 'hub', item: 'library' }, false), 'settings', 'settings');
 eq(noteFor({ section: 'stick', item: 's1' }, false), 'stick', 'stick');
 eq(noteFor({ section: 'playlist', item: 'p1' }, true), 'gig', 'gig');
@@ -108,7 +108,7 @@ eq(view(trackDb, {}).step, 'done', 'a lone track is a library too');
 eq(view(libraryDb, {}).notes, [], 'no notes for an existing user');
 eq(view(emptyDb, {}, 'done').step, 'done', 'disconnecting everything later does not bring it back');
 eq(view(emptyDb, {}, 'existing').step, 'done', 'nor for someone who was here already');
-eq(view(emptyDb, {}, 'done').notes, ['browse', 'gig', 'stick', 'settings', 'intake'], 'a new user gets every note');
+eq(view(emptyDb, {}, 'done').notes, ['gig', 'stick', 'settings', 'intake'], 'a new user gets every note');
 {
   const db = newDb();
   addFolder(db, '/Music/Old');
@@ -182,7 +182,7 @@ settings = new Map([['BOOTH_FIRST_RUN', 'done']]);
 dismissNote('gig', deps());
 dismissNote('gig', deps());
 eq(saved('BOOTH_NOTES_SEEN'), 'gig', 'dismissing twice stores it once');
-eq(firstRunView(emptyDb, deps()).notes, ['browse', 'stick', 'settings', 'intake'], 'and leaves the other four');
+eq(firstRunView(emptyDb, deps()).notes, ['stick', 'settings', 'intake'], 'and leaves the other three');
 dismissNote('stick', deps());
 eq(saved('BOOTH_NOTES_SEEN'), 'gig,stick', 'a second note joins the list');
 

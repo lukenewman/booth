@@ -96,7 +96,7 @@
     </div>
   {/each}
   {#if !folders.length}
-    <p>Point Booth at a folder of music, like a downloads folder or a drive. It reads the files where they are and never changes them.</p>
+    <p>Point Booth at a folder of music, like a downloads folder or a drive. It reads the files where they are and never changes them. You can optionally let Booth organize your files later.</p>
   {/if}
   <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</p>
   {#if typing}
@@ -111,7 +111,7 @@
       <button class="button secondary" disabled={busy} onclick={pick}>{busy ? 'Choosing…' : 'Add folder…'}</button>
     </div>
   {/if}
-  {#if problem}<p class="problem">{problem}</p>{/if}
+  {#if problem}<p class="error-callout" role="alert">{problem}</p>{/if}
 </section>
 
 <style>
@@ -127,7 +127,7 @@
   .row { display: flex; gap: 12px; align-items: center; }
   .inline-link { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
   p { margin: 0 0 8px; line-height: 1.5; color: var(--text-muted); }
-  .problem { color: var(--danger); margin-top: 8px; }
+  .error-callout { margin: 10px 0 0; color: var(--text); }
   form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
   input {
     flex: 1; min-width: 0; height: 28px; padding: 0 10px;

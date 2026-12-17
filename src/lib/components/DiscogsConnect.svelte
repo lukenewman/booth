@@ -128,7 +128,7 @@
             </button>
           </form>
           {#if phase.kind === 'error'}
-            <p class="error" id="token-error" role="alert">{phase.message}</p>
+            <p class="error-callout" id="token-error" role="alert">{phase.message}</p>
           {:else}
             <p class="hint">Your personal access token is saved on this computer, and Booth only uses it to authenticate with Discogs.</p>
           {/if}
@@ -208,7 +208,7 @@
   }
   input[aria-invalid='true'] { border-color: var(--danger); }
   .body .hint { font-size: 12px; color: var(--text-subtle); }
-  .body .error { color: var(--danger); }
+  .body .error-callout { color: var(--text); }
   .body .success { color: var(--text); }
   .success strong { color: var(--accent-strong); font-weight: 600; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

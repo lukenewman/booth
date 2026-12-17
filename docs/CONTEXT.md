@@ -778,7 +778,7 @@ Spec `docs/superpowers/specs/2026-12-03-rekordbox-import-choices-design.md`, pla
 - **Nobody gets stuck**: Continue opens once anything is in, or once any source has finished, even empty, offline or failed. If the first-run request itself fails, the page draws the normal app.
 - **Connecting iTunes asks for a fresh sync** (`?fresh`), like adding a folder does: a sync already reading a big folder started without iTunes, and joining it left iTunes marked empty.
 - **Browse keeps filling after Continue**: the store asks again while something is being read (2 s in the first run, 5 s after) and refreshes Browse, keeping its place, when releases land or a source finishes; track counts alone don't count, since Discogs adds tracklists one record at a time for minutes. Keyboard shortcuts are only installed once the first run is over.
-- **First-visit notes** sit at the top of Browse, a gig, a stick, Settings and the unvetted/untagged lists until dismissed (`BOOTH_NOTES_SEEN`). They're in the settings file, not local storage, because the app's port, and so its storage, can change between launches.
+- **First-visit notes** sit at the top of a gig, a stick, Settings and the Unvetted list until dismissed (`BOOTH_NOTES_SEEN`). They're in the settings file, not local storage, because the app's port, and so its storage, can change between launches.
 - **Desktop layout only**; the phone layout has neither.
 - **Dev galleries** (never in builds; `scripts/verify-cloud-feature.ts` checks): `/dev/first-run` shows every screen and state for copy notes; `/dev/first-run/try` is a pretend run to click through, choosing how each source behaves. Both run over a fake server and fake library (`src/lib/dev/`), with storage of their own, so nothing real is read or connected.
 

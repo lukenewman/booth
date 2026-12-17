@@ -6,11 +6,10 @@
   let { note }: { note: NoteKey } = $props();
 
   const SAYS: Record<NoteKey, string> = {
-    browse: 'Drag tracks into a playlist to start a set.',
     gig: 'A gig is a set you’re planning. Put records in the crate, then pull tracks from them into your running order.',
-    stick: 'A stick holds the playlists you take to a club. Choose some, then press Sync.',
+    stick: 'Booth can export tracks for performance on CDJs/XDJs. Choose which playlists you’d like, then press Sync. Sync again whenever they change.',
     settings: 'Where your music comes from and where it’s backed up. Try adding a backup drive.',
-    intake: 'New records wait here until you’ve listened. Mark one vetted when you’d play it out, then add it to a gig.',
+    intake: 'New releases wait here for you to vet them. You can mark them vetted without adding any notes if you’d like.',
   };
 
   /** The app-wide shortcuts would take Enter, Space and Tab from the button. */

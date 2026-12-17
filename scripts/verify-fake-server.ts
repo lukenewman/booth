@@ -120,7 +120,7 @@ for (const kind of connects) {
 {
   const s = fake({});
   await s.post('/api/first-run', { dismiss: 'gig' });
-  eq((await s.view()).notes, ['browse', 'stick', 'settings', 'intake'], 'a dismissed note stays gone');
+  eq((await s.view()).notes, ['stick', 'settings', 'intake'], 'a dismissed note stays gone');
 }
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }

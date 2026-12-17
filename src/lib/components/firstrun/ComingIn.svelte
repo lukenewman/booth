@@ -59,12 +59,14 @@
     finishing = false;
   }
 
+  const title = $derived(firstRun.arriving ? 'Your music is importing' : view.tracks || view.releases ? 'Your music is in' : 'Nothing imported yet');
+
   let heading: HTMLElement;
   onMount(() => heading.focus({ preventScroll: true })); // the step that was open is gone, and focus with it
 </script>
 
 <div class="coming-in">
-  <h1 bind:this={heading} tabindex="-1">Your music is coming in</h1>
+  <h1 bind:this={heading} tabindex="-1">{title}</h1>
   <p class="totals"><strong>{fmt.format(view.tracks)}</strong> {view.tracks === 1 ? 'track' : 'tracks'} <span class="dot" aria-hidden="true">·</span> <strong>{fmt.format(view.releases)}</strong> {view.releases === 1 ? 'release' : 'releases'}</p>
 
   <ul class="sources" aria-live="polite">
@@ -101,7 +103,7 @@
     <span class="hint" role="status">
       {#if stuck}Booth didn’t answer. Try again.
       {:else if !view.canContinue}You can continue as soon as something is in.
-      {:else if firstRun.arriving}The rest keeps coming in while you look around.{/if}
+      {:else if firstRun.arriving}Importing will continue in the background.{/if}
     </span>
     <button class="button primary" disabled={!view.canContinue || finishing} onclick={finish}>Continue</button>
   </div>

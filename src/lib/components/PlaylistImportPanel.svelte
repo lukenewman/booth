@@ -145,7 +145,7 @@
       </div>
     {:else}<button class="link" disabled={busy} onclick={open}>{busy ? `Reading your ${app} library…` : 'Import playlists…'}</button>{/if}
   {/if}
-  {#if problem}<p class="problem">{problem}</p>{/if}
+  {#if problem}<p class="error-callout" role="alert">{problem}</p>{/if}
 </section>
 {/if}
 
@@ -160,7 +160,7 @@
   .row label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; color: var(--text); }
   .sub { color: var(--text-subtle); font-size: 11px; }
   .actions { display: flex; gap: 10px; align-items: center; }
-  .problem { color: var(--danger); }
+  .error-callout { color: var(--text); }
   .link { background: none; border: 0; padding: 0; color: var(--text-subtle); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; justify-self: start; }
   button:not(.link) { font: inherit; font-size: 12px; cursor: pointer; border-radius: var(--radius); padding: 2px 8px; background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); }
   button:disabled { opacity: 0.6; cursor: default; }
