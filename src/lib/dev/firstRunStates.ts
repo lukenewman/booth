@@ -17,6 +17,8 @@ export interface FirstRunState {
   view: FirstRunView;
   /** The connect step that's open. */
   screen?: SourceChoice | 'restore';
+  /** Still on the opening picture. */
+  intro?: boolean;
   /** A release build has no restore link. */
   noRestore?: boolean;
   /** Past the first run: the app itself, open here ("section:item"). */
@@ -56,7 +58,8 @@ const inApp = (id: string, title: string, shows: string, nav: string, note: Note
 });
 
 export const FIRST_RUN_STATES: FirstRunState[] = [
-  { id: 'question', title: 'The question', shows: 'The first thing a new DJ sees, in a build without Booth Cloud, as releases are today.', view: question, noRestore: true },
+  { id: 'intro', title: 'What a source is', shows: 'The first thing a new DJ sees: what “source” means, before being asked for one.', view: question, intro: true },
+  { id: 'question', title: 'The question', shows: 'Where to start, in a build without Booth Cloud, as releases are today.', view: question, noRestore: true },
   { id: 'question-restore', title: 'The question, with Booth Cloud', shows: 'A build with Booth Cloud adds a link for someone moving to a new Mac.', view: question },
 
   { id: 'itunes-before', title: 'iTunes: before connecting', shows: 'What comes in, and why macOS may ask. Nothing has been read yet. Reads the same on a Mac that needs an exported file.', view: question, screen: 'itunes' },

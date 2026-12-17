@@ -1,6 +1,7 @@
 <script lang="ts">
   /** The three places music can come from, as cards: the opening question's, and smaller ones for adding another. */
   import type { SourceChoice } from '$lib/firstRun';
+  import { SOURCE_ICONS } from './sourceIcons';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
 
   let { onPick, connected = [], small = false }: {
@@ -10,10 +11,10 @@
     small?: boolean;
   } = $props();
 
-  const CHOICES: { kind: SourceChoice; title: string; what: string; icon: string[] }[] = [
-    { kind: 'itunes', title: 'iTunes', what: 'Library and playlists', icon: ['M9 18V5l12-2v13', 'M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', 'M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'] },
-    { kind: 'folder', title: 'A folder', what: 'Downloads, USB dumps, a drive', icon: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'] },
-    { kind: 'discogs', title: 'Discogs', what: 'Your record collection', icon: ['M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'] },
+  const CHOICES: { kind: SourceChoice; title: string; what: string }[] = [
+    { kind: 'itunes', title: 'iTunes', what: 'Library and playlists' },
+    { kind: 'folder', title: 'A folder', what: 'Downloads, USB dumps, a drive' },
+    { kind: 'discogs', title: 'Discogs', what: 'Your record collection' },
   ];
 
   /** iTunes can still be reading, or have failed, behind this screen. */
@@ -27,8 +28,8 @@
 
 <div class="choices" class:small>
   {#each CHOICES as c (c.kind)}
-    <button class="choice {c.kind}" disabled={connected.includes(c.kind)} onclick={() => onPick(c.kind)}>
-      <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24">{#each c.icon as d (d)}<path {d} />{/each}</svg></span>
+    <button class="choice {c.kind}" style:--tone={SOURCE_ICONS[c.kind].tone} disabled={connected.includes(c.kind)} onclick={() => onPick(c.kind)}>
+      <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24">{#each SOURCE_ICONS[c.kind].paths as d (d)}<path {d} />{/each}</svg></span>
       <span class="title">{c.title}{#if connected.includes(c.kind)}<span class="tick" aria-hidden="true">✓</span>{/if}</span>
       <span class="what">{what(c.kind, c.what)}</span>
     </button>
@@ -38,13 +39,10 @@
 <style>
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
   .choice {
-    --tone: #6f9fd8;
     display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
     padding: 20px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
     background: var(--bg-raised); border: 1px solid var(--border); border-radius: 10px;
   }
-  .choice.folder { --tone: #6fbf73; }
-  .choice.discogs { --tone: var(--src-discogs); }
   .choice:hover:not(:disabled) { background: var(--bg-row-hover); border-color: color-mix(in srgb, var(--tone) 60%, transparent); }
   .choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .choice:disabled { cursor: default; opacity: 0.6; }

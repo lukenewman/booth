@@ -9,6 +9,7 @@
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
   import ComingIn from './ComingIn.svelte';
   import ConnectStep from './ConnectStep.svelte';
+  import Intro from './Intro.svelte';
   import Question from './Question.svelte';
 
   // Booth Cloud only in builds that have it (BOO-238); the literal folds, so release builds don't carry the restore screens.
@@ -45,6 +46,8 @@
     {#key firstRun.screen}
       <ConnectStep kind={firstRun.screen} onBack={() => firstRun.back()} onConnected={connected} {restore} />
     {/key}
+  {:else if firstRun.view?.step === 'question' && !firstRun.introSeen}
+    <Intro onNext={() => (firstRun.introSeen = true)} />
   {:else if firstRun.view?.step === 'question'}
     <Question onPick={(kind) => (firstRun.screen = kind)} onRestore={loadRestore && offerRestore ? () => (firstRun.screen = 'restore') : undefined} />
   {:else if firstRun.view}

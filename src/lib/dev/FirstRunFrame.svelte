@@ -26,6 +26,7 @@
   }) as typeof fetch;
 
   firstRun.view = state.view;
+  firstRun.introSeen = !state.intro;
   firstRun.screen = state.screen ?? null;
   if (state.phase) musicLibrary.phase = state.phase;
 

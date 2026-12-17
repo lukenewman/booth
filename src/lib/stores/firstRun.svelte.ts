@@ -12,6 +12,8 @@ class FirstRunStore {
   view = $state<FirstRunView | null>(null);
   /** The connect step that's open; null shows the step `view` says. */
   screen = $state<SourceChoice | 'restore' | null>(null);
+  /** They've been past what a source is. Not saved: someone who quits at the question sees it again. */
+  introSeen = $state(false);
   /** The playlist picker opens by itself once; coming back from another source's step, it waits for a click. */
   playlistsOffered = false;
   /** This session went through the first run, so Browse may still be filling. Anyone else has nothing to follow. */
