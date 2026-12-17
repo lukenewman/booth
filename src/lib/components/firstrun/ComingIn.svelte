@@ -91,7 +91,6 @@
 
   <h2>Add another source</h2>
   <Choices small {connected} onPick={(kind) => (firstRun.screen = kind)} />
-  <p class="later">You can connect rekordbox and Bandcamp later in Settings.</p>
 
   <div class="go">
     <span class="hint" role="status">
@@ -127,7 +126,6 @@
   .playlists { margin-top: 14px; padding: 14px 16px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 10px; }
   .playlists :global(.import) { margin: 0; padding: 0; border: 0; }
   .playlists :global(.tree) { max-height: 240px; }
-  .later { margin: 10px 0 0; color: var(--text-subtle); font-size: 12px; }
   /* Stays in reach under a long playlist list. */
   .go { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 20px; padding: 14px 0; background: var(--bg); border-top: 1px solid var(--border); }
   .hint { color: var(--text-subtle); font-size: 12px; }
