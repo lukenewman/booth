@@ -14,7 +14,7 @@ A DJ with a stick already in use should see that Booth knows what's on it, be to
 - Pre-tick the Booth playlists that match, for plain folders and rekordbox exports.
 - Offer to clear the matched folders, reusing their songs instead of copying them again.
 
-**Not goals:** importing playlists from a stick into Booth; adding songs to the library from a stick; tidying folders that match nothing; reusing rekordbox's audio files; doing any of this again after the first completed sync.
+**Not goals:** importing playlists from a stick into Booth; adding songs to the library from a stick (BOO-328); tidying folders that match nothing; reusing rekordbox's audio files; doing any of this again after the first completed sync.
 
 **Must never happen:** a song whose audio isn't in the library is deleted or moved; anything is moved or deleted without the box being ticked; setting a stick up changes more than Booth's marker file.
 
