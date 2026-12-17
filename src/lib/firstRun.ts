@@ -49,3 +49,13 @@ export function arrivalState(i: ArrivalInput): ArrivalState {
 export function canContinue(v: Pick<FirstRunView, 'releases' | 'tracks' | 'sources'>): boolean {
   return v.releases > 0 || v.tracks > 0 || v.sources.some((s) => s.state !== 'working');
 }
+
+export const stillArriving = (v: Pick<FirstRunView, 'sources'> | null) => !!v?.sources.some((s) => s.state === 'working');
+
+/** Whether a newer view means Browse is out of date: the totals moved, or a source that was working stopped. */
+export function broughtIn(was: FirstRunView | null, now: FirstRunView): boolean {
+  if (!was) return false;
+  if (was.tracks !== now.tracks || was.releases !== now.releases) return true;
+  const working = new Set(was.sources.filter((s) => s.state === 'working').map((s) => s.id));
+  return now.sources.some((s) => s.state !== 'working' && working.has(s.id));
+}

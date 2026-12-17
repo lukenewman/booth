@@ -2,13 +2,25 @@
  * The first run's state (BOO-251): which step someone is on, worked out by the
  * server, and which connect step they have open over it.
  */
-import type { FirstRunView, NoteKey, SourceChoice } from '$lib/firstRun';
+import { broughtIn, stillArriving, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
+import { hub } from './hub.svelte';
+import { musicLibrary } from './musicLibrary.svelte';
+import { toast } from './toast.svelte';
 
 class FirstRunStore {
   /** null until the first load lands. */
   view = $state<FirstRunView | null>(null);
   /** The connect step that's open; null shows the step `view` says. */
   screen = $state<SourceChoice | 'restore' | null>(null);
+  /** The playlist picker opens by itself once; coming back from another source's step, it waits for a click. */
+  playlistsOffered = false;
+  /** This session went through the first run, so Browse may still be filling. Anyone else has nothing to follow. */
+  #here = false;
+
+  /** A source is being read, or iTunes is still being looked for, which the server can't know about yet. */
+  get arriving(): boolean {
+    return stillArriving(this.view) || musicLibrary.busy;
+  }
 
   async load() {
     await this.#ask();
@@ -17,6 +29,35 @@ class FirstRunStore {
   /** Continue was pressed. False when the server says it isn't time yet. */
   async finish(): Promise<boolean> {
     return this.#ask({ action: 'finish' });
+  }
+
+  /** Back from a connect step. A folder can be removed in there, so ask again. */
+  back() {
+    this.screen = null;
+    void this.load();
+  }
+
+  /** Keep asking while music is arriving: every 2 s in the first run, 5 s once Browse is open. Returns stop. */
+  follow(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const next = () => {
+      if (stopped || !this.#here || !this.arriving) return;
+      const reading = musicLibrary.phase.kind === 'checking';
+      timer = setTimeout(async () => {
+        await this.load();
+        // Its own screen says so in the first run; from Browse nothing else would.
+        if (!stopped && reading && this.view?.step === 'done' && musicLibrary.phase.kind === 'problem') {
+          toast.show('Booth couldn’t read your iTunes library. Open iTunes in Settings to see why.', { kind: 'error' });
+        }
+        next();
+      }, this.view?.step === 'done' ? 5000 : 2000);
+    };
+    next();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }
 
   async dismiss(key: NoteKey) {
@@ -43,7 +84,12 @@ class FirstRunStore {
     try {
       const res = await fetch('/api/first-run', body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok) return false;
-      this.view = await res.json();
+      const was = this.view;
+      const view: FirstRunView = await res.json();
+      this.view = view;
+      if (view.step !== 'done') this.#here = true;
+      // Compared here, not in follow(): any answer can be the one that says a source landed.
+      if (this.#here && broughtIn(was, view)) hub.sourcesChanged();
       return true;
     } catch {
       return false; // keep the last view

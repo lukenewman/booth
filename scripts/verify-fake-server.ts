@@ -83,6 +83,13 @@ for (const kind of connects) {
   eq(await (await s.f(new Request('http://localhost/api/also-unknown'))).json(), {}, 'so does a Request object');
 }
 {
+  const s = fake({});
+  const { items } = await (await s.f('/api/playlists/import/music')).json() as { items: { sourceId: string; kind: string }[] };
+  const pick = items.filter((i) => i.kind !== 'folder').map((i) => i.sourceId);
+  const made = await (await s.post('/api/playlists/import/music', { pick })).json() as { playlists: number };
+  eq([pick.length > 0, made.playlists], [true, pick.length], 'iTunes playlists can be picked and brought in');
+}
+{
   const pinned: FirstRunView = { step: 'coming-in', releases: 1, tracks: 2, sources: [], canContinue: true, notes: ['gig'] };
   eq(await fake({ view: pinned }).view(), pinned, 'a given view is the answer');
 }

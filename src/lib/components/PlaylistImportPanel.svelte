@@ -109,7 +109,7 @@
     <div class="actions"><button class="link" onclick={close}>ok</button></div>
   {:else if items}
     {#if offering}<p><strong>Bring your playlists too?</strong></p>{/if}
-    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more here later.{/if}</p>
+    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more later in Settings.{/if}</p>
     {#if source === 'music'}<p class="muted">Your tracks are already coming in. This only adds the playlists.</p>{/if}
     <div class="actions">
       <button class="link" disabled={busy} onclick={() => tickAll(true)}>Select all</button>

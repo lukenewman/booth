@@ -26,6 +26,14 @@ const FAILS_WITH: Record<SourceChoice, string> = {
 };
 const seconds = (b: Behaviour) => (b === 'slow' ? 25 : 2);
 
+const PLAYLISTS = [
+  { sourceId: 'F1', name: 'Gigs', parentId: null, kind: 'folder', count: 0 },
+  { sourceId: 'P1', name: 'Warm-up', parentId: 'F1', kind: 'plain', count: 42 },
+  { sourceId: 'P2', name: 'Closing set', parentId: 'F1', kind: 'plain', count: 18 },
+  { sourceId: 'P3', name: 'Sunday mornings', parentId: null, kind: 'plain', count: 96 },
+  { sourceId: 'P4', name: 'Recently added', parentId: null, kind: 'smart', count: 250 },
+].map((p) => ({ ...p, importedAt: null, stillInBooth: false }));
+
 interface Source { id: string; kind: SourceChoice; name: string; syncedFrom: number }
 
 /** A stand-in for window.fetch. Never calls the real one: a path it doesn't know is logged and answered {}. */
@@ -91,6 +99,13 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
         return json({ path: '~/.booth/music-library.xml', trackCount: o.itunes === 'empty' ? 0 : BRINGS.itunes.items, modifiedAt: new Date(now()).toISOString(), live: true });
       case 'POST /api/setup/music/choose':
         return json({ path: '~/Music/Music/Library.xml' });
+
+      case 'GET /api/playlists/import/music':
+        return json({ items: o.itunes === 'empty' ? [] : PLAYLISTS });
+      case 'POST /api/playlists/import/music': {
+        const picked = PLAYLISTS.filter((p) => (body.pick as string[] | undefined)?.includes(p.sourceId));
+        return json({ playlists: picked.length, folders: 0, tracks: picked.reduce((n, p) => n + p.count, 0), missing: 0, duplicates: 0 });
+      }
 
       case 'GET /api/folders':
         return json({ folders: sources.filter((s) => s.kind === 'folder').map((s) => ({ id: s.id, path: s.name, files: landed(s) ? arriving(s).items : null, online: landed(s) ? true : null })) });

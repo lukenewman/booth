@@ -26,6 +26,7 @@
   import LibraryHub from './hub/LibraryHub.svelte';
   import BackupNudge from './BackupNudge.svelte';
 import RecordingPill from './RecordingPill.svelte';
+  import { firstRun } from '$lib/stores/firstRun.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { statusBar } from '$lib/stores/statusBar.svelte';
   import { collection } from '$lib/stores/collection.svelte';
@@ -105,6 +106,9 @@ import RecordingPill from './RecordingPill.svelte';
       statusBar.close();
     };
   });
+
+  // Continue can be pressed with music still arriving: Browse fills in as it lands.
+  onMount(() => firstRun.follow());
 
   // First run lands on Your library: no nav in the URL and nothing connected yet. Daily launches open the library.
   // To open the hub on every launch, drop the anyConnected check.

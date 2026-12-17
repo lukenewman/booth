@@ -1,7 +1,8 @@
 // The first run's states for its gallery (dev only, BOO-205), in the order a new DJ meets them.
 // Each is the made-up server's answers plus the presses that get the real screens there.
-import type { FirstRunView, SourceChoice } from '$lib/firstRun';
-import { NOTE_KEYS } from '$lib/firstRun';
+import type { ArrivingSource, FirstRunView, SourceChoice } from '$lib/firstRun';
+import { canContinue, NOTE_KEYS } from '$lib/firstRun';
+import type { ConnectPhase } from '$lib/stores/musicLibrary.svelte';
 
 export interface Answer { status?: number; body: unknown }
 
@@ -15,6 +16,8 @@ export interface FirstRunState {
   screen?: SourceChoice | 'restore';
   /** A release build has no restore link. */
   noRestore?: boolean;
+  /** How far connecting iTunes has got. */
+  phase?: ConnectPhase;
   /** Answers given instead of the fake server's, by "METHOD /path"; 'never' leaves it hanging. */
   answers?: Record<string, Answer | 'never'>;
   /** Buttons to press in order, by how their wording starts, once the screen is up. */
@@ -33,6 +36,15 @@ const discogsError = (id: string, title: string, shows: string, status: number, 
   id: `discogs-${id}`, title: `Discogs: ${title}`, shows, view: question, screen: 'discogs', token: 'made-up-token',
   answers: { 'POST /api/setup/discogs': { status, body: { error } } },
 });
+
+const from = (kind: SourceChoice, state: ArrivingSource['state'], items = 0, over: Partial<ArrivingSource> = {}): ArrivingSource => ({
+  id: kind, kind, name: { itunes: 'iTunes', folder: '~/Music/Downloads', discogs: 'Discogs' }[kind], state, items, problem: null, ...over,
+});
+const coming = (tracks: number, releases: number, ...sources: ArrivingSource[]): FirstRunView => {
+  const v = { tracks, releases, sources };
+  return { step: 'coming-in', ...v, canContinue: canContinue(v), notes: [...NOTE_KEYS] };
+};
+const imported: ConnectPhase = { kind: 'done', trackCount: 12_400, modifiedAt: '2026-12-01T12:00:00.000Z', failed: false, live: true };
 
 export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'question', title: 'The question', shows: 'The first thing a new DJ sees, in a build without Booth Cloud, as releases are today.', view: question, noRestore: true },
@@ -62,4 +74,18 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   discogsError('unreachable', 'offline', 'Discogs can’t be reached.', 502, 'unreachable'),
 
   { id: 'restore', title: 'Restore from Booth Cloud', shows: 'Where the link leads. The rest of restoring is the same as in Settings.', view: question, screen: 'restore' },
+
+  { id: 'coming-itunes', title: 'Coming in: iTunes', shows: 'Just after iTunes was found. Continue is closed until something is in.', view: coming(0, 0, from('itunes', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
+  { id: 'coming-folder', title: 'Coming in: a folder', shows: 'A folder being read.', view: coming(0, 0, from('folder', 'working')) },
+  { id: 'coming-discogs', title: 'Coming in: Discogs', shows: 'A Discogs collection being read.', view: coming(0, 0, from('discogs', 'working')) },
+  { id: 'coming-several', title: 'Coming in: several at once', shows: 'All three sources still being read. iTunes and Discogs can’t be added twice; another folder can.', view: coming(0, 0, from('itunes', 'working'), from('folder', 'working'), from('discogs', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
+  { id: 'coming-slow', title: 'Coming in: iTunes still being looked for', shows: 'They connected Discogs while iTunes was taking its time.', view: coming(0, 0, from('discogs', 'working')), phase: { kind: 'checking' } },
+  { id: 'coming-mixed', title: 'Coming in: one in, one working', shows: 'Continue is open, and says the rest carries on.', view: coming(2_870, 312, from('folder', 'working'), from('discogs', 'done', 312)) },
+  { id: 'coming-done', title: 'Coming in: everything in', shows: 'Nothing left to wait for.', view: coming(3_710, 408, from('folder', 'done', 840), from('discogs', 'done', 312)) },
+  { id: 'coming-playlists', title: 'Coming in: the playlist picker', shows: 'Opens by itself once iTunes is in. Continue doesn’t wait for it.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported },
+  { id: 'coming-imported', title: 'Coming in: playlists brought over', shows: 'After pressing Import.', view: coming(12_400, 1_515, from('itunes', 'done', 12_400)), phase: imported, press: ['Import 3 playlists'] },
+  { id: 'coming-empty', title: 'Coming in: nothing there', shows: 'A folder with no music, or an empty Discogs collection. Continue still opens.', view: coming(0, 0, from('folder', 'empty')) },
+  { id: 'coming-failed', title: 'Coming in: a source failed', shows: 'The small line is whatever the source said. Continue still opens.', view: coming(0, 0, from('discogs', 'failed', 0, { problem: 'Discogs didn’t answer (503).' })) },
+  { id: 'coming-unread', title: 'Coming in: iTunes couldn’t be read', shows: 'iTunes failed behind another source’s screen.', view: coming(2_870, 312, from('discogs', 'done', 312)), phase: { kind: 'problem', problem: 'no_permission' } },
+  { id: 'coming-offline', title: 'Coming in: the drive is gone', shows: 'A folder on a drive that was unplugged.', view: coming(0, 0, from('folder', 'offline', 0, { name: '/Volumes/Old USB/Music' })) },
 ];

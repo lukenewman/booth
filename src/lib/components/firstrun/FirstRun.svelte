@@ -7,6 +7,7 @@
   import type { SourceChoice } from '$lib/firstRun';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
+  import ComingIn from './ComingIn.svelte';
   import ConnectStep from './ConnectStep.svelte';
   import Question from './Question.svelte';
 
@@ -42,12 +43,12 @@
 <main class="first-run">
   {#if firstRun.screen}
     {#key firstRun.screen}
-      <ConnectStep kind={firstRun.screen} onBack={() => (firstRun.screen = null)} onConnected={connected} {restore} />
+      <ConnectStep kind={firstRun.screen} onBack={() => firstRun.back()} onConnected={connected} {restore} />
     {/key}
   {:else if firstRun.view?.step === 'question'}
     <Question onPick={(kind) => (firstRun.screen = kind)} onRestore={loadRestore && offerRestore ? () => (firstRun.screen = 'restore') : undefined} />
   {:else if firstRun.view}
-    <h1>Your music is coming in</h1>
+    <ComingIn view={firstRun.view} />
   {/if}
 </main>
 
@@ -63,5 +64,4 @@
     /* Centered while it fits, scrolling from the top when it doesn't. */
     justify-content: safe center;
   }
-  h1 { font-size: 26px; font-weight: 600; margin: 0; }
 </style>

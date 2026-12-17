@@ -6,6 +6,7 @@
   import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
   import FirstRun from '$lib/components/firstrun/FirstRun.svelte';
   import { firstRun } from '$lib/stores/firstRun.svelte';
+  import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
   import { createFakeServer } from './fakeServer';
   import { FIRST_RUN_STATES } from './firstRunStates';
   import GalleryFrame from './GalleryFrame.svelte';
@@ -24,6 +25,7 @@
 
   firstRun.view = state.view;
   firstRun.screen = state.screen ?? null;
+  if (state.phase) musicLibrary.phase = state.phase;
 
   /** Waits up to 5 s for an element; a state that can't be reached says so, rather than passing for the one before it. */
   async function until<T extends HTMLElement>(what: string, find: () => T | null | undefined): Promise<T> {

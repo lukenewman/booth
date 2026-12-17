@@ -13,7 +13,7 @@
  */
 import { Database } from 'bun:sqlite';
 import { runMigrations } from '../src/lib/server/db/migrate';
-import { arrivalState, type ArrivalInput, type FirstRunView } from '../src/lib/firstRun';
+import { arrivalState, broughtIn, type ArrivalInput, type FirstRunView } from '../src/lib/firstRun';
 import { dismissNote, finishFirstRun, firstRunView, type FirstRunDeps } from '../src/lib/server/library/firstRun';
 
 let failed = 0;
@@ -65,6 +65,19 @@ eq(v({ lastRun: null }), 'working', 'never finished a sync');
 eq(v({ read: false, items: 0 }), 'working', 'a folder added after the last sync is still to be read');
 eq(v({ lastRun: { error: 'offline' } }), 'failed', 'failed');
 eq(v({ online: false, items: 0 }), 'offline', 'drive unplugged');
+
+// When Browse has something new to ask for.
+{
+  const at = (tracks: number, ...states: FirstRunView['sources'][number]['state'][]): FirstRunView => ({
+    step: 'done', releases: 0, tracks, canContinue: true, notes: [],
+    sources: states.map((state, i) => ({ id: `s${i}`, kind: 'folder', name: 'x', state, items: 0, problem: null })),
+  });
+  eq(broughtIn(at(1, 'working'), at(1, 'working')), false, 'nothing new while it still reads');
+  eq(broughtIn(at(1, 'working'), at(2, 'working')), true, 'more tracks');
+  eq(broughtIn(at(1, 'working'), at(1, 'done')), true, 'a source that stopped, though the totals look the same');
+  eq(broughtIn(at(1, 'done'), at(1, 'working')), false, 'a source that started');
+  eq(broughtIn(null, at(1, 'done')), false, 'the first look has nothing to compare with');
+}
 
 // Who sees it, and where they resume.
 const emptyDb = newDb();
