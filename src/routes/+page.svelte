@@ -203,6 +203,8 @@
           // 3. If drilled into a master's versions (the Discogs block), go back.
           const back = document.querySelector<HTMLButtonElement>('button.drill-back');
           if (back) { back.click(); return; }
+          // 4. Close the open detail pane (Browse, a playlist, Needs attention).
+          document.querySelector<HTMLButtonElement>('button.pl-detail-close')?.click();
         },
         undoLast: async () => {
           // The open deck's grid edits come first while it has any to undo.

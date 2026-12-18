@@ -34,7 +34,7 @@ import RecordingPill from './RecordingPill.svelte';
   import { importSummary } from '$lib/playlistImport';
   import { statusBar } from '$lib/stores/statusBar.svelte';
   import { collection } from '$lib/stores/collection.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { explorerState } from '$lib/stores/explorerState.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toast } from '$lib/stores/toast.svelte';
@@ -63,6 +63,43 @@ import RecordingPill from './RecordingPill.svelte';
   const isHub = $derived(c.isHubView);
   // A gig always has a right pane: the crate, or a crate record's tracklist.
   const isGig = $derived(isPlaylistView && !!playlists.openPlaylist?.isGig);
+  // Browse has no detail pane until something is picked (BOO-334): the list
+  // takes the whole width, and the pane opens on a release, track or artist.
+  const isBrowse = $derived(!isPlaylistView && !isAttention && !isStick && !isHub);
+  const browseDetailOpen = $derived(isBrowse && !!explorerState.id);
+
+  // Opening or closing the pane narrows or widens the list, and the grid
+  // reflows. Keep the picked row where it was on screen, so the list doesn't
+  // jump out from under the pointer.
+  let middleEl: HTMLElement | undefined = $state();
+  let lastBrowseId: string | null = null;
+  let anchor: { id: string; top: number } | null = null;
+  function rowFor(id: string): HTMLElement | null {
+    return middleEl?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`) ?? null;
+  }
+  $effect.pre(() => {
+    void browseDetailOpen;
+    untrack(() => {
+      const id = explorerState.id ?? lastBrowseId;
+      const el = id ? rowFor(id) : null;
+      anchor = id && el ? { id, top: el.getBoundingClientRect().top } : null;
+    });
+  });
+  $effect(() => {
+    void browseDetailOpen;
+    untrack(() => {
+      if (anchor) {
+        const el = rowFor(anchor.id);
+        const scroller = el?.closest<HTMLElement>('.body, .grid-body');
+        if (el && scroller) {
+          scroller.scrollTop += el.getBoundingClientRect().top - anchor.top;
+          el.scrollIntoView({ block: 'nearest' });
+        }
+        anchor = null;
+      }
+      lastBrowseId = explorerState.id;
+    });
+  });
 
   async function addToGig(trackId: string) {
     const open = playlists.openPlaylist;
@@ -173,7 +210,7 @@ import RecordingPill from './RecordingPill.svelte';
 <Player />
 
 <div class="shell">
-  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail) || isStick || isHub}>
+  <div class="explorer" class:no-detail={(isPlaylistView && !plDetail && !isGig) || (isAttention && !attnDetail) || isStick || isHub || (isBrowse && !browseDetailOpen)}>
   <Rail
     nav={explorerState.nav}
     entity={currentEntity}
@@ -210,7 +247,7 @@ import RecordingPill from './RecordingPill.svelte';
     }}
   />
 
-  <section class="middle">
+  <section class="middle" bind:this={middleEl}>
     {#if note}<FirstVisitNote {note} />{/if}
     {#if isHub}
       <LibraryHub />
@@ -387,15 +424,10 @@ import RecordingPill from './RecordingPill.svelte';
     {/if}
   {:else if isStick || isHub}
     <!-- The stick page and the library hub span the width; no detail pane. -->
-  {:else}
+  {:else if browseDetailOpen}
   <section class="right">
-    {#if !explorerState.id}
-      <EmptyState title={
-        currentEntity === 'tracks'  ? 'Select a track to see details'
-        : currentEntity === 'artists' ? 'Select an artist to see details'
-        : 'Select a release to see details'
-      } />
-    {:else if detailKind === 'release' && detailData}
+    <button class="pl-detail-close" onclick={() => explorerState.setEntity(null)}>← Close detail</button>
+    {#if detailKind === 'release' && detailData}
       <ReleasePane
         data={detailData}
         addCta={releaseDetailCta}
