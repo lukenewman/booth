@@ -16,6 +16,11 @@ class FirstRunStore {
   introSeen = $state(false);
   /** This session went through the first run, so Browse may still be filling. Anyone else has nothing to follow. */
   #here = false;
+  /** Notes closed this session. An answer to a request sent before the close still lists them, and mustn't bring them back. */
+  #dismissed = new Set<NoteKey>();
+  /** Requests in the order they were sent; an answer older than the one shown is dropped. */
+  #sent = 0;
+  #shown = 0;
 
   /** A source is being read, or iTunes is still being looked for, which the server can't know about yet. */
   get arriving(): boolean {
@@ -62,6 +67,7 @@ class FirstRunStore {
 
   async dismiss(key: NoteKey) {
     // Gone at once: a note that lingers until the server answers reads as a dead button.
+    this.#dismissed.add(key);
     if (this.view) this.view.notes = this.view.notes.filter((k) => k !== key);
     await this.#ask({ dismiss: key });
   }
@@ -81,11 +87,15 @@ class FirstRunStore {
   }
 
   async #ask(body?: { action: 'finish' } | { dismiss: NoteKey }): Promise<boolean> {
+    const n = ++this.#sent;
     try {
       const res = await fetch('/api/first-run', body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok) return false;
-      const was = this.view;
       const view: FirstRunView = await res.json();
+      if (n < this.#shown) return true; // a later answer is already showing
+      this.#shown = n;
+      const was = this.view;
+      view.notes = view.notes.filter((k) => !this.#dismissed.has(k));
       this.view = view;
       if (view.step !== 'done') this.#here = true;
       // Compared here, not in follow(): any answer can be the one that says a source landed.
