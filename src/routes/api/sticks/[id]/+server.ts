@@ -27,7 +27,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
   return json(stickPage(db, params.id));
 };
 
-/** DELETE → forget the stick. Its files stay on it. */
+/** DELETE → forget the stick: its row, playlist choices and sync history. Nothing on the stick changes. */
 export const DELETE: RequestHandler = ({ params }) => {
   deleteStick(getDb(), params.id);
   return json({ ok: true });

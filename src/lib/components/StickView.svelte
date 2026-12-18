@@ -52,6 +52,7 @@
   let editingName = $state(false);
   let nameDraft = $state('');
   let confirming = $state(false);
+  let confirmingForget = $state(false);
   let clearRekordbox = $state(false);
   let ejectNote = $state<string | null>(null);
   let ejecting = $state(false);
@@ -82,6 +83,7 @@
     const id = item;
     ejectNote = null;
     confirming = false;
+    confirmingForget = false;
     if (id.startsWith('v-')) {
       page = null;
       return;
@@ -513,7 +515,20 @@
       {/if}
     </section>
 
-    <p class="forget"><button class="button link" onclick={forget}>Forget this stick</button> <span class="muted">Nothing gets deleted.</span></p>
+    {#if confirmingForget}
+      <div class="confirm" role="alertdialog" aria-labelledby="forget-title">
+        <p id="forget-title"><strong>Forget {page.stick.name}?</strong></p>
+        <p>Booth stops keeping track of this stick: it takes it off the list, and forgets which playlists were ticked for it and when it was last synced.</p>
+        <p>Nothing on the stick changes. Its music and playlists stay on it, and the player can still read them.</p>
+        <p>If you plug it in again, Booth offers it as a new drive, and you’ll tick its playlists again.</p>
+        <div class="actions">
+          <button class="button primary" onclick={forget}>Forget this stick</button>
+          <button class="button secondary" onclick={() => (confirmingForget = false)}>Cancel</button>
+        </div>
+      </div>
+    {:else}
+      <p class="forget"><button class="button link" onclick={() => (confirmingForget = true)}>Forget this stick…</button> <span class="muted">Booth stops tracking it. Nothing on the stick is touched.</span></p>
+    {/if}
   {/if}
 </div>
 
