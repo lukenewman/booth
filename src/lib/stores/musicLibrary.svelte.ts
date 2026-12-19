@@ -11,6 +11,8 @@ export type ConnectPhase =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'problem'; problem: 'missing' | 'no_permission' | 'not_a_library' | 'unreadable' | 'another_library' | 'unreachable'; path?: string; message?: string }
+  /** Read, and only some playlists' tracks are to come in: waiting for them to be picked (BOO-324). No count after a restart. */
+  | { kind: 'scoping'; trackCount: number | null; modifiedAt: string; live: boolean }
   | { kind: 'importing'; trackCount: number }
   | { kind: 'done'; trackCount: number; modifiedAt: string; failed: boolean; live: boolean };
 
@@ -39,6 +41,8 @@ class MusicLibraryStore {
   phase = $state<ConnectPhase>({ kind: 'idle' });
   /** Kept only while Booth is open; after that, playlists come in from Settings. */
   pick = $state<PlaylistPick>({ kind: 'none' });
+  /** What a first connect brings in (BOO-324): the whole library, or only the tracks in playlists picked next. */
+  bringing = $state<'library' | 'playlists'>('library');
 
   get busy() {
     return this.phase.kind === 'checking' || this.phase.kind === 'importing';
@@ -52,6 +56,12 @@ class MusicLibraryStore {
   async connect(path: string | undefined, onDone?: (r: { failed: boolean }) => void, opts: { live?: boolean } = {}) {
     if (this.busy) return;
     this.phase = { kind: 'checking' };
+    // Saved before the library is, so no sync in between brings in the whole of it (BOO-324).
+    const scoped = !opts.live && this.bringing === 'playlists';
+    if (!opts.live && !(await this.saveScope(scoped ? { kind: 'playlists', ids: [] } : { kind: 'library' }))) {
+      this.phase = { kind: 'problem', problem: 'unreachable' };
+      return;
+    }
     let data: any;
     try {
       const res = await fetch('/api/setup/music', {
@@ -71,9 +81,20 @@ class MusicLibraryStore {
 
     this.connected = true;
     this.live = !!data.live;
+    this.#onDone = onDone;
     // Switching an already connected library to live reading (`live`) isn't a first connect.
     if (!opts.live) this.pick = { kind: 'choosing' };
-    this.phase = { kind: 'importing', trackCount: data.trackCount };
+    if (scoped) {
+      this.phase = { kind: 'scoping', trackCount: data.trackCount, modifiedAt: data.modifiedAt, live: !!data.live };
+      return;
+    }
+    await this.#firstSync(data.trackCount, data.modifiedAt, !!data.live);
+  }
+
+  #onDone: ((r: { failed: boolean }) => void) | undefined;
+
+  async #firstSync(trackCount: number, modifiedAt: string, live: boolean) {
+    this.phase = { kind: 'importing', trackCount };
     let failed = false;
     try {
       const res = await fetch('/api/sources/local/sync?fresh', { method: 'POST' });
@@ -81,9 +102,39 @@ class MusicLibraryStore {
     } catch {
       failed = true;
     }
-    this.phase = { kind: 'done', trackCount: data.trackCount, modifiedAt: data.modifiedAt, failed, live: !!data.live };
+    this.phase = { kind: 'done', trackCount, modifiedAt, failed, live };
     void this.bringPlaylists();
+    const onDone = this.#onDone;
+    this.#onDone = undefined;
     onDone?.({ failed });
+  }
+
+  /** Saves what comes in from iTunes. The answer, or null when Booth didn't take it. */
+  async saveScope(scope: { kind: 'library' } | { kind: 'playlists'; ids: string[] }): Promise<{ trackCount?: number } | null> {
+    try {
+      const res = await fetch('/api/setup/music/scope', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(scope) });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Only these playlists' tracks come in, and the playlists themselves; then the first import runs.
+   * None picked brings the whole library instead.
+   */
+  async pickScope(ids: string[], folders: string[] = [], onDone = this.#onDone) {
+    const phase = this.phase;
+    if (phase.kind !== 'scoping') return;
+    const saved = await this.saveScope(ids.length ? { kind: 'playlists', ids: [...folders, ...ids] } : { kind: 'library' });
+    if (!saved) {
+      this.phase = { kind: 'problem', problem: 'unreachable' };
+      return;
+    }
+    this.#onDone = onDone;
+    this.bringing = ids.length ? 'playlists' : 'library';
+    this.pick = ids.length ? { kind: 'waiting', ids } : { kind: 'choosing' };
+    await this.#firstSync(saved.trackCount ?? phase.trackCount ?? 0, phase.modifiedAt, phase.live);
   }
 
   /** The playlists picked while connecting; none means not now. */
@@ -135,6 +186,11 @@ class MusicLibraryStore {
       this.canChooseFile = !!data.canChooseFile;
       this.live = !!data.live;
       this.liveAvailable = !!data.liveAvailable;
+      // Booth was closed before any playlists were picked: ask again, since nothing comes in until then.
+      if (data.unpicked && this.phase.kind === 'idle') {
+        this.pick = { kind: 'choosing' };
+        this.phase = { kind: 'scoping', trackCount: null, modifiedAt: new Date().toISOString(), live: this.live };
+      }
     } catch {
       // silent: the nudge just won't show
     }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFile as parseAudioFile } from 'music-metadata';
 import { listAudioFiles, runInboxIngest } from './ingest';
@@ -28,6 +28,8 @@ import {
 } from './date_overlay';
 import { parseITunesLibrary, type ITunesTrack } from './parse';
 import { leaveOutTrashed } from './trash_entries';
+import { readScope, scopeKeys, tracksInScope } from './itunes_scope';
+import { readMusicPlaylists } from './musicPlaylists';
 import type { SourceRelease, SyncInput, SyncResult } from '../types';
 import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
 
@@ -109,8 +111,15 @@ function catalogHasEntries(db: Database, catalog: string): boolean {
 /** Music.app's library as a catalog, plus what was read to build it. */
 async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input: SyncInput }> {
   const lib = parseITunesLibrary(xmlPath);
+  // Only some playlists' tracks, when that's what was chosen (BOO-324); what's in Booth already stays.
+  const scope = readScope();
+  const scoped = scope.kind === 'library' ? lib.tracks : (() => {
+    const inPlaylists = scopeKeys(readMusicPlaylists(readFileSync(xmlPath, 'utf8')), scope.ids);
+    const alreadyIn = new Set((getDb().prepare(`SELECT catalog_id FROM catalog_entry WHERE catalog = 'music'`).all() as { catalog_id: string }[]).map((r) => r.catalog_id));
+    return tracksInScope(lib.tracks, inPlaylists, alreadyIn);
+  })();
   // A song also listed outside the Trash is that one, not the trashed file (BOO-264).
-  const { tracks: listed, leftOut } = leaveOutTrashed(getDb(), 'music', lib.tracks);
+  const { tracks: listed, leftOut } = leaveOutTrashed(getDb(), 'music', scoped);
   // Multi-artist compilations with no album artist group as one record
   // (see compilation.ts), not one per track artist.
   const libTracks = withCompilationArtist(listed);

@@ -102,6 +102,12 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
         if (o.itunes === 'blocked') return json({ problem: 'no_permission', path: '~/Music/Music/Library.xml' }, 400);
         connect('itunes', 'itunes', 'iTunes');
         return json({ path: '~/.booth/music-library.xml', trackCount: o.itunes === 'empty' ? 0 : BRINGS.itunes.items, modifiedAt: new Date(now()).toISOString(), live: true });
+      case 'GET /api/setup/music/scope':
+        return json({ kind: 'library' });
+      case 'PUT /api/setup/music/scope': {
+        const picked = PLAYLISTS.filter((p) => (body.ids as string[] | undefined)?.includes(p.sourceId));
+        return json({ kind: body.kind, ids: body.ids ?? [], trackCount: picked.length ? picked.reduce((n, p) => n + p.count, 0) : undefined });
+      }
       case 'POST /api/setup/music/choose':
         return json({ path: '~/Music/Music/Library.xml' });
 

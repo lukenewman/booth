@@ -9,6 +9,7 @@
   import DiscogsConnect from '../DiscogsConnect.svelte';
   import MusicLibraryConnect from '../MusicLibraryConnect.svelte';
   import MusicLiveSwitch from './MusicLiveSwitch.svelte';
+  import MusicScopeSetting from './MusicScopeSetting.svelte';
   import PlaylistImportPanel from '../PlaylistImportPanel.svelte';
   import RekordboxPanel from '../RekordboxPanel.svelte';
   import BandcampPanel from '../BandcampPanel.svelte';
@@ -68,6 +69,7 @@
       {:else if key === 'apple-music'}
         {#if hub.appleMusicConnect}<MusicLibraryConnect onConnected={bump} />
         {:else if hub.summary?.sources.appleMusic && musicLibrary.liveAvailable && (!musicLibrary.live || switchingToLive)}<MusicLiveSwitch onStart={() => (switchingToLive = true)} onSwitched={bump} />{/if}
+        {#if !musicLibrary.busy && !connectAsks && !hub.appleMusicConnect && hub.summary?.sources.appleMusic}<MusicScopeSetting onChanged={bump} />{/if}
         {#if !musicLibrary.busy && !connectAsks}<PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} />{/if}
       {:else if key === 'rekordbox'}
         <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />

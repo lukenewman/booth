@@ -17,18 +17,21 @@ import {
   readLiveLibrary,
 } from '$lib/server/sources/local/music_live';
 import { getDb } from '$lib/server/db';
+import { readScope } from '$lib/server/sources/local/itunes_scope';
 
 /**
- * GET → { status: 'connected', path, live, liveAvailable } | { status:
+ * GET → { status: 'connected', path, live, liveAvailable, unpicked } | { status:
  * 'not_connected', nudgeDismissed, canChooseFile, liveAvailable }. `live`:
  * Booth reads the Music app's library itself (BOO-259) rather than an export.
+ * `unpicked`: only some playlists' tracks are to come in, and none were picked yet (BOO-324).
  * Never reads the library: doing so can raise a macOS prompt, which must
  * follow a click, not a page load.
  */
 export const GET: RequestHandler = () => {
   const liveAvailable = !!musicHelperPath();
   if (env.ITUNES_XML_PATH) {
-    return json({ status: 'connected', path: tildePath(env.ITUNES_XML_PATH), live: isLiveSnapshot(env.ITUNES_XML_PATH), liveAvailable });
+    const scope = readScope();
+    return json({ unpicked: scope.kind === 'playlists' && !scope.ids.length, status: 'connected', path: tildePath(env.ITUNES_XML_PATH), live: isLiveSnapshot(env.ITUNES_XML_PATH), liveAvailable });
   }
   return json({
     status: 'not_connected',

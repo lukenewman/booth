@@ -6,7 +6,8 @@
    * The rekordbox panel shows only when rekordbox is connected.
    * `offer` opens the picker by itself, as the last step of connecting (BOO-221).
    * With `onPick` it only asks: connecting iTunes brings the playlists over
-   * itself, once the tracks are in (BOO-333).
+   * itself, once the tracks are in (BOO-333). `scope` asks which playlists'
+   * tracks come in at all, nothing ticked to start with (BOO-324).
    */
   import { onMount } from 'svelte';
   import { importSummary, type ImportSummary } from '$lib/playlistImport';
@@ -19,6 +20,9 @@
     available,
     offer = false,
     onPick,
+    scope = false,
+    initial,
+    onCancel,
   }: {
     source?: 'music' | 'rekordbox';
     app?: string;
@@ -26,8 +30,14 @@
     available?: boolean;
     /** Just connected: open the picker straight away, worded as the last step. */
     offer?: boolean;
-    /** Given the picked playlists instead of importing them; none when there are none, or on Not now. */
-    onPick?: (ids: string[]) => void;
+    /** Given the picked playlists instead of importing them; none when there are none, or on Not now. With `scope`, also the folders ticked whole. */
+    onPick?: (ids: string[], folders: string[]) => void;
+    /** Choosing which playlists' tracks come in, not which playlists to import. */
+    scope?: boolean;
+    /** Playlists ticked to start with, in place of the usual ones. */
+    initial?: string[];
+    /** Changing the scope in Settings: leaves it as it was, where connecting offers the whole library. */
+    onCancel?: () => void;
   } = $props();
   const api = $derived(`/api/playlists/import/${source}`);
   let probed = $state<boolean | null>(null);
@@ -42,13 +52,16 @@
   $effect(() => {
     if (offer && !offered) { offered = true; offering = true; void open(); }
   });
-  function close() { items = null; offering = false; onPick?.([]); }
+  function close() { items = null; offering = false; if (onCancel) onCancel(); else onPick?.([], []); }
 
   interface Item { sourceId: string; name: string; parentId: string | null; kind: 'folder' | 'plain' | 'smart'; count: number; importedAt: string | null; stillInBooth: boolean }
 
   let items = $state<Item[] | null>(null);
   let picked = $state<Record<string, boolean>>({});
   let busy = $state(false);
+  /** Only some playlists' tracks come in from iTunes, so importing another brings its tracks too. */
+  let scoped = $state(false);
+  const leave = $derived(onCancel ? 'cancel' : scope ? 'Bring the whole library instead' : null);
   let problem = $state<string | null>(null);
   let summary = $state<ImportSummary | null>(null);
 
@@ -58,9 +71,10 @@
       const res = await fetch(api);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { problem = body.message ?? `Booth couldn’t read your ${app} playlists.`; return; }
-      if (onPick && !body.items.length) { onPick([]); return; }
+      if (onPick && !scope && !body.items.length) { onPick([], []); return; }
       items = body.items as Item[];
-      picked = Object.fromEntries(items.filter((i) => i.kind === 'plain' && !i.importedAt).map((i) => [i.sourceId, true]));
+      scoped = !!body.scoped;
+      picked = initial ? Object.fromEntries(initial.flatMap((id) => [id, ...playlistsUnder(id).map((p) => p.sourceId)]).map((id) => [id, true])) : scope ? {} : Object.fromEntries(items.filter((i) => i.kind === 'plain' && !i.importedAt).map((i) => [i.sourceId, true]));
     } catch {
       problem = 'Booth didn’t answer. Try again.';
     } finally { busy = false; }
@@ -78,11 +92,14 @@
   function tickAll(on: boolean) {
     picked = on ? Object.fromEntries((items ?? []).filter((i) => i.kind !== 'folder').map((i) => [i.sourceId, true])) : {};
   }
-  const chosen = $derived(Object.entries(picked).filter(([, on]) => on).map(([id]) => id));
+  const playlistIds = $derived(new Set((items ?? []).filter((i) => i.kind !== 'folder').map((i) => i.sourceId)));
+  const chosen = $derived(Object.entries(picked).filter(([id, on]) => on && playlistIds.has(id)).map(([id]) => id));
+  /** Folders ticked whole: a playlist added to one later comes in too. */
+  const chosenFolders = $derived((items ?? []).filter((i) => i.kind === 'folder' && folderTicked(i.sourceId)).map((i) => i.sourceId));
   const day = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
   async function runImport() {
-    if (onPick) { onPick(chosen); return; }
+    if (onPick) { onPick(chosen, scope ? chosenFolders : []); return; }
     busy = true; problem = null;
     try {
       const res = await fetch(api, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pick: chosen }) });
@@ -118,11 +135,16 @@
   <div class="line"><span class="label">playlists from {app}</span></div>
   {#if items && !items.length}
     <p class="muted">{app} has no playlists to bring over.</p>
-    <div class="actions"><button class="link" onclick={close}>ok</button></div>
+    <div class="actions"><button class="link" onclick={close}>{leave ?? 'ok'}</button></div>
   {:else if items}
-    {#if offering}<p><strong>Bring your playlists too?</strong></p>{/if}
-    <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more later in Settings.{/if}</p>
-    {#if source === 'music'}<p class="muted">Your tracks are already coming in. This only adds the playlists.</p>{/if}
+    {#if scope}
+      <p><strong>Which playlists?</strong></p>
+      <p class="muted">Booth brings in the tracks in the playlists you tick{onCancel ? '' : ', and the playlists themselves'}. Songs you add to them in {app} later come in too. {app} isn’t changed.</p>
+    {:else}
+      {#if offering}<p><strong>Bring your playlists too?</strong></p>{/if}
+      <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more later in Settings.{/if}</p>
+      {#if source === 'music'}<p class="muted">{scoped ? 'Any of their tracks that aren’t in Booth yet come in too.' : 'Your tracks are already coming in. This only adds the playlists.'}</p>{/if}
+    {/if}
     <div class="actions">
       <button class="link" disabled={busy} onclick={() => tickAll(true)}>Select all</button>
       <button class="link" disabled={busy} onclick={() => tickAll(false)}>Deselect all</button>
@@ -131,8 +153,8 @@
       {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
     </div>
     <div class="actions">
-      <button disabled={busy || !chosen.length} onclick={runImport}>{busy ? 'Importing…' : `Import ${chosen.length} playlist${chosen.length === 1 ? '' : 's'}`}</button>
-      <button class="link" disabled={busy} onclick={close}>{offering ? 'Not now' : 'cancel'}</button>
+      <button disabled={busy || !chosen.length} onclick={runImport}>{busy ? 'Importing…' : `${scope ? 'Bring in' : 'Import'} ${chosen.length} playlist${chosen.length === 1 ? '' : 's'}`}</button>
+      <button class="link" disabled={busy} onclick={close}>{leave ?? (offering ? 'Not now' : 'cancel')}</button>
     </div>
   {:else if offering && busy}
     <p class="muted">Reading your {app} playlists…</p>
@@ -141,7 +163,7 @@
     {#if onPick}
       <div class="actions">
         <button onclick={open}>Try again</button>
-        <button class="link" onclick={close}>Not now</button>
+        <button class="link" onclick={close}>{leave ?? 'Not now'}</button>
       </div>
     {:else}<button class="link" disabled={busy} onclick={open}>{busy ? `Reading your ${app} library…` : 'Import playlists…'}</button>{/if}
   {/if}

@@ -21,6 +21,7 @@
   function what(kind: SourceChoice, usual: string): string {
     if (connected.includes(kind)) return 'Connected';
     if (kind === 'itunes' && musicLibrary.busy) return 'Reading your library…';
+    if (kind === 'itunes' && musicLibrary.phase.kind === 'scoping') return 'Pick its playlists to go on.';
     if (kind === 'itunes' && musicLibrary.phase.kind === 'problem') return 'Couldn’t be read. Open to see why.';
     return usual;
   }

@@ -22,6 +22,7 @@
   const connected = $derived(view.sources.map((s) => s.kind).filter((k) => k !== 'folder'));
 
   function says(s: ArrivingSource): string {
+    if (s.kind === 'itunes' && phase.kind === 'scoping') return 'Read. Waiting for you to pick which playlists come in.';
     switch (s.state) {
       case 'working':
         if (s.kind === 'itunes') return phase.kind === 'importing' ? `Found ${count(phase.trackCount, 'track')}. Importing…` : 'Reading your iTunes library…';
@@ -62,6 +63,8 @@
   const title = $derived(firstRun.arriving ? 'Your music is importing' : view.tracks || view.releases ? 'Your music is in' : 'Nothing imported yet');
 
   let heading: HTMLElement;
+  // After a restart, finds out whether iTunes still waits for its playlists to be picked (BOO-324).
+  onMount(() => { if (phase.kind === 'idle' && view.sources.some((s) => s.kind === 'itunes')) void musicLibrary.load(); });
   onMount(() => heading.focus({ preventScroll: true })); // the step that was open is gone, and focus with it
 </script>
 

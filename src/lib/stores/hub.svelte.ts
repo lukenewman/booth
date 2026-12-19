@@ -118,11 +118,12 @@ class HubStore {
   open(key: HubSourceKey, tab: 'settings' | 'history' = 'settings') {
     this.modal = { key, tab };
     if (key === 'apple-music') {
-      void musicLibrary.load(); // tells the connect step whether a native file picker is there
+      const loaded = musicLibrary.load(); // tells the connect step whether a native file picker is there
       this.appleMusicConnect = false;
-      void (this.summary ? Promise.resolve() : this.load()).then(() => {
-        // A connect still importing keeps its progress showing, though tracks are already arriving (BOO-246).
-        if (this.modal?.key === 'apple-music') this.appleMusicConnect = musicLibrary.busy || (!!this.summary && !this.summary.sources.appleMusic);
+      void Promise.all([loaded, this.summary ? null : this.load()]).then(() => {
+        // A connect still importing keeps its progress showing, though tracks are already arriving (BOO-246);
+        // one waiting for its playlists to be picked asks for them (BOO-324).
+        if (this.modal?.key === 'apple-music') this.appleMusicConnect = musicLibrary.busy || musicLibrary.phase.kind === 'scoping' || (!!this.summary && !this.summary.sources.appleMusic);
       });
     } else if (!this.summary) {
       // Opened from outside the hub (Add → Discogs), the modal still needs to know what's connected.

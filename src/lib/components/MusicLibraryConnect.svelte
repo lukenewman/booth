@@ -93,7 +93,7 @@
       {:else}
         <p class="good">Imported {fmt.format(phase.trackCount)} tracks from iTunes.</p>
         {#if phase.live}
-          <p class="note">Booth reads your library straight from the Music app, so tracks you add there show up here on their own.</p>
+          <p class="note">Booth reads your library straight from the Music app, so {musicLibrary.bringing === 'playlists' ? 'songs you add to those playlists' : 'tracks you add there'} show up here on their own.</p>
         {/if}
       {/if}
       {#if !phase.live && isStale(phase.modifiedAt)}
@@ -104,6 +104,9 @@
       {/if}
     </div>
     {@render chosen()}
+  {:else if phase.kind === 'scoping'}
+    <p class="good" role="status">{phase.trackCount === null ? 'Booth has read your iTunes library.' : `Found ${fmt.format(phase.trackCount)} tracks in your library.`}</p>
+    <div class="playlists"><PlaylistImportPanel offer scope onPick={(ids, folders) => void musicLibrary.pickScope(ids, folders, onConnected)} /></div>
   {:else if phase.kind === 'importing'}
     <p role="status">Found {fmt.format(phase.trackCount)} tracks. Importing…</p>
     {@render chosen()}
@@ -147,7 +150,12 @@
         {/if}
       </div>
     {:else}
-      <p>Every track in your library comes in. Playlists are extra: you can pick those next.</p>
+      <fieldset class="bringing">
+        <legend>What should come in?</legend>
+        <label><input type="radio" name="bringing" value="library" bind:group={musicLibrary.bringing} /> <span><em>Your whole library.</em> Every track comes in, and you can pick playlists to bring along.</span></label>
+        <label><input type="radio" name="bringing" value="playlists" bind:group={musicLibrary.bringing} /> <span><em>Only the tracks in some playlists.</em> You pick them once Booth has read your library.</span></label>
+        <p class="note">You can change this later in Settings. Tracks already in Booth stay either way.</p>
+      </fieldset>
       <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</p>
     {/if}
 
@@ -190,6 +198,11 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 
+  .bringing { border: 0; padding: 0; margin: 0 0 14px; }
+  .bringing legend { padding: 0; margin-bottom: 8px; color: var(--text); font-weight: 500; }
+  .bringing label { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; line-height: 1.5; color: var(--text-muted); cursor: pointer; }
+  .bringing input { flex: none; width: auto; height: auto; padding: 0; margin: 4px 0 0; accent-color: var(--accent); }
+  .bringing .note { margin: 4px 0 0; }
   .playlists { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
   .playlists :global(.import) { margin: 0; padding: 0; border: 0; }
   /* Bringing them is what this step is asking; elsewhere the panel is one thing among several. */
