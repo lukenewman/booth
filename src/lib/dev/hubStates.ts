@@ -177,9 +177,9 @@ export const HUB_STATES: HubState[] = [
     analysis: analysis({ library: 900 }),
   },
   {
-    id: 'discogs-key-refused',
-    title: 'Discogs stopped accepting the key',
-    shows: 'The Discogs row asks to reconnect.',
+    id: 'discogs-login-refused',
+    title: 'Discogs stopped accepting the login',
+    shows: 'The Discogs row asks to log in again.',
     summary: {
       sources: sources({ appleMusic: true, discogs: { connected: true, lastSyncedAt: daysAgo(40) }, localLastSyncedAt: today }),
       attention: [],

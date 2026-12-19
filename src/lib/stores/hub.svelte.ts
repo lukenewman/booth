@@ -1,6 +1,6 @@
 /**
  * The library hub's state: the summary from /api/library/hub, whether Discogs
- * still accepts Booth's key, which sync is running, and which source modal is open.
+ * still accepts Booth's login, which sync is running, and which source modal is open.
  */
 import type { HubSummary } from '$lib/hub';
 import { backup } from './backup.svelte';
@@ -25,6 +25,8 @@ function readWhyClosed(): Record<string, boolean> {
 class HubStore {
   summary = $state<HubSummary | null>(null);
   discogsProblem = $state<'invalid_token' | null>(null);
+  /** Who Booth is logged in to Discogs as, once Discogs has said. */
+  discogsUsername = $state<string | null>(null);
   /** The local sync reads Apple Music, rekordbox, folders and Bandcamp, so one state covers all their rows. */
   syncing = $state<'local' | 'discogs' | null>(null);
   modal = $state<{ key: HubSourceKey; tab: 'settings' | 'history' } | null>(null);
@@ -54,12 +56,26 @@ class HubStore {
     } catch { /* keep the last summary */ }
   }
 
-  /** What the old setup gate asked: only a key Discogs refuses is worth a row; offline says nothing. */
+  /** What the old setup gate asked: only a login Discogs refuses is worth a row; offline says nothing. */
   async checkDiscogs() {
     try {
       const data = await fetch('/api/setup/discogs').then((r) => r.json());
       this.discogsProblem = data.status === 'invalid_token' ? 'invalid_token' : null;
+      if (data.status !== 'unreachable') this.discogsUsername = data.username ?? null;
     } catch { /* offline: nothing to say */ }
+  }
+
+  /** Forget the Discogs login. Records already in Booth stay. */
+  async disconnectDiscogs() {
+    const ok = await fetch('/api/setup/discogs', { method: 'DELETE' }).then((r) => r.ok, () => false);
+    if (!ok) {
+      toast.show('Couldn’t disconnect Discogs. Try again.', { kind: 'error' });
+      return;
+    }
+    this.discogsProblem = null;
+    this.discogsUsername = null;
+    await this.load();
+    this.sourcesChanged();
   }
 
   async sync(which: 'local' | 'discogs') {

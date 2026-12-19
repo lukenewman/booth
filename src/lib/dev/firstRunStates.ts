@@ -2,6 +2,7 @@
 // Each is the made-up server's answers plus the presses that get the real screens there.
 import type { ArrivingSource, FirstRunView, NoteKey, SourceChoice } from '$lib/firstRun';
 import { canContinue, NOTE_KEYS } from '$lib/firstRun';
+import type { LoginProblem } from '$lib/server/sources/discogs/login';
 import type { ConnectPhase, PlaylistPick } from '$lib/stores/musicLibrary.svelte';
 
 /** The frames' page title, so a build can be checked for any of this (verify-cloud-feature). */
@@ -31,8 +32,6 @@ export interface FirstRunState {
   answers?: Record<string, Answer | 'never'>;
   /** Buttons to press in order, by how their wording starts, once the screen is up. */
   press?: string[];
-  /** Typed into the token field, then submitted. */
-  token?: string;
 }
 
 const question: FirstRunView = { step: 'question', releases: 0, tracks: 0, sources: [], canContinue: false, notes: [...NOTE_KEYS] };
@@ -41,10 +40,11 @@ const problem = (id: string, title: string, shows: string, body: { problem: stri
   id: `itunes-${id}`, title: `iTunes: ${title}`, shows, view: question, screen: 'itunes', press: ['Find my iTunes library'],
   answers: { 'POST /api/setup/music': body ? { status: 400, body } : { status: 500, body: {} } },
 });
-const discogsError = (id: string, title: string, shows: string, status: number, error: string): FirstRunState => ({
-  id: `discogs-${id}`, title: `Discogs: ${title}`, shows, view: question, screen: 'discogs', token: 'made-up-token',
-  answers: { 'POST /api/setup/discogs': { status, body: { error } } },
+const discogsProblem = (state: LoginProblem, title: string, shows: string): FirstRunState => ({
+  id: `discogs-${state}`, title: `Discogs: ${title}`, shows, view: question, screen: 'discogs', press: ['Log in with Discogs'],
+  answers: { 'POST /api/setup/discogs/login': { body: { state } } },
 });
+const discogsWaiting: Answer = { body: { state: 'waiting', authorizeUrl: 'https://www.discogs.com/' } };
 
 const from = (kind: SourceChoice, state: ArrivingSource['state'], items = 0, over: Partial<ArrivingSource> = {}): ArrivingSource => ({
   id: kind, kind, name: { itunes: 'iTunes', folder: '~/Music/Downloads', discogs: 'Discogs' }[kind], state, items, problem: null, ...over,
@@ -91,11 +91,15 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'folder-too-broad', title: 'Folder: too broad', shows: 'They picked their home folder or the whole disk.', view: question, screen: 'folder', press: ['Add folder'],
     answers: { 'POST /api/folders': { status: 400, body: { error: 'That’s too broad. Pick the folder your music is in.' } } } },
 
-  { id: 'discogs-before', title: 'Discogs: before connecting', shows: 'What Discogs is for in Booth, then the three steps.', view: question, screen: 'discogs' },
-  { id: 'discogs-checking', title: 'Discogs: checking the token', shows: 'Just after pasting.', view: question, screen: 'discogs', token: 'made-up-token', answers: { 'POST /api/setup/discogs': 'never' } },
-  discogsError('malformed', 'not a token', 'Something else was on the clipboard.', 400, 'malformed'),
-  discogsError('rejected', 'token refused', 'Discogs doesn’t know this token.', 400, 'rejected'),
-  discogsError('unreachable', 'offline', 'Discogs can’t be reached.', 502, 'unreachable'),
+  { id: 'discogs-before', title: 'Discogs: before connecting', shows: 'What Discogs is for in Booth, and the one button.', view: question, screen: 'discogs' },
+  { id: 'discogs-waiting', title: 'Discogs: waiting', shows: 'While they approve Booth in their browser.', view: question, screen: 'discogs', answers: { 'GET /api/setup/discogs/login': discogsWaiting } },
+  discogsProblem('refused', 'refused', 'They pressed the wrong button on Discogs, or changed their mind.'),
+  discogsProblem('expired', 'took too long', 'The approval page was left for 15 minutes.'),
+  discogsProblem('unreachable', 'offline', 'Discogs can’t be reached.'),
+  discogsProblem('failed', 'failed', 'Discogs answered, but not with a login.'),
+  // The first run's own answer never comes, or the step would close at once.
+  { id: 'discogs-connected', title: 'Discogs: connected', shows: 'A moment, before the step closes by itself.', view: question, screen: 'discogs', press: ['Log in with Discogs'],
+    answers: { 'POST /api/setup/discogs/login': discogsWaiting, 'GET /api/setup/discogs/login': { body: { state: 'connected', username: 'example_dj' } }, 'GET /api/first-run': 'never' } },
 
   { id: 'restore', title: 'Restore from Booth Cloud', shows: 'Where the link leads. The rest of restoring is the same as in Settings.', view: question, screen: 'restore' },
 

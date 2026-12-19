@@ -12,7 +12,7 @@
   onMount(() => {
     sticks.start();
     void hub.load();
-    void hub.checkDiscogs(); // a key Discogs refuses shows on Settings and in Browse, wherever the app opens
+    void hub.checkDiscogs(); // a login Discogs refuses shows on Settings and in Browse, wherever the app opens
     void backup.load();
   });
 

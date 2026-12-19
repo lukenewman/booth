@@ -204,7 +204,7 @@ import RecordingPill from './RecordingPill.svelte';
 </script>
 
 {#snippet discogsBlock()}
-  <DiscogsBlock {c} connected={discogsConnected} needsReconnect={hub.discogsProblem !== null} onConnect={() => { explorerState.setNav({ section: 'hub', item: 'library' }); hub.open('discogs'); }} />
+  <DiscogsBlock {c} connected={discogsConnected} needsLogin={hub.discogsProblem !== null} onConnect={() => { explorerState.setNav({ section: 'hub', item: 'library' }); hub.open('discogs'); }} />
 {/snippet}
 
 <Player />

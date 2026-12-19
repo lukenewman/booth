@@ -21,8 +21,8 @@
   <button class="hub-btn" onclick={() => hub.open(key)}>{label}</button>
 {/snippet}
 
-{#snippet reconnect()}
-  <button class="hub-btn primary" onclick={() => hub.open('discogs')}>Reconnect</button>
+{#snippet logInAgain()}
+  <button class="hub-btn primary" onclick={() => hub.open('discogs')}>Log in</button>
 {/snippet}
 
 <HubCard tone="sources" title="Sources" why="Your library comes from multiple places. Connect them here to bring them into Booth.">
@@ -64,8 +64,8 @@
       {/if}
 
       {#if hub.discogsProblem}
-        <HubRow mark="needs" text="Discogs" small="needs reconnecting">
-          {#snippet action()}{@render reconnect()}{/snippet}
+        <HubRow mark="needs" text="Discogs" small="log in again">
+          {#snippet action()}{@render logInAgain()}{/snippet}
         </HubRow>
       {:else if s.discogs.connected}
         <HubRow mark="done" text="Discogs">

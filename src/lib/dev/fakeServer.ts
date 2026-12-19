@@ -2,6 +2,7 @@
 // what the first run's screens ask, with each source behaving as chosen, and nothing it's asked
 // reaches the real one. What a source is doing comes from the same rules the real server uses.
 import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
+import type { LoginStatus } from '$lib/server/sources/discogs/login';
 import { createFakeLibrary } from './fakeLibrary';
 
 export type Behaviour = 'works' | 'slow' | 'empty' | 'blocked' | 'fails';
@@ -45,6 +46,17 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
   const sources: Source[] = [];
   const seen = new Set<NoteKey>();
   let finished = false;
+
+  /** The made-up Discogs login: approved by itself 2 s after it's asked for. */
+  let login: { since: number; connected: boolean } | null = null;
+  function loginStatus(): LoginStatus {
+    if (!login) return { state: 'idle' };
+    if (!login.connected && now() - login.since >= 2000) {
+      login.connected = true;
+      connect('discogs', 'discogs', 'Discogs');
+    }
+    return login.connected ? { state: 'connected', username: 'example_dj' } : { state: 'waiting', authorizeUrl: 'https://www.discogs.com/' };
+  }
 
   const landed = (s: Source) => now() - s.syncedFrom >= seconds(o[s.kind]) * 1000;
   const bringsAnything = (s: Source) => landed(s) && (o[s.kind] === 'works' || o[s.kind] === 'slow');
@@ -136,10 +148,20 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
 
       case 'GET /api/setup/discogs':
         return json(sources.some((s) => s.kind === 'discogs') ? { status: 'ok', username: 'example_dj' } : { status: 'no_token' });
-      case 'POST /api/setup/discogs':
-        if (o.discogs === 'blocked') return json({ error: 'unreachable' }, 502);
-        connect('discogs', 'discogs', 'Discogs');
-        return json({ username: 'example_dj' });
+      case 'DELETE /api/setup/discogs': {
+        login = null;
+        const at = sources.findIndex((s) => s.kind === 'discogs');
+        if (at >= 0) sources.splice(at, 1);
+        return json({ ok: true });
+      }
+      case 'POST /api/setup/discogs/login':
+        login = o.discogs === 'blocked' ? null : { since: now(), connected: false };
+        return json(login ? loginStatus() : { state: 'unreachable' });
+      case 'GET /api/setup/discogs/login':
+        return json(loginStatus());
+      case 'DELETE /api/setup/discogs/login':
+        login = null;
+        return json({ ok: true });
 
       case 'POST /api/sources/local/sync':
         return sync(['itunes', 'folder']);

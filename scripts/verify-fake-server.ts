@@ -23,14 +23,23 @@ function fake(o: Partial<FakeOptions>) {
   let time = 1_000_000;
   const f = createFakeServer({ itunes: 'works', folder: 'works', discogs: 'works', now: () => time, ...o });
   const post = (path: string, body: unknown = {}) => f(path, { method: 'POST', body: JSON.stringify(body) });
+  const wait = (seconds: number) => { time += seconds * 1000; };
+  const login = async (method = 'GET') => (await (await f('/api/setup/discogs/login', { method })).json()) as { state: string; username?: string };
   return {
     f,
     post,
-    wait: (seconds: number) => { time += seconds * 1000; },
+    wait,
+    login,
     view: async () => (await (await f('/api/first-run')).json()) as FirstRunView,
     itunes: async () => { const r = await post('/api/setup/music'); if (r.ok) void post('/api/sources/local/sync'); return r; },
     folder: () => post('/api/folders', { path: '~/Music/Downloads' }),
-    discogs: async () => { const r = await post('/api/setup/discogs', { token: 'x' }); if (r.ok) void post('/api/sources/discogs/sync'); return r; },
+    discogs: async () => {
+      let s = await login('POST');
+      for (let i = 0; s.state === 'waiting' && i < 10; i++) { wait(1); s = await login(); }
+      const ok = s.state === 'connected';
+      if (ok) void post('/api/sources/discogs/sync');
+      return { ok };
+    },
   };
 }
 const connects = ['itunes', 'folder', 'discogs'] as const;
@@ -67,6 +76,27 @@ for (const kind of connects) {
   const s = fake({ [kind]: 'blocked' as Behaviour });
   const r = await s[kind]();
   eq([r.ok, looks(await s.view())], [false, ['question', [], false]], `${kind} blocked: stays at the question`);
+}
+{
+  const s = fake({});
+  eq((await s.login()).state, 'idle', 'no Discogs login to begin with');
+  eq((await s.login('POST')).state, 'waiting', 'logging in waits for the approval');
+  s.wait(1);
+  eq([(await s.login()).state, looks(await s.view())], ['waiting', ['question', [], false]], 'still waiting after a second, with nothing connected');
+  s.wait(1);
+  const done = await s.login();
+  eq([done.state, done.username, (await s.login()).state], ['connected', 'example_dj', 'connected'], 'approved by itself after 2 s');
+  eq((await s.view()).sources.length, 1, 'and is one source');
+  await s.f('/api/setup/discogs', { method: 'DELETE' });
+  eq([(await s.login()).state, (await s.view()).sources.length], ['idle', 0], 'Disconnect takes it away');
+  await s.login('POST');
+  await s.login('DELETE');
+  s.wait(5);
+  eq([(await s.login()).state, (await s.view()).sources.length], ['idle', 0], 'a cancelled login never connects');
+}
+{
+  const s = fake({ discogs: 'blocked' });
+  eq((await s.login('POST')).state, 'unreachable', 'blocked Discogs says so at once');
 }
 {
   const s = fake({ itunes: 'fails' });

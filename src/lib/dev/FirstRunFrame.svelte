@@ -46,12 +46,6 @@
       const button = await until(`“${label}”`, () => [...root.querySelectorAll('button')].find((b) => !b.disabled && b.textContent?.trim().startsWith(label)));
       button.click();
     }
-    if (state.token) {
-      const input = await until('the token field', () => root.querySelector<HTMLInputElement>('#discogs-token'));
-      input.value = state.token;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      (await until('Connect', () => root.querySelector<HTMLButtonElement>('form button[type="submit"]:not(:disabled)'))).click();
-    }
   }
 </script>
 

@@ -33,11 +33,17 @@
 
   // A panel that changes what the sync reads asks for the run list again.
   let reloadKey = $state(0);
-  let replacingKey = $state(false);
   const bump = () => { reloadKey++; void hub.load(); hub.sourcesChanged(); };
 
+  let disconnecting = $state(false);
+  async function disconnect() {
+    disconnecting = true;
+    await hub.disconnectDiscogs();
+    disconnecting = false;
+  }
+
   const key = $derived(hub.modal?.key ?? null);
-  const discogsNeedsKey = $derived(!hub.summary?.sources.discogs.connected || hub.discogsProblem !== null || replacingKey);
+  const discogsNeedsLogin = $derived(!hub.summary?.sources.discogs.connected || hub.discogsProblem !== null);
 
   // Connecting iTunes asks about playlists itself; the panel under it would ask twice.
   const connectAsks = $derived(hub.appleMusicConnect && musicLibrary.pick.kind !== 'none' && musicLibrary.pick.kind !== 'done');
@@ -47,7 +53,7 @@
   let switchingToLive = $state(false);
 
   $effect(() => {
-    if (!hub.modal) { replacingKey = false; offerPlaylists = false; switchingToLive = false; }
+    if (!hub.modal) { offerPlaylists = false; switchingToLive = false; }
   });
   // A connect in one source's window offers only there.
   $effect(() => {
@@ -75,14 +81,15 @@
         <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />
         <PlaylistImportPanel source="rekordbox" app="rekordbox" offer={offerPlaylists} />
       {:else if key === 'discogs'}
-        {#if discogsNeedsKey}
-          <DiscogsConnect
-            reason={hub.discogsProblem ?? (hub.summary?.sources.discogs.connected ? undefined : 'no_token')}
-            onConnected={() => { hub.discogsProblem = null; void hub.load(); hub.sourcesChanged(); }}
-          />
+        {#if discogsNeedsLogin}
+          <!-- The login's store refreshes the hub, which closes this step. -->
+          <DiscogsConnect again={hub.discogsProblem !== null} />
         {:else}
-          <p class="connected">Connected. Booth keeps your library in step with your Discogs collection.</p>
-          <button class="link" onclick={() => (replacingKey = true)}>Replace key</button>
+          <p class="connected">
+            {#if hub.discogsUsername}Connected as <strong>{hub.discogsUsername}</strong>.{:else}Connected.{/if}
+            Booth keeps your library in step with your Discogs collection.
+          </p>
+          <p class="disconnect"><button class="link" disabled={disconnecting} onclick={disconnect}>Disconnect</button> Records already in Booth stay.</p>
         {/if}
       {:else if key === 'bandcamp'}
         <BandcampPanel />
@@ -99,6 +106,7 @@
 
 <style>
   .connected { color: var(--text); margin: 4px 0 8px; font-size: 13px; }
+  .disconnect { color: var(--text-subtle); margin: 0; font-size: 12px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent-strong); cursor: pointer; font: inherit; }
   .link:hover { text-decoration: underline; }
 </style>

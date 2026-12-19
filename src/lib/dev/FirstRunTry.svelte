@@ -17,7 +17,7 @@
       <label>{name} <select bind:value={how[kind]}>{#each HOW as [value, label] (value)}<option {value}>{label}</option>{/each}</select></label>
     {/each}
     <button onclick={() => round++}>Start over</button>
-    <span>Nothing here is real: type anything as a Discogs token. Changing a source starts over.</span>
+    <span>Nothing here is real: logging in to Discogs finishes by itself. Changing a source starts over.</span>
     <a href="/dev/first-run">Every state</a>
   </header>
   {#key src}<iframe title="Pretend first run" {src}></iframe>{/key}

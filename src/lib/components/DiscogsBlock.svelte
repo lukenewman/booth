@@ -18,12 +18,12 @@
   let {
     c,
     connected,
-    needsReconnect = false,
+    needsLogin = false,
     onConnect,
   }: {
     c: ReturnType<typeof createExplorerController>;
     connected: boolean;
-    needsReconnect?: boolean;
+    needsLogin?: boolean;
     onConnect: () => void;
   } = $props();
 
@@ -39,7 +39,7 @@
   <div class="discogs-block">
     {#if !connected}
       <button type="button" class="row-btn discogs-search" onclick={onConnect}>
-        <span class="label">{needsReconnect ? 'Reconnect Discogs to search it' : 'Connect Discogs to search it'}</span>
+        <span class="label">{needsLogin ? 'Log in to Discogs again to search it' : 'Connect Discogs to search it'}</span>
       </button>
     {:else if !c.discogsOpen}
       <button type="button" class="row-btn discogs-search" onclick={() => void c.searchDiscogs()}>
