@@ -12,27 +12,33 @@ This reverses one earlier rule for rekordbox: "catalog sources never create trac
 
 - Someone with only rekordbox can finish the first run with their tracks, cues and playlists in Booth.
 - Importing a newer export later adds the new tracks.
+- The whole collection can come in, or only the tracks in some playlists, as with iTunes (BOO-324).
 - Nothing an import does can cost someone a track, star, note or their own cues.
 
 ## Not doing
 
 - Importing without being asked. Library syncs still never read the export (BOO-146).
 - Reading rekordbox's database, or relying on its XML Auto Export setting (see Approaches).
-- Choosing only some playlists' tracks, as iTunes allows (BOO-324). A follow-up if someone asks.
 - Keeping playlists in step with rekordbox. They're still one-time copies.
 - Bringing stars over (BOO-111), or writing anything to rekordbox.
 
 ## What the person sees
 
-**First run.** A fourth card: "rekordbox: Tracks, cues and playlists". Its step shows how to export (File > Export Collection in xml format), offers the standard location when a file is there, and lets them choose another. Then the import choices, then the import, then "Bring your playlists too?" with Not now. The "coming in" screen lists rekordbox with its track count. The line about connecting rekordbox later goes; Bandcamp's stays.
+**First run.** A fourth card: "rekordbox: Tracks, cues and playlists". Its step shows how to export (File > Export Collection in xml format), offers the standard location when a file is there, and lets them choose another. Then what to bring in (below), then the cue and grid choices, then the import. With the whole collection, "Bring your playlists too?" follows, with Not now. The "coming in" screen lists rekordbox with its track count. The line about connecting rekordbox later goes; Bandcamp's stays.
 
-**The import dialog** gains one choice above the two it has:
+**The import dialog** asks what to bring in, above the two choices it has:
 
-> ☑ Bring in 1,240 tracks that aren't in Booth
-> Files stay where they are.
+> ◉ **Your whole collection.** Every track comes in, and you can pick playlists to bring along.
+> ○ **Only the tracks in some playlists.** You pick them next.
+> ○ **No new tracks.** Only update the tracks already in Booth.
+>
+> Brings in 1,240 new tracks. Files stay where they are.
 
-- Ticked when Booth has no tracks, or when the last import had it ticked. Otherwise unticked, since connecting rekordbox has never added tracks for people already using Booth.
-- Below it, when there are any: "45 tracks' files can't be found, so they won't come in." If a drive is unplugged: "Plug in the drive they're on and import again."
+- The first two are worded and work as they do for iTunes, with the same playlist picker. Picking playlists brings in their tracks and the playlists themselves, so there's no second playlist question.
+- The first run leaves out "No new tracks". It starts on the whole collection.
+- For someone already using Booth, the first import starts on "No new tracks", since connecting rekordbox has never added tracks for them. After that, it starts on whatever was chosen last, with the same playlists ticked.
+- The count follows the choice.
+- Below the count, when there are any: "45 tracks' files can't be found, so they won't come in." If a drive is unplugged: "Plug in the drive they're on and import again."
 
 **Settings.** The rekordbox row says "tracks, cues and playlists", when it was last imported, and when the export was made. Importing again is the existing button.
 
@@ -40,7 +46,7 @@ This reverses one earlier rule for rekordbox: "catalog sources never create trac
 
 | In a newer export | In Booth, when you import |
 |---|---|
-| New track, file found | Comes in, if the box is ticked |
+| New track, file found | Comes in, if the choice covers it |
 | New track, file missing | Not added; counted in the dialog |
 | Changed cues or grid | Updates what came from rekordbox, by your choices. Your own edits win (as now) |
 | Changed title, artist or album | Updates tracks whose names come from rekordbox |
@@ -52,6 +58,12 @@ This reverses one earlier rule for rekordbox: "catalog sources never create trac
 - **A file that goes missing later** keeps its track and shows in Needs attention, as iTunes files do. An unplugged drive never removes tracks.
 - **Moved files:** matched by path, then by audio. rekordbox's track number alone isn't enough to move a track, since two libraries can use the same numbers.
 - **Albums:** the export has no album artist, so it's read from the file's tags; without that, compilations split into one release per artist. Releases group by the same rule as every other source.
+- **The choice only decides what comes in**, as with iTunes. Taking a song out of a playlist, or switching choice, never removes a track from Booth.
+- **A folder ticked whole** stands for every playlist in it, including ones added later.
+- **Picked playlists are copied once.** Importing again brings in their new tracks, but doesn't make a second copy of a playlist or change the one in Booth.
+- **Renamed playlists need picking again.** rekordbox's export gives playlists no lasting id, only a name and folder. If a picked one isn't in the new export, the dialog names it before importing.
+- **Cues and grids** still go to every matching track in Booth, whatever was picked.
+- **Importing another playlist later** from Settings brings in its missing tracks first, and adds it to the picked ones if the choice is "some playlists".
 - **Streaming and cloud entries** with no local file are left out.
 - **Disconnecting** removes rekordbox's cues, grids, tempo and key, as now. Tracks stay. The button says so.
 - **The order matters:** tracks first, then cues and grids, then playlists, so each has tracks to attach to. If bringing tracks in fails, nothing is imported.
@@ -72,7 +84,11 @@ On a throwaway library, never the real one:
 - A newer export adds its new tracks. One with fewer tracks removes none, and stars and notes survive a sync after it.
 - Deleting the export and syncing removes nothing.
 - A file in both iTunes and rekordbox is one track, with iTunes' names.
-- An existing library with the box unticked gains no tracks.
+- An existing library with "No new tracks" gains none.
+- Picking two playlists brings in exactly their tracks, and both playlists.
+- Adding a song to a picked playlist and importing again brings it in, with no second copy of the playlist. Taking one out removes nothing.
+- Switching between the choices removes nothing.
+- A picked playlist renamed in rekordbox is named in the dialog.
 - A compilation stays one release.
 - A big library (4,500 tracks) imports without freezing the app.
 
