@@ -13,8 +13,8 @@
  *   bun scripts/sandbox.ts open             open the app
  *   bun scripts/sandbox.ts status           what's built, what's in the data folder, whether it's running
  *
- * Connecting Discogs in the sandbox uses whatever token you paste: searching is
- * harmless, but adding or removing a record changes that real collection.
+ * Connecting Discogs in the sandbox uses whichever account you log in with:
+ * searching is harmless, but adding or removing a record changes that real collection.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';

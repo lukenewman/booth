@@ -133,7 +133,7 @@ runMigrations(emptyDb);
 const empty = libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogs: false, bandcampUser: null }, live);
 assert(!empty.sources.anyConnected, 'empty install: nothing connected');
 assert(JSON.stringify(empty.attention) === '[]' && JSON.stringify(empty.files) === JSON.stringify(none), 'empty install: nothing to attend, nothing to manage');
-assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogs: true, bandcampUser: null }, live).sources.anyConnected, 'a Discogs token counts');
+assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogs: true, bandcampUser: null }, live).sources.anyConnected, 'a Discogs login counts');
 assert(libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogs: false, bandcampUser: 'me' }, live).sources.anyConnected, 'a Bandcamp user counts');
 assert(s.sources.folders.find((f) => f.id === offlineId)?.online === false, 'offline folder passes through');
 assert(s.sources.folders.find((f) => f.id === 'fs-on')?.online === true, 'online folder passes through');

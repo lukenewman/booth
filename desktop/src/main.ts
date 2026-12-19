@@ -50,8 +50,7 @@ if (dataDir !== join(homedir(), ".booth")) {
 // The sandbox reads the real Music library but must never drive Music.app.
 if (runtimeConfig?.["sandbox"] === true) process.env.BOOTH_SANDBOX = "1";
 
-// Without a Discogs token the page shows its onboarding screen, which saves
-// the token back to this file.
+// Where the server saves what's set in the app, the Discogs login included.
 process.env.BOOTH_SETTINGS_PATH = settingsPath;
 
 // --- Server -----------------------------------------------------------------

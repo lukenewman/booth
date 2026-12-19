@@ -20,8 +20,8 @@ You only do this once.
 
 Connecting your Discogs account
 -------------------------------
-On the first run, booth walks you through making a Discogs token and
-pasting it in. It checks the token with Discogs and saves it for next time.
+On the first run, click Log in with Discogs and approve booth in your
+browser. booth remembers the login for next time.
 
 The settings file lives at ~/.booth/settings.env. In Finder use
 Go → Go to Folder… and type ~/.booth to find it later.
