@@ -77,6 +77,14 @@ BANDCAMP_USERNAME=
 # existing) and which first-visit notes were dismissed. See "First run" below.
 # BOOTH_FIRST_RUN=
 # BOOTH_NOTES_SEEN=
+
+# Written by Booth, not by hand: sharing usage numbers (yes | no), this copy's
+# random id, and the next day to send. See "Anonymous usage numbers" below.
+# BOOTH_USAGE_SHARE=
+# BOOTH_USAGE_ID=
+# BOOTH_USAGE_NEXT=
+# For trying it out: send to a receiver on this Mac instead, in any build.
+# BOOTH_USAGE_TEST_URL=http://localhost:8788
 ```
 
 **Connecting Discogs.** Discogs is optional: nothing gates the app (BOO-166). `DiscogsConnect` is one "Log in with Discogs" button (BOO-339), in the first run and in Settings' Discogs modal, reached from Connect, Log in, or Browse's "Connect Discogs to search it" row, which stands in for the Search Discogs row while nobody is logged in. There is no personal access token any more. Pressing it has the server ask Discogs for a request token and open the approval page; Discogs sends the browser back to `/api/setup/discogs/callback`, which swaps the approval for a lasting login, saves `DISCOGS_ACCESS_TOKEN` and `DISCOGS_ACCESS_SECRET` to the settings file (`BOOTH_SETTINGS_PATH`, or `.booth-settings.env` under `bun dev`) and applies them through `setEnv`, no restart. `setEnv` keeps its own override map because adapter-node copies `process.env` into `$env/dynamic/private` once at startup; a key present-but-empty there would otherwise shadow the new value. Choices with non-obvious reasons:
@@ -330,6 +338,7 @@ cloud/                                        Booth Cloud, the server (plain Bun
   public/                                     the phone app, written by `bun run build:cloud` (git-ignored)
   DEPLOY.md                                   the Fly runbook
   docker-entrypoint.sh                        hands the data volume to the `bun` user and drops to it
+usage/                                        the receiver for anonymous usage numbers (plain Bun, its own Fly app; see usage/DEPLOY.md)
 Dockerfile, .dockerignore, fly.toml           Booth Cloud's image and Fly app (see cloud/DEPLOY.md)
 scripts/
   fake-s3.ts                                  a local, in-memory stand-in for B2's S3 API that checks every signature, for the cloud backup tests
@@ -819,6 +828,17 @@ Spec `docs/superpowers/specs/2026-12-03-rekordbox-import-choices-design.md`, pla
 - **Backups and Booth Cloud have no modal; everything is in their cards (BOO-236, BOO-237).** Backups: a row per folder (Back up now/Stop, a bar and time left), ⋯ opens the row (path, what the last run did, Verify, remove), an add-folder row (the Mac's chooser, a typed path when it can't open), and one Booth Cloud line that scrolls to its card. Booth Cloud's card (only with `CLOUD_FEATURE`, loaded by a folded dynamic import so release builds don't carry it): connect or restore when not connected; otherwise sync status, the library backup row (turn on with codes shown in the card, progress, a recovery-code field when paused, checks, getting missing files back, turn off), phones with add and sign-out, codes left, disconnect. Time left comes from bytes the backup store samples at each poll, so every card shows the same estimate. The phone-width shell still shows the old panels under Sources → Local.
 - **Sources left the desktop sidebar**: a desktop `nav=sources:*` is sent to the hub, and the per-source track lists went with the rail items. The phone's Sources sheet is unchanged.
 - **Folders without Music.app (BOO-173).** Music.app's library is one optional part of the local sync; a folders-only install syncs. One guard: if `catalog_entry` still holds `music` rows but `ITUNES_XML_PATH` is unset, the sync throws instead of running, since running would prune every track Music.app brought in. Verified by `scripts/verify-folders-without-music.ts`.
+
+### Anonymous usage numbers (BOO-243, 2026-12)
+Spec: `docs/superpowers/specs/2026-12-18-usage-numbers-design.md`. A copy whose owner says yes sends one short weekly summary: library sizes, which kinds of source are connected and how fresh they are, and how long slow jobs take. The question is asked once: at the end of the first run, or as a strip in Browse for a library already past it. Continue without answering, and the strip's ×, are a no. After that it's the switch under the cards in Settings.
+- **Our own receiver, not an analytics service**, so nobody else gets the data and "exactly what's sent" can be true. It's `usage/`: plain Bun, its own small Fly app, one SQLite table, and one page behind an admin token. It stores no IP address and logs nothing a client sends. **Its address, its Fly app name and its token never go in this public repo**; releases get the address from a GitHub secret (`BOOTH_USAGE_URL`).
+- **One fixed shape, checked at both ends** (`$lib/usageReport.ts`, which imports nothing because the receiver ships without the rest of Booth). No free text anywhere: counts, buckets, dates and fixed words. Anything extra fails the check, so it's neither sent nor stored. **A new or changed field is a new `v`, and the receiver must be deployed accepting it before any Mac sends it.**
+- **The preview is the report.** "See what's sent" and the sender use the same function and the same string. Before a yes the preview uses an id held in memory, which a yes adopts.
+- **The week** is the seven whole UTC days before today, today left out, so weekly reports neither overlap nor leave gaps. **The clock** is one saved date, the next day to send: the day after a yes, seven days after a send, one day after a failure, looked at hourly. A date more than a week ahead can only come from a clock since put right, and counts as due. The receiver keeps one row per copy and week, so a report sent twice replaces itself.
+- **Only published releases send.** The address is baked into server code only when CI builds (`vite.config.ts`); dev and local builds have none, and the sandbox app ignores it. `BOOTH_USAGE_TEST_URL` sends to a receiver on this Mac from any build; a value that isn't a local address means nowhere, never the real one.
+- **Turning it off** stops a send on its way, drops the id, and asks the receiver once to delete everything that id sent. That goes out after the stopped send has ended, so a report can't land behind its own delete. It isn't retried, so a copy that was offline at that moment leaves its reports there. A later yes starts with a new id.
+- **Timings are recorded whether or not anyone shares** (migration 044): `file_analysis.took_ms` per analysed file, and a `stick_sync` row per stick sync (how it ended, time without waiting for analysis or picks, songs copied; never a message).
+- Verified by `scripts/verify-usage-report.ts`, `verify-usage-sharing.ts` and `verify-usage-receiver.ts`.
 
 ### Rate-limit handling
 - Discogs 429 → toast "Rate limited. Try again in Xs." (uses `Retry-After`). Surfaces for search and add/remove paths.

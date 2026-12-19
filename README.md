@@ -5,8 +5,11 @@ vinyl (Discogs), digital files (Apple Music) and vinyl rips recorded straight
 into it, with playback, playlists, gigs, BPM, and USB sticks that Pioneer DJ
 players read, written without rekordbox in between.
 
-It's built for one person's collection and machine. There are no accounts and
-nothing leaves your computer except Discogs API calls.
+It's built for one person's collection and machine. There are no accounts.
+Nothing about your library leaves your computer except Discogs API calls and,
+only if you say yes, an anonymous weekly summary of its numbers: sizes, which
+kinds of source are connected, and how long slow jobs take. No names, titles or
+file paths, and Settings shows exactly what's sent.
 
 ## Running it
 

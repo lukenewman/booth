@@ -9,6 +9,7 @@
   import SourcesCard from './SourcesCard.svelte';
   import BackupsCard from './BackupsCard.svelte';
   import StorageCard from './StorageCard.svelte';
+  import UsageSetting from '../usage/UsageSetting.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { backup } from '$lib/stores/backup.svelte';
   // Booth Cloud's card only in builds that have it (BOO-238); the literal folds, so release builds don't carry it.
@@ -49,6 +50,7 @@
       <StorageCard />
     </div>
   </div>
+  <UsageSetting />
 </div>
 
 <style>
