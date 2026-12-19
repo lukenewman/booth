@@ -23,8 +23,8 @@ export interface UsageView {
 	choice: 'yes' | 'no' | null;
 	/** False in builds that never send, whatever the answer. */
 	sends: boolean;
-	/** The next report, exactly as it would go out. */
-	text: string;
+	/** The next report, exactly as it would go out; null if it couldn't be put together just now. */
+	text: string | null;
 }
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -71,7 +71,13 @@ export function createSharing(deps: SharingDeps) {
 
 	return {
 		view(): UsageView {
-			return { choice: choice(), sends: deps.target !== null, text: reportText(deps.report(deps.read('BOOTH_USAGE_ID') || spareId)) };
+			let text: string | null = null;
+			try {
+				text = reportText(deps.report(deps.read('BOOTH_USAGE_ID') || spareId));
+			} catch {
+				// The answer must still show: a yes that saved can't look like one that didn't.
+			}
+			return { choice: choice(), sends: deps.target !== null, text };
 		},
 
 		answer(yes: boolean): void {

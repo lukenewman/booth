@@ -22,6 +22,17 @@ const LIMITS = {
 	wrongPasswords: { max: 10, within: MINUTE },
 };
 
+/** What counts as one sender: an IPv4 address, or an IPv6 network (/64), since one home has all of its addresses. */
+function network(address: string): string {
+	const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+	if (v4 || !address.includes(':')) return v4 ?? address;
+	const [head, tail] = address.toLowerCase().split('::');
+	const start = head ? head.split(':') : [];
+	const end = tail ? tail.split(':') : [];
+	const gap = tail === undefined ? 0 : Math.max(0, 8 - start.length - end.length);
+	return [...start, ...Array<string>(gap).fill('0'), ...end].slice(0, 4).map((h) => h.replace(/^0+(?=.)/, '')).join(':');
+}
+
 interface Peer { requestIP(req: Request): { address: string } | null }
 
 /** Counts recent events per key, in memory only; keys with nothing recent are dropped. */
@@ -95,9 +106,10 @@ export function createReceiver(o: { dataDir: string; adminToken: string; behindF
 	const wrongPasswords = limiter(LIMITS.wrongPasswords);
 
 	/** Fly-Client-IP only when Fly's proxy is the one setting it: anyone can send the header. Used to count, never kept. */
-	const address = (req: Request, peer?: Peer) => (o.behindFly && req.headers.get('fly-client-ip')?.trim()) || peer?.requestIP(req)?.address || 'unknown';
+	const address = (req: Request, peer?: Peer) =>
+		network((o.behindFly && req.headers.get('fly-client-ip')?.trim()) || peer?.requestIP(req)?.address || 'unknown');
 
-	async function write(req: Request, peer: Peer | undefined, take: (body: unknown) => boolean): Promise<Response> {
+	async function write(req: Request, peer: Peer | undefined, take: (body: unknown) => number): Promise<Response> {
 		const from = address(req, peer);
 		const at = now().getTime();
 		if (writes.full(from, at) || everyone.full('', at)) return empty(429);
@@ -105,7 +117,7 @@ export function createReceiver(o: { dataDir: string; adminToken: string; behindF
 		everyone.note('', at);
 		const text = await readCapped(req);
 		if (text === null) return empty(413);
-		return empty(take(parse(text)) ? 204 : 400);
+		return empty(take(parse(text)));
 	}
 
 	const routes: Record<string, { name: string; handle: (req: Request, peer?: Peer) => Response | Promise<Response> }> = {
@@ -114,8 +126,8 @@ export function createReceiver(o: { dataDir: string; adminToken: string; behindF
 			handle: (req, peer) =>
 				write(req, peer, (body) => {
 					const report = checkReport(body);
-					if (report) store.save(report, today());
-					return report !== null;
+					if (!report) return 400;
+					return store.save(report, today()) ? 204 : 429; // The Mac tries again tomorrow.
 				}),
 		},
 		'POST /v1/forget': {
@@ -123,9 +135,9 @@ export function createReceiver(o: { dataDir: string; adminToken: string; behindF
 			handle: (req, peer) =>
 				write(req, peer, (body) => {
 					const id = (body as { id?: unknown } | null)?.id;
-					if (!isReportId(id)) return false;
+					if (!isReportId(id)) return 400;
 					store.forget(id);
-					return true;
+					return 204;
 				}),
 		},
 		'GET /': {

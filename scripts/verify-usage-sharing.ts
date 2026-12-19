@@ -37,8 +37,17 @@ function setup(o: { target?: string | null; settings?: Partial<Record<UsageKey, 
 	};
 	return { sharing: createSharing(deps), settings, calls, world };
 }
-const idIn = (text: string) => (JSON.parse(text) as { id: string }).id;
+const idIn = (text: string | null) => (JSON.parse(text!) as { id: string }).id;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+// --- A report that can't be built (the database is locked, say) ---
+{
+	const { sharing } = setup({ report: () => { throw new Error('database is locked'); } });
+	sharing.answer(true);
+	let view: unknown = 'threw';
+	try { view = sharing.view(); } catch { /* stays 'threw' */ }
+	eq(view, { choice: 'yes', sends: true, text: null }, 'the answer still shows as saved when the report cannot be built');
+}
 
 // --- Before any answer ---
 {
@@ -168,7 +177,7 @@ eq(await setup({ settings: { ...due, BOOTH_USAGE_NEXT: 'soon' } }).sharing.tick(
 	sharing.answer(true);
 	world.now = new Date('2027-01-20T00:30:00Z');
 	eq([await sharing.tick(), sharing.view().sends, settings.get('BOOTH_USAGE_SHARE')], ['off', false, 'yes'], 'no address: the answer is saved, nothing is sent');
-	assert(sharing.view().text.includes('"library"'), 'and the report can still be read');
+	assert(sharing.view().text!.includes('"library"'), 'and the report can still be read');
 	sharing.answer(false);
 	await sharing.settled();
 	eq([calls.length, settings.get('BOOTH_USAGE_SHARE')], [0, 'no'], 'a no asks nothing either');

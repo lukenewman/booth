@@ -47,14 +47,19 @@ function start(o: { behindFly?: boolean } = {}) {
 
 // --- Keeping reports ---
 {
-	const { post, send, stored, receiver } = start();
+	const { post, send, stored, receiver, clock } = start();
 	eq((await post(reportText(make()))).status, 204, 'a good report is taken');
 	eq(stored((s) => s.latest()), [{ receivedOn: '2026-12-19', report: make() }], 'and kept, with the day it came');
+	clock.now = new Date('2026-12-26T15:00:00Z');
 	await post(make(A, { week: week('2026-12-26'), booth: '0.9.1' }));
 	eq(stored((s) => s.latest()).map((r) => r.report.booth), ['0.9.1'], 'the next week is the latest');
 	// The answer was lost and the same week came again (Review Focus 5).
 	await post(make(A, { week: week('2026-12-26'), booth: '0.9.2' }));
 	eq(stored((s) => s.latest()).map((r) => r.report.booth), ['0.9.2'], 'the same week again replaces the first');
+	// Or came again the next day, when its week has moved on one.
+	clock.now = new Date('2026-12-27T15:00:00Z');
+	await post(make(A, { week: week('2026-12-27'), booth: '0.9.3' }));
+	eq(stored((s) => s.latest()).map((r) => r.report.booth), ['0.9.3'], 'tried again a day later, it is the latest');
 	await post(make(B));
 	eq(stored((s) => s.forget(A)), 2, 'both weeks were kept, the repeated one once');
 	await post(make(A));
@@ -109,6 +114,36 @@ function start(o: { behindFly?: boolean } = {}) {
 	eq([got.slice(0, 600).every((s) => s === 400), got[600]], [true, 429], 'six hundred writes a minute from everyone');
 	clock.now = new Date(clock.now.getTime() + 60_001);
 	eq((await post(make(), '192.0.2.1')).status, 204, 'and again a minute later');
+}
+{
+	const { post } = start();
+	const from = async (address: (i: number) => string) => { const got: number[] = []; for (let i = 0; i < 31; i++) got.push((await post('{}', address(i))).status); return got[30]; };
+	eq(await from((i) => `2001:db8:1:2:${i.toString(16)}::1`), 429, 'one IPv6 network counts as one address');
+	eq(await from((i) => `2001:db8:1:${(i + 16).toString(16)}::1`), 400, 'different networks do not');
+	eq(await from((i) => `::ffff:192.0.2.${i}`), 400, 'IPv4 written as IPv6 is told apart as IPv4');
+}
+
+// --- A flood can't fill the disk ---
+{
+	const { post, clock, stored } = start();
+	const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+	const from = (n: number) => `10.${n >> 16}.${(n >> 8) & 255}.${n & 255}`;
+	const got: number[] = [];
+	for (let i = 0; i < 501; i++) got.push((await post(make(id(i)), from(i))).status);
+	eq([got.slice(0, 500).every((s) => s === 204), got[500]], [true, 429], 'five hundred new copies a day');
+	clock.now = new Date(clock.now.getTime() + 60_001);
+	eq((await post(make(id(0)), from(600))).status, 204, 'a copy already known is still heard');
+	for (let i = 0; i < 20; i++) await post(make(A, { week: week(`2027-01-${i + 10}`) }), from(700));
+	clock.now = new Date('2026-12-20T15:00:00Z');
+	eq((await post(make(id(500)), from(601))).status, 204, 'and new ones again the next day');
+	for (let i = 0; i < 20; i++) await post(make(id(1), { week: week(`2027-01-${i + 10}`) }), from(701));
+	eq(stored((s) => s.forget(id(1))), 1, 'one copy naming many weeks keeps one');
+}
+{
+	const s = openStore(join(root, 'full.db'), { rows: 2, newCopies: 500 });
+	eq([s.save(make(A), '2026-12-01'), s.save(make(B), '2026-12-01'), s.save(make(A, { week: week('2026-12-30') }), '2026-12-30')], [true, true, false], 'a full table takes no new rows');
+	eq([s.save(make(B, { booth: '0.9.9' }), '2026-12-01'), s.latest().length], [true, 2], 'but still a repeat, and keeps what it had');
+	s.close();
 }
 for (const behindFly of [false, true]) {
 	const { send } = start({ behindFly });

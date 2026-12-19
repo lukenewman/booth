@@ -61,12 +61,13 @@ for (const id of ['p1', 'p2']) run(`INSERT INTO playlist (id, name) VALUES (?, ?
 run(`INSERT INTO folder_source (id, path) VALUES ('fs1', ?), ('fs2', ?)`, `/${P}/one`, `/${P}/two`);
 run(`INSERT INTO source_state (source, last_synced_at, last_summary) VALUES ('local', '2026-12-19T03:00:00.000Z', ?), ('discogs', '2026-12-10T15:00:00.000Z', ?)`, P, P);
 
-const finding = (id: string, kind: string, state: string, raised: string, settled: string | null = null, files = [`${P}-${id}`]) =>
-	run(`INSERT INTO finding (id, kind, subject_key, file_ids, state, raised_at, settled_at, detail, resolution) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, kind, `${P}${id}`, JSON.stringify(files), state, raised, settled, P, P);
+const finding = (id: string, kind: string, state: string, raised: string, settled: string | null = null, files = [`${P}-${id}`], cleared: string | null = null) =>
+	run(`INSERT INTO finding (id, kind, subject_key, file_ids, state, raised_at, settled_at, detail, resolution, cleared_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, kind, `${P}${id}`, JSON.stringify(files), state, raised, settled, P, P, cleared);
 finding('m1', 'missing', 'open', '2026-12-12T00:00:00.000Z', null, ['a', 'b']);
 finding('m2', 'missing', 'open', '2026-12-11T23:59:59.999Z');
 finding('m3', 'missing', 'open', '2026-12-19T00:00:00.000Z');
-finding('m4', 'missing', 'cleared', '2026-12-14T00:00:00.000Z');
+finding('m4', 'missing', 'cleared', '2026-12-14T00:00:00.000Z', null, undefined, '2026-12-15T00:00:00.000Z');
+finding('m5', 'missing', 'cleared', '2026-11-01T00:00:00.000Z', null, undefined, '2026-12-11T23:59:59.999Z');
 finding('d1', 'duplicate', 'settled', '2026-11-01T00:00:00.000Z', '2026-12-18T23:59:59.999Z');
 finding('d2', 'duplicate', 'settled', '2026-11-01T00:00:00.000Z', '2026-12-19T00:00:00.000Z');
 
@@ -100,7 +101,7 @@ assert(checkReport(full) !== null, 'a full library passes the check');
 eq(full.library, { tracks: 150, releases: 1, playlists: 2, withFile: 4, managed: 2, leftInPlace: 2 }, 'the library, rounded');
 eq(full.sources.discogs, 'month', 'nine days ago is within a month');
 eq([full.sources.itunes, full.sources.bandcamp, full.sources.folders, full.sources.rekordbox], ['day', 'day', { count: 2, synced: 'day' }, 'never'], 'one sync reads iTunes, folders and Bandcamp; rekordbox never imported');
-eq(full.attention.missing, { open: 4, raised: 2, settled: 0 }, 'missing: open per file as in Settings; raised in the week, cleared since or not');
+eq(full.attention.missing, { open: 4, raised: 2, settled: 1 }, 'missing: open per file as in Settings; raised in the week; one found again in the week counts as settled');
 eq(full.attention.duplicate, { open: 0, raised: 0, settled: 1 }, 'settled in the week, and not on its last midnight');
 eq(full.analysis, { scope: 'library', speed: 'fast', fastOnBattery: true, files: 3, typicalSeconds: 2, slowestSeconds: 9 }, 'analysis in the week, failures left out');
 eq(full.backups, { folders: 1, runs: [{ kind: 'folder', took: '5-15m', moved: '1-10GB' }, { kind: 'cloud', took: '1-4h', moved: 'none' }] }, 'finished backups only: no failures, no checks');

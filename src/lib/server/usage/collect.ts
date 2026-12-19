@@ -53,7 +53,10 @@ export function collectReport(db: Database, input: CollectInput): UsageReport {
 	const open = openAttention(db);
 	const tally = (sql: string) => new Map(all<{ kind: AttentionKind; n: number }>(sql).map((r) => [r.kind, r.n]));
 	const raised = tally(`SELECT kind, COUNT(*) AS n FROM finding WHERE ${inWeek('raised_at')} GROUP BY kind`);
-	const settled = tally(`SELECT kind, COUNT(*) AS n FROM finding WHERE state = 'settled' AND ${inWeek('settled_at')} GROUP BY kind`);
+	// Dealt with by the person, or gone by itself: a file found again is 'cleared'.
+	const settled = tally(
+		`SELECT kind, COUNT(*) AS n FROM finding WHERE (state = 'settled' AND ${inWeek('settled_at')}) OR (state = 'cleared' AND ${inWeek('cleared_at')}) GROUP BY kind`,
+	);
 
 	const analysed = all<{ ms: number | null }>(`SELECT took_ms AS ms FROM file_analysis WHERE status <> 'failed' AND ${inWeek('analysed_at')} ORDER BY took_ms`);
 	const times = analysed.flatMap((r) => (r.ms === null ? [] : [r.ms / 1000]));

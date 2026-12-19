@@ -36,6 +36,7 @@ export interface UsageReport {
 		bandcamp: Synced | null;
 		folders: { count: number; synced: Synced } | null;
 	};
+	/** `settled`: in the week, by the person or because the problem went away. */
 	attention: Record<AttentionKind, { open: number; raised: number; settled: number }>;
 	analysis: {
 		scope: 'requested' | 'library';

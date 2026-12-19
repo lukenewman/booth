@@ -7,7 +7,7 @@
   let { onClose }: { onClose: () => void } = $props();
 
   let phase = $state<'loading' | 'shown' | 'failed'>('loading');
-  onMount(async () => { phase = (await usage.load()) ? 'shown' : 'failed'; });
+  onMount(async () => { phase = (await usage.load()) && usage.view?.text ? 'shown' : 'failed'; });
 </script>
 
 <Modal title="What booth sends" {onClose}>
@@ -17,7 +17,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <pre tabindex="0" aria-label="The report">{usage.view.text}</pre>
   {:else}
-    <p role="status">{phase === 'failed' ? 'Booth didn’t answer. Close this and try again.' : 'Putting the report together…'}</p>
+    <p role="status">{phase === 'failed' ? 'Booth couldn’t put the report together. Close this and try again.' : 'Putting the report together…'}</p>
   {/if}
 </Modal>
 
