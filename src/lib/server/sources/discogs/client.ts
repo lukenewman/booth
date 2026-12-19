@@ -1,9 +1,9 @@
 import type { ApiError } from '$lib/types';
 
 /**
- * A Discogs API client for one token. The desktop builds one from its .env
- * token (api.ts); Booth Cloud builds one from its own. Cloud-safe: no env, no
- * disk, and the fetch is injectable so tests never reach the real Discogs.
+ * A Discogs API client for one account. The desktop signs with its saved login
+ * (api.ts); Booth Cloud uses its own token. Cloud-safe: no env, no disk, and
+ * the fetch is injectable so tests never reach the real Discogs.
  */
 
 export const DISCOGS_BASE = 'https://api.discogs.com';
@@ -31,7 +31,8 @@ export interface DiscogsClient {
 }
 
 export function createDiscogsClient(opts: {
-  token: string;
+  /** The Authorization header, asked for on every request: a signed one can't be reused. */
+  authorization: () => string;
   fetch?: typeof fetch;
   userAgent?: string;
 }): DiscogsClient {
@@ -51,7 +52,7 @@ export function createDiscogsClient(opts: {
       ...init,
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
       headers: {
-        Authorization: `Discogs token=${opts.token}`,
+        Authorization: opts.authorization(),
         'User-Agent': userAgent,
         Accept: 'application/json',
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -66,7 +67,7 @@ export function createDiscogsClient(opts: {
 
     if (res.status === 401) {
       throw new DiscogsError(
-        { error: 'invalid_token', message: 'Discogs rejected the token (401)' },
+        { error: 'invalid_token', message: 'Discogs stopped accepting Booth’s login.' },
         401,
       );
     }

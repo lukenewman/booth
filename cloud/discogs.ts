@@ -36,7 +36,7 @@ function decode(raw: string): string | null {
 }
 
 export function cloudDiscogs(opts: { token: string; fetch?: typeof fetch }) {
-  const client = createDiscogsClient({ token: opts.token, fetch: opts.fetch });
+  const client = createDiscogsClient({ authorization: () => `Discogs token=${opts.token}`, fetch: opts.fetch });
   let username: string | null = null;
 
   async function collectionPath(releaseId: number): Promise<string> {

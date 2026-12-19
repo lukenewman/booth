@@ -1,6 +1,6 @@
 /**
  * Discogs from Booth Cloud, against a fake Discogs. Load-bearing:
- *  - the token-taking client sends the token and user agent, tracks the rate limit and maps
+ *  - the client sends its authorization and user agent, tracks the rate limit and maps
  *    Discogs's errors the way the desktop always has;
  *  - the cloud answers search, release detail and photos with the very bodies the shared
  *    handlers (which the desktop routes call) give for the same Discogs data;
@@ -76,7 +76,7 @@ const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {})
 }) as typeof fetch;
 
 // ---- The client -------------------------------------------------------------------------------
-const client = createDiscogsClient({ token: TOKEN, fetch: fakeFetch, userAgent: 'booth-test/1' });
+const client = createDiscogsClient({ authorization: () => `Discogs token=${TOKEN}`, fetch: fakeFetch, userAgent: 'booth-test/1' });
 assert(client.rateRemaining() === null, 'no rate known before a request');
 assert(same(await client.get('/oauth/identity'), { username: 'tester' }), 'get answers the JSON');
 const first = seen.at(-1)!;
@@ -143,7 +143,7 @@ const changes: { kind: string; device?: string }[] = [];
 cloud.events.addEventListener('change', (e) => changes.push((e as CustomEvent).detail));
 
 // Reads: the cloud answers what the shared handlers answer for the same Discogs data.
-const shared = createDiscogsClient({ token: TOKEN, fetch: fakeFetch, userAgent: 'booth-test/1' });
+const shared = createDiscogsClient({ authorization: () => `Discogs token=${TOKEN}`, fetch: fakeFetch, userAgent: 'booth-test/1' });
 const searchUrl = new URL('http://x/api/discogs/search?q=artist');
 const want = await discogsSearch(shared, searchUrl);
 assert(want.status === 200 && same((want.body as any).results.map((r: any) => r.id), [1, 2]), `search keeps vinyl releases, oldest first: ${JSON.stringify(want.body)}`);

@@ -24,7 +24,7 @@ let current: { token: string; client: DiscogsClient } | null = null;
 function client(): DiscogsClient {
   const token = getToken();
   if (current?.token !== token) {
-    current = { token, client: createDiscogsClient({ token, userAgent: USER_AGENT }) };
+    current = { token, client: createDiscogsClient({ authorization: () => `Discogs token=${token}`, userAgent: USER_AGENT }) };
   }
   return current.client;
 }
