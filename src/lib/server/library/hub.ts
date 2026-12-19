@@ -65,7 +65,7 @@ function rekordboxImportedAt(db: Database): string | null {
 /** What the Your library page needs that no other endpoint answers: which sources are connected, open findings per kind, how far moving files has got. */
 export function libraryHub(
   db: Database,
-  settings: { itunesXml: string | null; rekordboxXml: string | null; discogsToken: boolean; bandcampUser: string | null },
+  settings: { itunesXml: string | null; rekordboxXml: string | null; discogs: boolean; bandcampUser: string | null },
   live: HubLive,
 ): HubSummary {
   const synced = (source: string) => (db.prepare(`SELECT last_synced_at AS at FROM source_state WHERE source = ?`).get(source) as { at: string | null } | null)?.at ?? null;
@@ -99,12 +99,12 @@ export function libraryHub(
     sources: {
       appleMusic,
       rekordbox,
-      discogs: { connected: settings.discogsToken, lastSyncedAt: synced('discogs') },
+      discogs: { connected: settings.discogs, lastSyncedAt: synced('discogs') },
       bandcamp,
       folders,
       localLastSyncedAt: synced('local'),
       rekordboxImportedAt: synced('rekordbox') ?? rekordboxImportedAt(db),
-      anyConnected: appleMusic || rekordbox || bandcamp || settings.discogsToken || folders.length > 0,
+      anyConnected: appleMusic || rekordbox || bandcamp || settings.discogs || folders.length > 0,
     },
     attention,
     files,

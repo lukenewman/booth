@@ -9,11 +9,12 @@ import { dismissNote, finishFirstRun, firstRunView, type FirstRunDeps } from '$l
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
 import { syncInFlight } from '$lib/server/library/sync_run';
 import { writeSetting } from '$lib/server/settings';
+import { savedLogin } from '$lib/server/sources/discogs/credentials';
 
 const deps = (): FirstRunDeps => ({
   connected: {
     itunes: !!env.ITUNES_XML_PATH?.trim(),
-    discogs: !!env.DISCOGS_TOKEN?.trim(),
+    discogs: savedLogin() !== null,
     other: !!rekordboxXmlPath() || !!bandcampUsername(),
   },
   syncing: (sourceId) => !!syncInFlight(sourceId),

@@ -7,6 +7,7 @@ import { getDb } from '$lib/server/db';
 import { runSync } from '$lib/server/library/sync_run';
 import { listSources } from '$lib/server/sources/registry';
 import { listFolderSources } from '$lib/server/library/folders';
+import { savedLogin } from '$lib/server/sources/discogs/credentials';
 import { dropWatcher } from '$lib/server/sources/local/drop_watcher';
 import { adoptLegacyLibrary } from '$lib/server/sources/local/legacy_library';
 import { defaultLibraryRoot } from '$lib/server/sources/local/ingest_paths';
@@ -52,7 +53,7 @@ function autoSyncOnce(sourceId: string) {
       console.warn(`[boot] ${sourceId} sync failed:`, e);
       // Allow a retry, but not on the very next request: the UI polls about
       // once a second, and re-arming straight away turned a persistent failure
-      // (no token, a revoked token) into a failed run every second (BOO-185).
+      // (a revoked login) into a failed run every second (BOO-185).
       const timer = setTimeout(() => triggered.delete(sourceId), BOOT_RETRY_MS);
       (timer as unknown as { unref?: () => void }).unref?.();
     });
@@ -61,14 +62,14 @@ function autoSyncOnce(sourceId: string) {
 /**
  * Sources worth syncing: skip stubs, skip `local` until there is something
  * local to sync (see hasLocalMusic), and skip
- * Discogs until a token is connected. Re-read on every request, so connecting
+ * Discogs until someone has logged in to it. Re-read on every request, so connecting
  * Discogs makes the next request start its first sync.
  */
 function eligibleSourceIds(): string[] {
   return listSources()
     .filter((s) => !s.isStub)
     .filter((s) => !(s.id === 'local' && !hasLocalMusic()))
-    .filter((s) => !(s.id === 'discogs' && !env.DISCOGS_TOKEN?.trim()))
+    .filter((s) => !(s.id === 'discogs' && !savedLogin()))
     .map((s) => s.id);
 }
 

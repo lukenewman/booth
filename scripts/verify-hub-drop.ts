@@ -20,7 +20,7 @@ const dir = mkdtempSync(join(tmpdir(), 'booth-hub-drop-'));
 const db = new Database(join(dir, 'scratch.db'));
 runMigrations(db);
 
-const settings = { itunesXml: null, rekordboxXml: null, discogsToken: false, bandcampUser: null };
+const settings = { itunesXml: null, rekordboxXml: null, discogs: false, bandcampUser: null };
 const live = {
   drop: { path: '~/Music/Booth/Add to Library', lastCheckedAt: null, waiting: 0, stuck: [], syncing: false },
   storage: { path: '~/Music/Booth/Library', chosen: false, hasFiles: false },

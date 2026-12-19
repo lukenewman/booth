@@ -17,7 +17,7 @@ const dyn = dynPrivate as Record<string, string | undefined>;
 
 /**
  * Values set while the server runs (the onboarding screen saving a Discogs
- * token). They win over both sources: the production adapter copies
+ * login). They win over both sources: the production adapter copies
  * `process.env` into `$env/dynamic/private` once at startup, so writing
  * `process.env` later would not reach a key that was present but empty.
  */

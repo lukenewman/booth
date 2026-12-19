@@ -5,6 +5,7 @@ import { runMigrations } from '$lib/server/db/migrate';
 import { env } from '$lib/server/env';
 import { libraryHub } from '$lib/server/library/hub';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
+import { savedLogin } from '$lib/server/sources/discogs/credentials';
 import { dropWatcher } from '$lib/server/sources/local/drop_watcher';
 import { boothFolder } from '$lib/server/takeover/runner';
 import { tildePath } from '$lib/server/sources/local/music_library';
@@ -20,7 +21,7 @@ export const GET: RequestHandler = () => {
     libraryHub(db, {
       itunesXml: env.ITUNES_XML_PATH?.trim() || null,
       rekordboxXml: rekordboxXmlPath(),
-      discogsToken: !!env.DISCOGS_TOKEN?.trim(),
+      discogs: savedLogin() !== null,
       bandcampUser: bandcampUsername(),
     }, {
       drop: { ...drop, path: tildePath(drop.path) },
