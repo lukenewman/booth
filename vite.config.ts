@@ -3,11 +3,11 @@ import { defineConfig } from 'vite';
 
 // Booth's Discogs key, compiled into release builds' server code only (read by
 // sources/discogs/credentials.ts). Set on the server environment, never the shared `define`
-// below: Vite copies that one into page code that mentions import.meta.env. `bun dev` reads
-// the key from .env at runtime, and the cloud build has no use for it.
+// below: Vite copies that one into page code that mentions import.meta.env. The cloud build
+// has no use for it.
 const discogsKey = (name: string) => JSON.stringify((process.env.BOOTH_BUILD !== 'cloud' && process.env[name]) || '');
 
-export default defineConfig(({ command }) => ({
+export default defineConfig({
 	plugins: [sveltekit()],
 	// A second dev server (a throwaway one on a scratch library) sets BOOTH_VITE_CACHE_DIR to a
 	// scratch folder, so its dependency optimising can't rewrite the cache `bun dev` uses and
@@ -17,10 +17,10 @@ export default defineConfig(({ command }) => ({
 	define: { 'import.meta.env.VITE_BOOTH_CLOUD': JSON.stringify(process.env.BOOTH_BUILD === 'cloud' ? '1' : '') },
 	environments: {
 		ssr: {
-			define: command !== 'build' ? {} : {
+			define: {
 				'import.meta.env.BOOTH_DISCOGS_KEY': discogsKey('DISCOGS_CONSUMER_KEY'),
 				'import.meta.env.BOOTH_DISCOGS_SECRET': discogsKey('DISCOGS_CONSUMER_SECRET')
 			}
 		}
 	}
-}));
+});
