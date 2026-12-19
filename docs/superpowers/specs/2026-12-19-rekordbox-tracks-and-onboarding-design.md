@@ -24,7 +24,7 @@ This reverses one earlier rule for rekordbox: "catalog sources never create trac
 
 ## What the person sees
 
-**First run.** A fourth card: "rekordbox: Tracks, cues and playlists". Its step shows how to export (File > Export Collection in xml format), offers the standard location when a file is there, and lets them choose another. Then what to bring in (below), then the cue and grid choices, then the import. With the whole collection, "Bring your playlists too?" follows, with Not now. The "coming in" screen lists rekordbox with its track count. The line about connecting rekordbox later goes; Bandcamp's stays.
+**First run.** A fourth card: "rekordbox: Tracks, cues and playlists". Its step shows how to export (File > Export Collection in xml format), offers the standard location when a file is there, and lets them choose another. Then what to bring in (below) and the cue and grid choices, then the playlists ("Bring your playlists too?", with Not now, for the whole collection), then the import. Asking everything first means a long import never waits for an answer. The "coming in" screen lists rekordbox with its track count. The line about connecting rekordbox later goes; Bandcamp's stays.
 
 **The import dialog** asks what to bring in, above the two choices it has:
 
