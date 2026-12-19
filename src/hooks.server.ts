@@ -25,6 +25,7 @@ import { carryOnNewMacRestore } from '$lib/server/cloudBackup/newMacLive';
 import { setAnalysisScope, setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
 import { deckPriorityFiles } from '$lib/server/deck/priority';
 import { stickPriorityFiles } from '$lib/server/stick/sticks';
+import { startUsageOnce } from '$lib/server/usage/live';
 
 // SvelteKit imports this module (and renders pages through `handle`) while
 // building. Everything below that reads settings, opens the library or starts
@@ -179,7 +180,7 @@ function snapshotOnBoot() {
 }
 
 // BOOTH_NO_SYNC=1 runs booth against a frozen library: no boot sync, no
-// scheduler. The site's demo library depends on it, since a boot sync would
+// scheduler, no usage reports. The site's demo library depends on it, since a boot sync would
 // pull the whole Discogs collection back into the pruned copy.
 const syncDisabled = env.BOOTH_NO_SYNC === '1';
 let analysisStarted = false;
@@ -194,6 +195,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (!syncDisabled) {
     autoSyncAll();
     startScheduledSync();
+    startUsageOnce();
     startDropWatcher();
   }
   snapshotOnBoot();

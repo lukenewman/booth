@@ -8,7 +8,9 @@
  *  - the same goes for the restore screens the first run opens, and neither
  *    build carries the first-run gallery or pretend run (BOO-251, BOO-205);
  *  - desktop/build.sh and packaging/build-mac.sh pick 1 off CI and 0 on it,
- *    and the release workflow passes 0 explicitly.
+ *    and the release workflow passes 0 explicitly;
+ *  - the address usage numbers go to (BOO-243) is in the server of a build made
+ *    on CI, never in its page code, and nowhere in one made off CI.
  *
  * Builds into build/ twice; doesn't start a server (builds don't touch the
  * library, see verify-build-inert).
@@ -28,8 +30,11 @@ const files = (dir: string, ext: string) => {
   return out.map((f) => readFileSync(f, 'utf8'));
 };
 
-function buildWith(flag: '0' | '1') {
-  const r = Bun.spawnSync(['bun', 'run', 'build'], { cwd: root, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, BOOTH_BUILD: '', VITE_BOOTH_CLOUD_FEATURE: flag } });
+const USAGE_URL = 'https://usage.example.test';
+/** Both builds are given the usage address; only the one on CI may use it. */
+function buildWith(flag: '0' | '1', ci: boolean) {
+  const { CI: _ci, ...env } = process.env;
+  const r = Bun.spawnSync(['bun', 'run', 'build'], { cwd: root, stdout: 'pipe', stderr: 'pipe', env: { ...env, ...(ci ? { CI: '1' } : {}), BOOTH_BUILD: '', VITE_BOOTH_CLOUD_FEATURE: flag, BOOTH_USAGE_URL: USAGE_URL, BOOTH_VERSION: 'v12.34.56' } });
   assert(r.exitCode === 0, `build with the flag at ${flag} failed: ${r.stderr.toString().slice(-800)}`);
   return { client: files(join(root, 'build/client/_app'), '.js'), server: files(join(root, 'build/server'), '.js') };
 }
@@ -42,7 +47,7 @@ const restore = (js: string[]) => js.some((s) => s.includes('data-testid="restor
 const gallery = (b: { client: string[]; server: string[] }) => [...b.client, ...b.server].some((s) => s.includes('booth-dev-first-run'));
 assert(readFileSync(join(root, 'src/lib/dev/firstRunStates.ts'), 'utf8').includes('booth-dev-first-run'), 'the gallery lost the marker this looks for');
 
-const off = buildWith('0');
+const off = buildWith('0', true);
 assert(!panel(off.client), 'the release build still ships the Booth Cloud panel');
 assert(!off.client.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')) && !off.server.some((s) => s.includes('VITE_BOOTH_CLOUD_FEATURE')), 'the flag was left as a run-time lookup');
 
@@ -53,7 +58,13 @@ assert(gate(off.server), 'the release build\'s server doesn\'t refuse the cloud 
 assert(!restore(off.client), 'the release build still ships the restore screens');
 assert(!gallery(off), 'the release build carries the first-run gallery');
 
-const on = buildWith('1');
+const address = (js: string[]) => js.some((s) => s.includes('usage.example.test'));
+assert(address(off.server), 'the release build\'s server doesn\'t know where usage numbers go');
+assert(!address(off.client), 'the release build\'s page code carries the usage address');
+assert(off.server.some((s) => s.includes('12.34.56')) && !off.server.some((s) => s.includes('v12.34.56')), 'the release build doesn\'t know its version');
+
+const on = buildWith('1', false);
+assert(!address(on.server) && !address(on.client), 'a build made off CI carries the usage address');
 assert(restore(on.client), 'a local build lost the restore screens');
 assert(!gallery(on), 'a local build carries the first-run gallery');
 assert(panel(on.client), 'a local build lost the Booth Cloud panel');
@@ -71,5 +82,7 @@ assert(pick('true') === '0', `on CI the flag is ${pick('true')}, expected 0`);
 assert(readFileSync(join(root, 'packaging/build-mac.sh'), 'utf8').includes('export VITE_BOOTH_CLOUD_FEATURE="${VITE_BOOTH_CLOUD_FEATURE:-$([ -n "${CI:-}" ] && echo 0 || echo 1)}"'), 'the Intel zip script lost the flag');
 const wf = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
 assert((wf.match(/VITE_BOOTH_CLOUD_FEATURE: '0'/g) ?? []).length === 2, 'the release workflow must pass the flag at 0 to both builds');
+
+assert((wf.match(/BOOTH_USAGE_URL: \$\{\{ secrets\.BOOTH_USAGE_URL \}\}\n          DISCOGS/g) ?? []).length === 2, 'the release workflow must give both builds the usage address');
 
 console.log('OK: release builds leave Booth Cloud out; local builds keep it');

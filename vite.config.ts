@@ -7,6 +7,11 @@ import { defineConfig } from 'vite';
 // has no use for it.
 const discogsKey = (name: string) => JSON.stringify((process.env.BOOTH_BUILD !== 'cloud' && process.env[name]) || '');
 
+// Where usage numbers go (BOO-243): the address, only in builds GitHub makes (they set CI), so a
+// local build never sends any. Server code only, like the key above.
+const usageUrl = () => JSON.stringify((process.env.BOOTH_BUILD !== 'cloud' && process.env.CI && process.env.BOOTH_USAGE_URL) || '');
+const version = () => JSON.stringify(/^v?(\d+\.\d+\.\d+)$/.exec(process.env.BOOTH_VERSION ?? '')?.[1] ?? '0.0.0');
+
 export default defineConfig({
 	plugins: [sveltekit()],
 	// A second dev server (a throwaway one on a scratch library) sets BOOTH_VITE_CACHE_DIR to a
@@ -19,7 +24,9 @@ export default defineConfig({
 		ssr: {
 			define: {
 				'import.meta.env.BOOTH_DISCOGS_KEY': discogsKey('DISCOGS_CONSUMER_KEY'),
-				'import.meta.env.BOOTH_DISCOGS_SECRET': discogsKey('DISCOGS_CONSUMER_SECRET')
+				'import.meta.env.BOOTH_DISCOGS_SECRET': discogsKey('DISCOGS_CONSUMER_SECRET'),
+				'import.meta.env.VITE_BOOTH_USAGE_URL': usageUrl(),
+				'import.meta.env.VITE_BOOTH_VERSION': version()
 			}
 		}
 	}

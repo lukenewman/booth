@@ -45,10 +45,15 @@ jobs:
         with:
           path: packaging/ffmpeg/out/arm64
           key: ffmpeg-arm64-${{ hashFiles('packaging/ffmpeg/build.sh') }}
+      - name: Where usage numbers go
+        env:
+          BOOTH_USAGE_URL: ${{ secrets.BOOTH_USAGE_URL }}
+        run: if [ -z "$BOOTH_USAGE_URL" ]; then echo "::warning::no BOOTH_USAGE_URL; this build asks about usage numbers but never sends any"; fi
       - run: desktop/build.sh
         env:
           VITE_BOOTH_CLOUD_FEATURE: '0'
           BOOTH_VERSION: ${{ github.ref_name }}
+          BOOTH_USAGE_URL: ${{ secrets.BOOTH_USAGE_URL }}
           DISCOGS_CONSUMER_KEY: ${{ secrets.DISCOGS_CONSUMER_KEY }}
           DISCOGS_CONSUMER_SECRET: ${{ secrets.DISCOGS_CONSUMER_SECRET }}
           BOOTH_SIGNING_PASSWORD: ${{ secrets.BOOTH_SIGNING_PASSWORD }}
@@ -73,10 +78,15 @@ jobs:
         with:
           path: packaging/ffmpeg/out/x64
           key: ffmpeg-x64-${{ hashFiles('packaging/ffmpeg/build.sh') }}
+      - name: Where usage numbers go
+        env:
+          BOOTH_USAGE_URL: ${{ secrets.BOOTH_USAGE_URL }}
+        run: if [ -z "$BOOTH_USAGE_URL" ]; then echo "::warning::no BOOTH_USAGE_URL; this build asks about usage numbers but never sends any"; fi
       - run: packaging/build-mac.sh x64
         env:
           VITE_BOOTH_CLOUD_FEATURE: '0'
           BOOTH_VERSION: ${{ github.ref_name }}
+          BOOTH_USAGE_URL: ${{ secrets.BOOTH_USAGE_URL }}
           DISCOGS_CONSUMER_KEY: ${{ secrets.DISCOGS_CONSUMER_KEY }}
           DISCOGS_CONSUMER_SECRET: ${{ secrets.DISCOGS_CONSUMER_SECRET }}
       - run: mv dist/booth-*-mac-x64.zip "dist/booth-${GITHUB_REF_NAME}-intel.zip"
