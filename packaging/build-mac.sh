@@ -6,6 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+packaging/require-discogs-key.sh
 
 VERSION="${BOOTH_VERSION:-$(git describe --tags --always --dirty)}"
 BUN_VERSION="$(bun --version)"

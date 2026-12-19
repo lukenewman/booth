@@ -9,6 +9,7 @@ set -euo pipefail
 ENV="${1:-stable}"
 DESKTOP="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$DESKTOP")"
+"$ROOT/packaging/require-discogs-key.sh"
 
 # Booth Cloud is on in builds made here and off in release builds until billing is in (BOO-238).
 # GitHub Actions sets CI; the release workflow also passes VITE_BOOTH_CLOUD_FEATURE=0 itself.

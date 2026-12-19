@@ -49,6 +49,8 @@ jobs:
         env:
           VITE_BOOTH_CLOUD_FEATURE: '0'
           BOOTH_VERSION: ${{ github.ref_name }}
+          DISCOGS_CONSUMER_KEY: ${{ secrets.DISCOGS_CONSUMER_KEY }}
+          DISCOGS_CONSUMER_SECRET: ${{ secrets.DISCOGS_CONSUMER_SECRET }}
           BOOTH_SIGNING_PASSWORD: ${{ secrets.BOOTH_SIGNING_PASSWORD }}
       - name: Name the installer for people
         run: mv desktop/artifacts/macos-arm64-booth.dmg "desktop/artifacts/booth-${GITHUB_REF_NAME}-apple-silicon.dmg"
@@ -75,6 +77,8 @@ jobs:
         env:
           VITE_BOOTH_CLOUD_FEATURE: '0'
           BOOTH_VERSION: ${{ github.ref_name }}
+          DISCOGS_CONSUMER_KEY: ${{ secrets.DISCOGS_CONSUMER_KEY }}
+          DISCOGS_CONSUMER_SECRET: ${{ secrets.DISCOGS_CONSUMER_SECRET }}
       - run: mv dist/booth-*-mac-x64.zip "dist/booth-${GITHUB_REF_NAME}-intel.zip"
       - uses: actions/upload-artifact@v4
         with:
