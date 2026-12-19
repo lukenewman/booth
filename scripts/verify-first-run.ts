@@ -6,7 +6,9 @@
  *  - quitting resumes: at the question with nothing connected, else at "coming in";
  *  - a sync that finished empty or failed still opens Continue, so nobody is stuck;
  *  - a folder added after the last sync, and a run Booth quit in the middle of,
- *    both read as working, not as done, empty or failed.
+ *    both read as working, not as done, empty or failed;
+ *  - the question about usage numbers (BOO-243) is asked once, past the source
+ *    question, and Continue without an answer is a no that never undoes a yes.
  * In-memory databases only.
  *
  * Run: bun run verify scripts/verify-first-run.ts
@@ -69,7 +71,7 @@ eq(v({ online: false, items: 0 }), 'offline', 'drive unplugged');
 // When Browse has something new to ask for.
 {
   const at = (tracks: number, ...states: FirstRunView['sources'][number]['state'][]): FirstRunView => ({
-    step: 'done', releases: 0, tracks, canContinue: true, notes: [],
+    step: 'done', releases: 0, tracks, canContinue: true, notes: [], askUsage: false,
     sources: states.map((state, i) => ({ id: `s${i}`, kind: 'folder', name: 'x', state, items: 0, problem: null })),
   });
   eq(broughtIn(at(1, 'working'), at(1, 'working')), false, 'nothing new while it still reads');
@@ -185,6 +187,24 @@ eq(saved('BOOTH_NOTES_SEEN'), 'gig', 'dismissing twice stores it once');
 eq(firstRunView(emptyDb, deps()).notes, ['stick', 'settings', 'intake'], 'and leaves the other three');
 dismissNote('stick', deps());
 eq(saved('BOOTH_NOTES_SEEN'), 'gig,stick', 'a second note joins the list');
+
+// The question about usage numbers (BOO-243).
+{
+  const asks = (db: Database, connected: Partial<FirstRunDeps['connected']>, progress: string, answer?: string) => {
+    settings = new Map([['BOOTH_FIRST_RUN', progress], ...(answer ? [['BOOTH_USAGE_SHARE', answer] as [string, string]] : [])]);
+    return firstRunView(db, deps(connected)).askUsage;
+  };
+  eq(asks(emptyDb, {}, 'started'), false, 'not asked at the question');
+  eq([asks(emptyDb, { discogs: true }, 'started'), asks(libraryDb, {}, 'done'), asks(libraryDb, {}, 'existing')], [true, true, true], 'asked while music comes in, after the first run, and of someone already here');
+  eq(['yes', 'no'].flatMap((a) => [asks(emptyDb, { discogs: true }, 'started', a), asks(libraryDb, {}, 'done', a), asks(libraryDb, {}, 'existing', a)]), [false, false, false, false, false, false], 'never once answered, either way');
+
+  settings = new Map([['BOOTH_FIRST_RUN', 'started']]);
+  eq([finishFirstRun(emptyDb, deps({ discogs: true })), saved('BOOTH_USAGE_SHARE')], [false, undefined], 'Continue while closed answers nothing');
+  eq([finishFirstRun(libraryDb, deps({ discogs: true })), saved('BOOTH_USAGE_SHARE')], [true, 'no'], 'Continue without answering is a no');
+  eq(firstRunView(libraryDb, deps({ discogs: true })).askUsage, false, 'so Browse does not ask again');
+  settings = new Map([['BOOTH_FIRST_RUN', 'started'], ['BOOTH_USAGE_SHARE', 'yes']]);
+  eq([finishFirstRun(libraryDb, deps({ discogs: true })), saved('BOOTH_USAGE_SHARE')], [true, 'yes'], 'and Continue leaves a yes alone');
+}
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
 console.log('\nall ok');

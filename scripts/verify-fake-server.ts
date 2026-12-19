@@ -144,13 +144,22 @@ for (const kind of connects) {
   eq([listed.items.map((p) => p.id), open.name, open.isGig], [[made.id], 'Friday', true], 'a new gig can be made and opened');
 }
 {
-  const pinned: FirstRunView = { step: 'coming-in', releases: 1, tracks: 2, sources: [], canContinue: true, notes: ['gig'] };
+  const pinned: FirstRunView = { step: 'coming-in', releases: 1, tracks: 2, sources: [], canContinue: true, notes: ['gig'], askUsage: true };
   eq(await fake({ view: pinned }).view(), pinned, 'a given view is the answer');
 }
 {
   const s = fake({});
   await s.post('/api/first-run', { dismiss: 'gig' });
   eq((await s.view()).notes, ['stick', 'settings', 'intake'], 'a dismissed note stays gone');
+}
+{
+  const s = fake({});
+  await s.folder();
+  s.wait(5);
+  const share = async (share: unknown) => { const r = await s.post('/api/usage', { share }); return [r.status, ((await r.json()) as { choice?: string }).choice ?? null]; };
+  eq([(await s.view()).askUsage, await share('yes'), await share(true), (await s.view()).askUsage], [true, [400, null], [200, 'yes'], false], 'the usage question is asked until answered');
+  await s.post('/api/first-run', { action: 'finish' });
+  eq(((await (await s.f('/api/usage')).json()) as { choice: string }).choice, 'yes', 'and Continue leaves a yes alone');
 }
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }

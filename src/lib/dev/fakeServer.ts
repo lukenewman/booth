@@ -2,6 +2,8 @@
 // what the first run's screens ask, with each source behaving as chosen, and nothing it's asked
 // reaches the real one. What a source is doing comes from the same rules the real server uses.
 import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
+import type { UsageView } from '$lib/server/usage/sharing';
+import { reportText } from '$lib/usageReport';
 import type { LoginStatus } from '$lib/server/sources/discogs/login';
 import { createFakeLibrary } from './fakeLibrary';
 
@@ -30,6 +32,17 @@ const FAILS_WITH: Record<SourceChoice, string> = {
 };
 const seconds = (b: Behaviour) => (b === 'slow' ? 25 : 2);
 
+const none = { open: 0, raised: 0, settled: 0 };
+const USAGE_REPORT = reportText({
+  v: 1, id: '00000000-0000-4000-8000-000000000000', booth: '0.0.0', macos: '15.2', chip: 'apple', week: { from: '2026-12-12', to: '2026-12-19' },
+  library: { tracks: 12_000, releases: 1_500, playlists: 24, withFile: 12_000, managed: 0, leftInPlace: 12_000 },
+  sources: { itunes: 'day', discogs: 'day', rekordbox: null, bandcamp: null, folders: null },
+  attention: { missing: { open: 9, raised: 9, settled: 0 }, duplicate: none, unsupported: none, takeover: none },
+  analysis: { scope: 'requested', speed: 'normal', fastOnBattery: false, files: 37, typicalSeconds: 8.1, slowestSeconds: 21 },
+  backups: { folders: 1, runs: [{ kind: 'folder', took: '15-60m', moved: '100GB+' }] },
+  sticks: { count: 1, syncs: [{ took: '5-15m', tracks: '51-200' }] },
+});
+
 const PLAYLISTS = [
   { sourceId: 'F1', name: 'Gigs', parentId: null, kind: 'folder', count: 0 },
   { sourceId: 'P1', name: 'Warm-up', parentId: 'F1', kind: 'plain', count: 42 },
@@ -46,6 +59,7 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
   const sources: Source[] = [];
   const seen = new Set<NoteKey>();
   let finished = false;
+  let shares: UsageView['choice'] = null;
 
   /** The made-up Discogs login: approved by itself 2 s after it's asked for. */
   let login: { since: number; connected: boolean } | null = null;
@@ -72,7 +86,8 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
     if (o.view) return o.view;
     const total = (what: 'tracks' | 'releases') => sources.filter(bringsAnything).reduce((n, s) => n + BRINGS[s.kind][what], 0);
     const v = { releases: total('releases'), tracks: total('tracks'), sources: sources.map(arriving) };
-    return { step: finished ? 'done' : sources.length ? 'coming-in' : 'question', ...v, canContinue: canContinue(v), notes: NOTE_KEYS.filter((k) => !seen.has(k)) };
+    const step = finished ? 'done' : sources.length ? 'coming-in' : 'question';
+    return { step, ...v, canContinue: canContinue(v), notes: NOTE_KEYS.filter((k) => !seen.has(k)), askUsage: step !== 'question' && shares === null };
   }
 
   const library = createFakeLibrary(view, !!o.furnished);
@@ -102,9 +117,17 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
         if (body.action === 'finish') {
           if (!view().canContinue) return json({ error: 'not_ready' }, 409);
           finished = true;
+          shares ??= 'no';
         } else if (NOTE_KEYS.includes(body.dismiss as NoteKey)) seen.add(body.dismiss as NoteKey);
         else return json({ error: 'unknown_request' }, 400);
         return json(view());
+
+      case 'GET /api/usage':
+        return json({ choice: shares, sends: true, text: USAGE_REPORT } satisfies UsageView);
+      case 'POST /api/usage':
+        if (typeof body.share !== 'boolean') return json({ error: 'unknown_request' }, 400);
+        shares = body.share ? 'yes' : 'no';
+        return json({ choice: shares, sends: true, text: USAGE_REPORT } satisfies UsageView);
 
       case 'GET /api/setup/music':
         return json(sources.some((s) => s.kind === 'itunes')

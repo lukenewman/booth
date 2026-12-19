@@ -34,7 +34,7 @@ export interface FirstRunState {
   press?: string[];
 }
 
-const question: FirstRunView = { step: 'question', releases: 0, tracks: 0, sources: [], canContinue: false, notes: [...NOTE_KEYS] };
+const question: FirstRunView = { step: 'question', releases: 0, tracks: 0, sources: [], canContinue: false, notes: [...NOTE_KEYS], askUsage: false };
 
 const problem = (id: string, title: string, shows: string, body: { problem: string; path?: string; message?: string } | null): FirstRunState => ({
   id: `itunes-${id}`, title: `iTunes: ${title}`, shows, view: question, screen: 'itunes', press: ['Find my iTunes library'],
@@ -51,7 +51,7 @@ const from = (kind: SourceChoice, state: ArrivingSource['state'], items = 0, ove
 });
 const coming = (tracks: number, releases: number, ...sources: ArrivingSource[]): FirstRunView => {
   const v = { tracks, releases, sources };
-  return { step: 'coming-in', ...v, canContinue: canContinue(v), notes: [...NOTE_KEYS] };
+  return { step: 'coming-in', ...v, canContinue: canContinue(v), notes: [...NOTE_KEYS], askUsage: false };
 };
 const imported: Extract<ConnectPhase, { kind: 'done' }> = { kind: 'done', trackCount: 12_400, modifiedAt: '2026-12-01T12:00:00.000Z', failed: false, live: true };
 
@@ -120,6 +120,8 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'coming-failed', title: 'Coming in: a source failed', shows: 'The small line is whatever the source said. Continue still opens.', view: coming(0, 0, from('discogs', 'failed', 0, { problem: 'Discogs didn’t answer (503).' })) },
   { id: 'coming-unread', title: 'Coming in: iTunes couldn’t be read', shows: 'iTunes failed behind another source’s screen.', view: coming(2_870, 312, from('discogs', 'done', 312)), phase: { kind: 'problem', problem: 'no_permission' } },
   { id: 'coming-offline', title: 'Coming in: the drive is gone', shows: 'A folder on a drive that was unplugged.', view: coming(0, 0, from('folder', 'offline', 0, { name: '/Volumes/Old USB/Music' })) },
+  { id: 'coming-usage', title: 'Coming in: the question', shows: 'Whether to share usage numbers, asked once. Continue works without an answer, which counts as no (BOO-243).', view: { ...coming(3_710, 408, from('folder', 'done', 840), from('discogs', 'done', 312)), askUsage: true } },
+  { id: 'coming-usage-answered', title: 'Coming in: answered', shows: 'What’s left of the question after a yes.', view: { ...coming(3_710, 408, from('folder', 'done', 840), from('discogs', 'done', 312)), askUsage: true }, press: ['Yes'] },
 
   inApp('browse', 'Landing in Browse', 'After Continue: their own music.', 'library:all'),
   inApp('note-gig', 'First visit: a gig', 'A gig they just made.', 'playlist:p2', 'gig'),

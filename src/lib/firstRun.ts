@@ -26,6 +26,8 @@ export interface FirstRunView {
   canContinue: boolean;
   /** Notes still to show. Always empty for someone set up before this shipped. */
   notes: NoteKey[];
+  /** Whether to share usage numbers (BOO-243) was never answered, and they're past the source question. */
+  askUsage: boolean;
 }
 
 export interface ArrivalInput {

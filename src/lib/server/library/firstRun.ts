@@ -3,7 +3,7 @@ import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRu
 import { tildePath } from '../sources/local/music_library';
 import { folderStatus } from './folders';
 
-type SettingKey = 'BOOTH_FIRST_RUN' | 'BOOTH_NOTES_SEEN';
+type SettingKey = 'BOOTH_FIRST_RUN' | 'BOOTH_NOTES_SEEN' | 'BOOTH_USAGE_SHARE';
 
 export interface FirstRunDeps {
   /** `other`: rekordbox or Bandcamp, which the first run doesn't offer but which mean Booth was already set up. */
@@ -50,22 +50,28 @@ export function firstRunView(db: Database, deps: FirstRunDeps): FirstRunView {
     deps.write('BOOTH_FIRST_RUN', progress);
   }
   const seen = notesSeen(deps);
+  const step = progress !== 'started' ? 'done' : untouched ? 'question' : 'coming-in';
   return {
-    step: progress !== 'started' ? 'done' : untouched ? 'question' : 'coming-in',
+    step,
     releases,
     tracks,
     sources,
     canContinue: canContinue({ releases, tracks, sources }),
     notes: progress === 'existing' ? [] : NOTE_KEYS.filter((k) => !seen.includes(k)),
+    askUsage: step !== 'question' && !deps.read('BOOTH_USAGE_SHARE'),
   };
 }
 
-/** Continue was pressed. False, writing nothing, while it isn't open; already finished counts as done. */
+/**
+ * Continue was pressed. False, writing nothing, while it isn't open; already finished counts as done.
+ * Leaving the question about usage numbers unanswered is a no.
+ */
 export function finishFirstRun(db: Database, deps: FirstRunDeps): boolean {
   const view = firstRunView(db, deps);
   if (view.step === 'done') return true;
   if (!view.canContinue) return false;
   deps.write('BOOTH_FIRST_RUN', 'done');
+  if (!deps.read('BOOTH_USAGE_SHARE')) deps.write('BOOTH_USAGE_SHARE', 'no');
   return true;
 }
 

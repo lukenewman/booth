@@ -8,6 +8,8 @@
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
   import { importSummary } from '$lib/playlistImport';
+  import { usage } from '$lib/stores/usage.svelte';
+  import UsageQuestion from '../usage/UsageQuestion.svelte';
   import Choices from './Choices.svelte';
 
   let { view }: { view: FirstRunView } = $props();
@@ -101,6 +103,8 @@
 
   <h2>Add another source</h2>
   <Choices small {connected} onPick={(kind) => (firstRun.screen = kind)} />
+
+  {#if view.askUsage || usage.answered}<UsageQuestion place="first-run" />{/if}
 
   <div class="go">
     <span class="hint" role="status">

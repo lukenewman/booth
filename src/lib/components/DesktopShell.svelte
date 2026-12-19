@@ -29,6 +29,8 @@
   import { noteFor } from '$lib/firstRun';
 import RecordingPill from './RecordingPill.svelte';
   import { firstRun } from '$lib/stores/firstRun.svelte';
+  import { usage } from '$lib/stores/usage.svelte';
+  import UsageQuestion from './usage/UsageQuestion.svelte';
   import { hub } from '$lib/stores/hub.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
   import { importSummary } from '$lib/playlistImport';
@@ -154,6 +156,9 @@ import RecordingPill from './RecordingPill.svelte';
     return key && firstRun.view?.step === 'done' && firstRun.view.notes.includes(key) ? key : null;
   });
 
+  // Asked once, here, of anyone whose first run was before the question existed (BOO-243).
+  const asksUsage = $derived(isBrowse && firstRun.view?.step === 'done' && firstRun.view.askUsage && !usage.answered);
+
   // Continue can be pressed with music still arriving: Browse fills in as it lands.
   onMount(() => firstRun.follow());
   // So can playlists picked while connecting iTunes; its own window says how they did when it's open.
@@ -249,6 +254,7 @@ import RecordingPill from './RecordingPill.svelte';
 
   <section class="middle" bind:this={middleEl}>
     {#if note}<FirstVisitNote {note} />{/if}
+    {#if asksUsage}<UsageQuestion place="browse" />{/if}
     {#if isHub}
       <LibraryHub />
     {:else if isStick}
