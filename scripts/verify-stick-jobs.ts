@@ -19,6 +19,9 @@ runMigrations(db);
 const root = mkdtempSync(join(tmpdir(), 'booth-jobs-'));
 createStick(db, 'One', 's1');
 
+/** The history of every sync (BOO-243). */
+const syncs = () => db.prepare(`SELECT outcome, took_ms, tracks, finished_at FROM stick_sync ORDER BY rowid`).all() as { outcome: string | null; took_ms: number; tracks: number | null; finished_at: string | null }[];
+
 let releaseSync: () => void = () => {};
 const states: string[] = [];
 const fakeSync = (async (_db: unknown, _root: string, _sel: unknown, opts: { onProgress?: (p: unknown) => void; signal?: AbortSignal }) => {
@@ -37,6 +40,7 @@ assert(startSync(db, 's1', root, { sync: fakeSync }) === jobFor('s1'), 'a second
 releaseSync();
 await settle(() => jobFor('s1')?.state === 'done');
 assert(jobFor('s1')?.state === 'done' && getStick(db, 's1')?.lastSyncedAt !== null, 'done, and the sync recorded');
+assert(syncs()[0].outcome === 'done' && syncs()[0].tracks === 1 && syncs()[0].finished_at !== null, 'a finished sync is recorded');
 
 // Unplugged mid-sync.
 const gone = join(root, 'gone');
@@ -45,6 +49,7 @@ startSync(db, 's1', gone, { files: () => [], sync: (async () => { rmSync(gone, {
 await settle(() => jobFor('s1')?.state === 'problem');
 const j = jobFor('s1');
 assert(j?.state === 'problem' && j.problem.kind === 'unplugged', 'an unplugged stick ends the job as unplugged');
+assert(syncs()[1].outcome === 'unplugged' && syncs()[1].tracks === null, 'a failed one keeps its kind, not its message');
 
 // Cancelled.
 startSync(db, 's1', root, { files: () => [], sync: fakeSync });
@@ -53,6 +58,12 @@ cancelSync('s1');
 await settle(() => jobFor('s1')?.state === 'problem');
 const c = jobFor('s1');
 assert(c?.state === 'problem' && c.problem.kind === 'cancelled', 'cancel aborts the sync');
+assert(syncs()[2].outcome === 'cancelled', 'a stopped one says so');
+
+// Stopped while still waiting for analysis: the sync never began.
+startSync(db, 's1', root, { sync: fakeSync, files: () => ['f1'], waitForAnalysis: async () => cancelSync('s1') });
+await settle(() => jobFor('s1')?.state === 'problem');
+assert(syncs().length === 3, 'one stopped before the sync began is not recorded');
 
 // The choose screen: the job waits for the stick page's picks.
 type ChooseOpts = { choose?: (rows: unknown[]) => Promise<Record<string, string> | null>; signal?: AbortSignal };
@@ -71,8 +82,10 @@ const ch = jobFor('s1');
 assert(ch?.state === 'choosing' && ch.rows.length === 1 && ch.rows[0].fileId === 'f1', 'the job reaches choosing, with the row');
 assert(chooseFor('s1', {}) === 'incomplete' && jobFor('s1')?.state === 'choosing', 'a pick missing → incomplete, still choosing');
 assert(chooseFor('s1', { f1: 'both' } as never) === 'incomplete', 'a pick that is neither → incomplete');
+await Bun.sleep(300);
 assert(chooseFor('s1', { f1: 'player' }) === 'ok', 'all picked → ok');
 await settle(() => jobFor('s1')?.state === 'done');
+assert(syncs().at(-1)!.took_ms < 200, 'waiting for picks is not counted');
 assert(JSON.stringify(answered) === '{"f1":"player"}' && jobFor('s1')?.state === 'done', 'the sync got the picks and the job is done');
 // stop at the screen
 answered = undefined;
@@ -134,4 +147,16 @@ assert(answered === null && un?.state === 'problem' && un.problem.kind === 'unpl
 db.prepare(`INSERT INTO audio_file (id, path) VALUES ('a', '/a'), ('b', '/b'), ('c', '/c')`).run();
 db.prepare(`INSERT INTO file_analysis (file_id, version, status) VALUES ('a', 1, 'ok'), ('b', 1, 'failed')`).run();
 assert(JSON.stringify(unanalysed(db, ['a', 'b', 'c'])) === '["c"]', 'unanalysed: no row yet (a decode failure is final)');
+
+// A history write that fails never fails the sync.
+db.exec('DROP TABLE stick_sync');
+const warn = console.warn;
+let warned = 0;
+console.warn = () => warned++;
+startSync(db, 's1', root, { files: () => [], sync: fakeSync });
+await settle(() => jobFor('s1')?.state === 'syncing');
+releaseSync();
+await settle(() => jobFor('s1')?.state === 'done');
+console.warn = warn;
+assert(jobFor('s1')?.state === 'done' && warned > 0, 'no history table: the sync still finishes, with a warning');
 if (failures) process.exit(1);

@@ -36,6 +36,7 @@ db.prepare(`INSERT INTO audio_file (id, path) VALUES ('forphan', ?)`).run(join(d
 
 const fakeWave = encodeWaveforms(waveforms(new Float32Array(22050), 22050));
 let dieOn: string | null = null;
+let failOn: string | null = null;
 /** How many of the next workers die while starting up, before they say they're ready. */
 let dieStarting = 0;
 let spawned = 0;
@@ -57,8 +58,9 @@ const spawner: q.WorkerSpawner = () => {
 					onExit(1);
 					return;
 				}
+				if (job.fileId === failOn) return onLine({ fileId: job.fileId, ok: false, error: 'no good' });
 				writeFileSync(`${job.wavePath}.tmp`, fakeWave);
-				onLine({ fileId: job.fileId, ok: true, analysis: { status: 'ok', durationMs: 1000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120 } });
+				onLine({ fileId: job.fileId, ok: true, tookMs: 1234, analysis: { status: 'ok', durationMs: 1000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120 } });
 			});
 		},
 		onLine(cb) { onLine = cb; if (!diesStarting) queueMicrotask(() => cb({ ready: true, grids: true })); },
@@ -93,6 +95,8 @@ q.startAnalysisQueue(db, spawner);
 await settle(() => q.analysisStatus().done === 3);
 assert(q.analysisStatus().done === 3 && q.analysisStatus().total === 3, 'all three analysed');
 assert(loadAnalysis(db, 'fa')?.bpm === 120 && existsSync(join(dir, 'analysis', 'fa.wave')), 'results stored with waveforms');
+const tookMs = (id: string) => (db.prepare(`SELECT took_ms FROM file_analysis WHERE file_id = ?`).get(id) as { took_ms: number | null }).took_ms;
+assert(tookMs('fa') === 1234, 'how long it took is kept');
 await settle(() => q.analysisStatus().running === 0);
 assert(q.analysisStatus().running === 0, 'workers are stopped when nothing is left (frees their memory)');
 
@@ -109,6 +113,7 @@ const before = spawned;
 q.kickAnalysisQueue();
 await settle(() => loadAnalysis(db, 'fb')?.fileSize !== 1 && loadAnalysis(db, 'fa')?.attempts === 1);
 assert(loadAnalysis(db, 'fa')?.attempts === 1 && loadAnalysis(db, 'fa')?.status === 'failed', 'a worker death is counted against its file');
+assert(tookMs('fa') === null, 'and the time of its last good analysis goes');
 assert(spawned > before, 'a replacement worker is spawned');
 await settle(() => q.analysisStatus().running === 0);
 assert(loadAnalysis(db, 'fb')?.status === 'ok', 'the other file still finished');
@@ -154,6 +159,13 @@ assert(q.pendingFiles(db).some((f) => f.fileId === 'fc'), 'a file with only a le
 q.setAnalysisScope('requested');
 utimesSync(files[1].path, new Date(), new Date(Date.now() + 9000));
 assert(q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'on request, an analysed file that changed is pending again');
+
+// A worker that reports failure keeps no time (BOO-243).
+failOn = 'fb';
+q.kickAnalysisQueue();
+await settle(() => loadAnalysis(db, 'fb')?.error === 'no good');
+assert(loadAnalysis(db, 'fb')?.error === 'no good' && tookMs('fb') === null, 'a failed analysis has no time');
+failOn = null;
 
 // A worker that dies while starting up (BOO-320): replaced, up to a limit, and no file is blamed.
 q.setAnalysisScope('library');

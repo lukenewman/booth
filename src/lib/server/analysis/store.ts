@@ -54,6 +54,7 @@ export function saveAnalysis(
 	file: { size: number; mtimeMs: number },
 	result: FileAnalysis | { failed: string },
 	tmpWave?: string,
+	tookMs?: number,
 ): void {
 	let hasWaveform = 0;
 	if (!('failed' in result) && tmpWave && existsSync(tmpWave)) {
@@ -67,8 +68,8 @@ export function saveAnalysis(
 	const r = db
 		.prepare(
 			`INSERT INTO file_analysis (file_id, version, status, file_size, file_mtime_ms, duration_ms, bpm,
-			   grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, start_ms, grid_confidence, key, key_confidence, has_waveform, error, attempts, analysed_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			   grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, start_ms, grid_confidence, key, key_confidence, has_waveform, error, took_ms, attempts, analysed_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 			 ON CONFLICT (file_id) DO UPDATE SET
 			   version = excluded.version, status = excluded.status, file_size = excluded.file_size,
 			   file_mtime_ms = excluded.file_mtime_ms, duration_ms = excluded.duration_ms, bpm = excluded.bpm,
@@ -76,7 +77,7 @@ export function saveAnalysis(
 			   grid_bar_phase = excluded.grid_bar_phase, grid_shift_ms = excluded.grid_shift_ms,
 			   start_ms = excluded.start_ms, grid_confidence = excluded.grid_confidence,
 			   key = excluded.key, key_confidence = excluded.key_confidence,
-			   has_waveform = excluded.has_waveform, error = excluded.error,
+			   has_waveform = excluded.has_waveform, error = excluded.error, took_ms = excluded.took_ms,
 			   attempts = CASE WHEN excluded.status = 'failed' THEN file_analysis.attempts ELSE 0 END,
 			   analysed_at = excluded.analysed_at`,
 		)
@@ -84,6 +85,7 @@ export function saveAnalysis(
 			fileId, ANALYSIS_VERSION, a ? a.status : 'failed', file.size, file.mtimeMs, a?.durationMs ?? null, a?.bpm ?? null,
 			a?.grid?.periodMs ?? null, a?.grid?.offsetMs ?? null, a?.grid?.barPhase ?? null, a?.grid?.shiftMs ?? null,
 			a?.startMs ?? null, a?.confidence ?? null, a?.key?.key ?? null, a?.key?.confidence ?? null, hasWaveform, 'failed' in result ? result.failed : null,
+			a ? (tookMs ?? null) : null,
 		);
 	noteQuietChanges(r.changes);
 }
@@ -95,7 +97,7 @@ export function noteWorkerDeath(db: Database, fileId: string, file: { size: numb
 			`INSERT INTO file_analysis (file_id, version, status, file_size, file_mtime_ms, error, attempts)
 			 VALUES (?, ?, 'failed', ?, ?, 'analysis worker stopped', 1)
 			 ON CONFLICT (file_id) DO UPDATE SET
-			   status = 'failed', error = 'analysis worker stopped', version = excluded.version,
+			   status = 'failed', error = 'analysis worker stopped', took_ms = NULL, version = excluded.version,
 			   attempts = CASE WHEN file_analysis.file_size = excluded.file_size AND file_analysis.file_mtime_ms = excluded.file_mtime_ms
 			                   THEN file_analysis.attempts + 1 ELSE 1 END,
 			   file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms`,

@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { analysisStatus, kickAnalysisQueue } from '../analysis/queue';
 import { desiredState } from './desired';
 import { syncStick, type ChoicePick, type ChoiceRow, type SyncProblem, type SyncProgress, type SyncResult } from './engine';
-import { getStick, recordSync, type Stick } from './sticks';
+import { finishStickSync, getStick, recordSync, startStickSync, type Stick } from './sticks';
 import { writeTracksSoon } from '../library/ownedWritesLive';
 
 export type JobProblem = SyncProblem | { kind: 'unplugged' } | { kind: 'error'; message: string };
@@ -50,6 +50,16 @@ async function waitForQueue(db: Database, fileIds: string[], onWaiting: (n: numb
 		idle = analysisStatus().running === 0 ? idle + 1 : 0;
 		if (idle >= 3) return;
 		await Bun.sleep(2000);
+	}
+}
+
+/** Keeps the history of syncs without ever failing one. */
+function history<T>(write: () => T): T | null {
+	try {
+		return write();
+	} catch (e) {
+		console.warn('[stick] sync history not saved:', (e as Error).message);
+		return null;
 	}
 }
 
@@ -98,7 +108,21 @@ export function startSync(
 	const stick = getStick(db, stickId);
 	const job: Job = { state: { state: 'analysing', waiting: 0 }, abort: new AbortController(), running: true };
 	jobs.set(stickId, job);
+	let syncRow: string | null = null;
+	let syncStarted = 0;
+	/** Time spent on the choose screen, which isn't the sync's. */
+	let pickingMs = 0;
 	const finish = (state: JobState) => {
+		const rowId = syncRow;
+		if (rowId && (state.state === 'done' || state.state === 'problem')) {
+			history(() =>
+				finishStickSync(db, rowId, {
+					outcome: state.state === 'done' ? 'done' : state.problem.kind,
+					tookMs: performance.now() - syncStarted - pickingMs,
+					tracks: state.state === 'done' ? state.result.copied : null,
+				}),
+			);
+		}
 		job.state = state;
 		job.running = false;
 	};
@@ -117,6 +141,8 @@ export function startSync(
 			}
 			if (job.abort.signal.aborted) return finish({ state: 'problem', problem: { kind: 'cancelled', copied: 0 }, at: new Date().toISOString() });
 			job.state = { state: 'syncing', progress: { phase: 'checking', done: 0, total: 0 } };
+			syncStarted = performance.now();
+			syncRow = history(() => startStickSync(db, stickId));
 			const result = await (opts.sync ?? syncStick)(db, root, stick.selection, {
 				confirmTakeover: opts.confirmTakeover,
 				clearRekordbox: opts.clearRekordbox,
@@ -128,8 +154,10 @@ export function startSync(
 				choose: (rows) =>
 					new Promise((resolve) => {
 						const signal = job.abort.signal;
+						const asked = performance.now();
 						const done = (picks: Record<string, ChoicePick> | null) => {
 							clearInterval(unplugged);
+							pickingMs += performance.now() - asked;
 							signal.removeEventListener('abort', stop);
 							job.answer = undefined;
 							job.state = { state: 'syncing', progress: { phase: 'checking', done: 0, total: 0 } };

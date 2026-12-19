@@ -90,6 +90,18 @@ export function recordSync(db: Database, id: string, result: SyncResult): void {
 	db.prepare(`UPDATE stick SET last_synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_playlist_keys = ?, last_result = ? WHERE id = ?`).run(JSON.stringify(playlistKeys), JSON.stringify(rest), id);
 }
 
+/** Starts a row in the history of syncs (BOO-243); one never finished means Booth quit partway. */
+export function startStickSync(db: Database, stickId: string): string {
+	const id = ulid();
+	db.prepare(`INSERT INTO stick_sync (id, stick_id, started_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`).run(id, stickId);
+	return id;
+}
+
+/** `outcome` is 'done' or the problem's kind, never its message. */
+export function finishStickSync(db: Database, rowId: string, r: { outcome: string; tookMs: number; tracks: number | null }): void {
+	db.prepare(`UPDATE stick_sync SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), outcome = ?, took_ms = ?, tracks = ? WHERE id = ?`).run(r.outcome, Math.round(r.tookMs), r.tracks, rowId);
+}
+
 /** Playlists whose stick contents changed since the last sync, including ones added or dropped. */
 export function behindBy(db: Database, s: Stick): { playlists: number; changed: string[] } {
 	const now = desiredState(db, s.selection).playlistKeys;

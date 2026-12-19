@@ -32,10 +32,11 @@ for await (const line of console) {
 		continue;
 	}
 	try {
+		const started = performance.now();
 		const a = await analyzeFile(job.path, model);
 		if (a.waveforms) await Bun.write(`${job.wavePath}.tmp`, encodeWaveforms(a.waveforms));
 		const { waveforms: _, ...rest } = a;
-		send({ fileId: job.fileId, ok: true, analysis: rest });
+		send({ fileId: job.fileId, ok: true, tookMs: Math.round(performance.now() - started), analysis: rest });
 	} catch (e) {
 		send({ fileId: job.fileId, ok: false, error: String((e as Error).message ?? e) });
 	}

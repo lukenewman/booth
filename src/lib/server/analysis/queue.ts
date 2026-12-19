@@ -358,7 +358,7 @@ function startWorker(): void {
 		const job = w.job;
 		if (!job || msg.fileId !== job.fileId || !db) return;
 		w.job = null;
-		if (msg.ok) saveAnalysis(db, job.fileId, job, { ...msg.analysis, waveforms: null as never }, waveformPath(job.fileId) + '.tmp');
+		if (msg.ok) saveAnalysis(db, job.fileId, job, { ...msg.analysis, waveforms: null as never }, waveformPath(job.fileId) + '.tmp', msg.tookMs);
 		else saveAnalysis(db, job.fileId, job, { failed: String(msg.error) });
 		if (msg.ok) {
 			try {
