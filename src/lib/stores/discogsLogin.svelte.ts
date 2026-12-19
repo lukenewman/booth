@@ -31,17 +31,24 @@ class DiscogsLoginStore {
     this.status = { state: 'idle' };
     await fetch(LOGIN, { method: 'DELETE' }).catch(() => null);
     // The approval may have landed a moment before the press.
+    void hub.checkDiscogs();
     void hub.load();
     void firstRun.load();
   }
 
-  /** The panel opened: pick up a login that's waiting (the page may have been reloaded), else start clean. */
+  /** The panel opened: pick up a login that's waiting, or that finished unseen (the page may have been reloaded), else start clean. */
   async resume() {
     if (this.starting || this.status.state === 'waiting') return;
     const run = ++this.#run;
     this.status = { state: 'idle' };
     const status = await this.#ask('GET');
-    if (run === this.#run && status?.state === 'waiting') this.#show(status, run);
+    if (run !== this.#run || !status) return;
+    if (status.state === 'connected') {
+      // The server remembers the last login even if Discogs has refused it since, so ask.
+      await hub.checkDiscogs();
+      if (run !== this.#run || hub.discogsProblem || !hub.discogsUsername) return;
+    } else if (status.state !== 'waiting') return;
+    this.#show(status, run);
   }
 
   #show(status: LoginStatus, run: number) {
@@ -57,7 +64,7 @@ class DiscogsLoginStore {
     if (run === this.#run) this.#show(status ?? this.status, run);
   }
 
-  /** Runs once per login: only a wait can end here. */
+  /** Booth is connected, and this page has just found out. */
   async #connected(username: string) {
     hub.discogsProblem = null;
     hub.discogsUsername = username;

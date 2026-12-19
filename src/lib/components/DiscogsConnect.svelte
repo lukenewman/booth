@@ -11,7 +11,7 @@
   let { again = false, onConnected }: {
     /** Discogs stopped accepting the login Booth has. */
     again?: boolean;
-    /** A login finished while this was open. */
+    /** Booth turned out to be connected while this was open. */
     onConnected?: (username: string) => void;
   } = $props();
 
@@ -30,7 +30,7 @@
 
   let was = '';
   $effect(() => {
-    if (status.state === 'connected' && was === 'waiting') onConnected?.(status.username);
+    if (status.state === 'connected' && was && was !== 'connected') onConnected?.(status.username);
     was = status.state;
   });
 </script>
