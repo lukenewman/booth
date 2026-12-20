@@ -4,6 +4,7 @@
    * place before any screen mounts, so nothing reaches the real one.
    */
   import './ownStorage';
+  import { tick } from 'svelte';
   import DesktopShell from '$lib/components/DesktopShell.svelte';
   import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
   import FirstRun from '$lib/components/firstrun/FirstRun.svelte';
@@ -44,7 +45,10 @@
   }
 
   async function drive(root: HTMLElement) {
-    if (state.pickOption) (await until(`“${state.pickOption}”`, () => [...root.querySelectorAll('label')].find((l) => l.textContent?.trim().startsWith(state.pickOption!)))).click();
+    if (state.pickOption) {
+      (await until(`“${state.pickOption}”`, () => [...root.querySelectorAll('label')].find((l) => l.textContent?.trim().startsWith(state.pickOption!)))).click();
+      await tick(); // the page reacts first: picking can disable the button pressed next
+    }
     for (const label of state.press ?? []) {
       const button = await until(`“${label}”`, () => [...root.querySelectorAll('button')].find((b) => !b.disabled && b.textContent?.trim().startsWith(label)));
       button.click();

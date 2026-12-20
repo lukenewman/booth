@@ -8,6 +8,7 @@
   import { onMount, tick } from 'svelte';
   import { importFailed, importProblem, importProgress, importResult, trackLines, type Bring, type PickedPlaylist, type TracksPreview } from '$lib/rekordboxImport';
   import { rekordboxImport } from '$lib/stores/rekordboxImport.svelte';
+  import ChoiceCards from './ChoiceCards.svelte';
   import Modal from './Modal.svelte';
   import PlaylistImportPanel from './PlaylistImportPanel.svelte';
 
@@ -79,6 +80,12 @@
     preview = body as TracksPreview;
   }
 
+  const cards = $derived<{ value: Bring['kind']; name: string; says: string }[]>([
+    { value: 'library', name: 'Whole collection', says: 'Every track comes in. You can pick playlists to bring along.' },
+    { value: 'playlists', name: 'Only some playlists', says: 'Just the tracks in playlists you pick next.' },
+    ...(firstRun ? [] : [{ value: 'none' as const, name: 'No new tracks', says: 'Only update the tracks already in Booth.' }]),
+  ]);
+
   function choose(next: Bring['kind']) {
     kind = next;
     problem = null;
@@ -132,10 +139,6 @@
   const s = (x: number) => (x === 1 ? '' : 's');
 </script>
 
-{#snippet bringing(value: Bring['kind'], name: string, rest: string)}
-  <label class="option"><input type="radio" name="rekordbox-bring" {value} checked={kind === value} onchange={() => choose(value)} /> <span><em>{name}</em> {rest}</span></label>
-{/snippet}
-
 {#snippet body()}
   <div class="step" tabindex="-1" bind:this={stepEl}>
     {#if view === 'import'}
@@ -173,12 +176,7 @@
       <p class="muted" role="status">Reading the export…</p>
     {:else}
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-      <fieldset class="bring">
-        <legend>What comes in</legend>
-        {@render bringing('library', 'Your whole collection.', 'Every track comes in, and you can pick playlists to bring along.')}
-        {@render bringing('playlists', 'Only the tracks in some playlists.', 'You pick them next.')}
-        {#if !firstRun}{@render bringing('none', 'No new tracks.', 'Only update the tracks already in Booth.')}{/if}
-      </fieldset>
+      <ChoiceCards legend="What should come in?" value={kind} onChoose={choose} options={cards} />
       <div class="counts" aria-live="polite">
         {#if preview}
           {#each trackLines(bring, preview) as line (line)}<p>{line}</p>{/each}
@@ -223,10 +221,7 @@
 <style>
   p { margin: 0 0 8px; line-height: 1.5; }
   .step:focus { outline: none; }
-  legend { padding: 0; margin-bottom: 8px; color: var(--text); font-weight: 600; }
-  .option { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; line-height: 1.5; color: var(--text-muted); cursor: pointer; }
-  .option em { font-style: normal; color: var(--text); }
-  .option input { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
+  legend { padding: 0; margin-bottom: 8px; color: var(--text); font-weight: 500; }
   .counts { margin-top: 10px; min-height: 26px; }
   .counts p { margin-bottom: 4px; color: var(--text); }
   .working { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 20px 0 10px; }
@@ -241,7 +236,6 @@
   .muted, .counts .muted { color: var(--text-subtle); }
   p.problem { color: var(--danger); }
   fieldset { border: 0; padding: 0; margin: 16px 0 0; min-width: 0; }
-  fieldset.bring { margin-top: 0; }
   .choice { display: flex; align-items: center; gap: 8px; line-height: 1.6; color: var(--text); cursor: pointer; }
   .choice input { accent-color: var(--accent); }
   .choice.sub { margin-left: 24px; }
