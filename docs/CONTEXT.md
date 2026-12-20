@@ -767,6 +767,7 @@ Spec `docs/superpowers/specs/2026-12-19-rekordbox-tracks-and-onboarding-design.m
 - **One job on the server** (`library/rekordboxJob.ts`): replace the copy, sync, cues and grids, playlists. Closing the dialog or the window doesn't stop it. If the sync fails, the last copy and choices go back. Its request is saved while it runs (`rekordbox_choice.unfinished`), so quitting partway reads as "didn't finish" and Try again carries on with the same choices. A retry first waits out the launch sync, which takes a while on a big library.
 - **Nothing leaves without being told.** A track gone from a newer export leaves Booth unless iTunes, a folder or Booth's own copy has it. The preview counts those first, and the import is refused if the export or that count has changed since. An export that looks like another library needs "This is the right library" ticked.
 - **The choice only decides what comes in.** Switching it, or taking a song out of a picked playlist, removes nothing. Picked playlists are copied once; importing again brings in their new tracks but leaves Booth's playlist alone.
+- **Relocated onto a file Booth already has** (a folder source reached the new drive first): the old track's star, note and playlists go to that file's track, as for iTunes entries in the Trash.
 - **Names**: iTunes' win over rekordbox's, rekordbox's over a folder's. One file is one track.
 
 Where it differs from iTunes, and why:
@@ -776,7 +777,7 @@ Where it differs from iTunes, and why:
 | Read only when you import | A fresh export could quietly change cues and grids |
 | "No new tracks" | Many people connect rekordbox for its cues alone |
 | A file that isn't there doesn't make a track (one that goes missing later keeps its track) | Old collections hold many dead entries |
-| A track number counts only while the title or artist agrees | rekordbox reuses numbers; iTunes' ids are lasting |
+| A track number counts only while title and artist agree, or one of them plus the length with nothing at the old place | rekordbox reuses numbers; iTunes' ids are lasting |
 | Picked playlists are kept by name, in the database; a renamed one must be picked again | The export has no playlist ids |
 | Album artist is read from the file's tags | The export leaves it out, which would split compilations |
 

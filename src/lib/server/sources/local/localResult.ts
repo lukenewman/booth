@@ -41,7 +41,7 @@ export interface Catalog {
   id: string;
   tracks: CatalogTrack[];
   releases: SourceRelease[];
-  /** Entries not among `tracks` because a good copy is: what Booth kept on them goes to that copy. */
+  /** Files an entry no longer stands for, because it's at another one now: what Booth kept on them goes there. */
   leftOut?: LeftOutEntry[];
   /** The catalog leaves out facts the files have: BPM, rating and genre come from their tags where it gave none. */
   fillFromTags?: boolean;

@@ -5,7 +5,10 @@
  *  - what a newer export would take out is said first, and only tracks
  *    nothing else holds count;
  *  - rekordbox's track numbers can be reused: one only counts as the same
- *    song while its title or artist still agrees;
+ *    song while its title and artist still agree, or one of them does and
+ *    nothing else says otherwise;
+ *  - a track relocated in rekordbox onto a file Booth already has takes its
+ *    star, note and playlists along;
  *  - library syncs read Booth's copy of the export, never the export itself:
  *    moving or deleting it changes nothing, and a lost copy stops the sync;
  *  - one file is one track: iTunes' names win, then rekordbox's, then tags;
@@ -579,6 +582,58 @@ try {
     wipe();
     exported([alpha, bravo], base);
     check('a request that doesn’t say what comes in is refused', (await send(importRoute.POST as never, choices)).status === 400);
+
+    // A number is only a hint: whose song it is decides where stars and notes go.
+    const marksOn = (where: string) => db.prepare(`SELECT t.title, t.starred_at, t.note FROM audio_file f JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id JOIN track t ON t.id = sl.entity_id WHERE f.path = ?`).get(abs(where)) as { title: string; starred_at: string | null; note: string | null } | null;
+    const mark = (title: string) => db.prepare(`UPDATE track SET starred_at = '2026-01-01', note = 'mine' WHERE title = ?`).run(title);
+    for (const oldStays of [true, false]) {
+      const drive = `Drive-${oldStays}`;
+      wipe();
+      audio(A.at);
+      audio(B.at);
+      exported([A, B]);
+      await run({ kind: 'library' });
+      mark('Alpha');
+      audio(`${drive}/a.mp3`, { title: 'Alpha', artist: 'Alpha Artist' });
+      addFolderSource(db, abs(drive));
+      await runFreshSync(db, 'local');
+      if (!oldStays) rmSync(abs(A.at));
+      exported([{ ...A, at: `${drive}/a.mp3` }, B]);
+      const said = (await preview({ kind: 'library' })).body.leaving.tracks;
+      await run({ kind: 'library' });
+      const on = marksOn(`${drive}/a.mp3`);
+      check(`relocated in rekordbox to a file Booth already has: its star and note go there (old file ${oldStays ? 'still there' : 'gone'})`, said === 0 && titles() === 'Alpha,Bravo' && !!on?.starred_at && on.note === 'mine', [said, titles(), on]);
+    }
+
+    wipe();
+    audio(A.at);
+    audio(B.at);
+    const long = 'TotalTime="300"';
+    exported([{ ...A, attrs: long }, B]);
+    await run({ kind: 'library' });
+    mark('Alpha');
+    audio('Music/other.mp3');
+    const stranger: Entry = { id: A.id, name: 'Other Song', artist: 'Alpha Artist', at: 'Music/other.mp3' };
+    for (const [why, attrs, gone] of [['its file still there', long, false], ['another length', 'TotalTime="200"', true]] as const) {
+      if (gone) rmSync(abs(A.at));
+      exported([{ ...stranger, attrs }, B]);
+      const p = (await preview({ kind: 'library' })).body;
+      check(`a number reused for another song by the same artist: the old one is said to leave (${why})`, p.newTracks === 1 && p.leaving.tracks === 1 && p.leaving.starred === 1, p);
+    }
+    await run({ kind: 'library' });
+    check('and its star and note aren’t put on the other song', marksOn('Music/other.mp3')?.title === 'Other Song' && !marksOn('Music/other.mp3')?.starred_at, marksOn('Music/other.mp3'));
+
+    wipe();
+    audio(A.at);
+    exported([{ ...A, attrs: long }]);
+    await run({ kind: 'library' });
+    mark('Alpha');
+    rmSync(abs(A.at));
+    audio('Music/retitled.mp3');
+    exported([{ ...A, name: 'Alpha (Edit)', artist: 'Alpha Artist', at: 'Music/retitled.mp3', attrs: long }]);
+    const retitled = (await preview({ kind: 'library' })).body.leaving.tracks;
+    await run({ kind: 'library' });
+    check('moved and retitled at once: the same length and nothing at the old place, so it’s the same song', retitled === 0 && !!marksOn('Music/retitled.mp3')?.starred_at, [retitled, marksOn('Music/retitled.mp3')]);
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

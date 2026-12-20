@@ -4,7 +4,7 @@ import type { RekordboxTrack } from '../cdj/rekordbox-xml';
 import { handedOverPaths } from '../handover/engine';
 import type { SourcePlaylist } from '../sources/local/musicPlaylists';
 import { looksLikeAnotherLibrary } from '../sources/local/music_live';
-import { inTrash } from '../sources/local/trash_entries';
+import { inTrash, type LeftOutEntry } from '../sources/local/trash_entries';
 import { isUnder } from './fileList';
 import { folderIsReadable, listFolderSources } from './folders';
 import { locatedPaths } from './locate';
@@ -19,7 +19,7 @@ import { trackIdsByPath } from './rekordbox';
  *
  * Unlike iTunes' persistent ids, rekordbox's track numbers start over when a
  * collection is re-created, so an entry is the one Booth knows when it's at
- * the same path, or else has the same number and still the same title or artist.
+ * the same path, or else has the same number and is still the same song (sameSong).
  */
 export type Bring = { kind: 'library' } | { kind: 'playlists'; picked: PickedPlaylist[] } | { kind: 'none' };
 /** A folder's id stands for everything under it, now and later. The name is for when the export no longer has it. */
@@ -71,12 +71,41 @@ export function placeFinder(db: Database): (path: string) => string {
   };
 }
 
-interface Known { number: string; fileId: string; location: string; path: string; names: string | null }
+interface Known { number: string; fileId: string; location: string; path: string; names: string | null; durationMs: number | null }
+
+const SAME_LENGTH_MS = 1000; // the export's lengths are whole seconds
+
+/**
+ * Whether an entry at another path, under a number Booth knows, is still the
+ * same song. Title and artist together say so. One alone doesn't: DJs have many
+ * tracks by one artist, and many called "Intro". Then the length has to agree
+ * too, with nothing left at the old place, as when a file was moved and retitled.
+ */
+function sameSong(row: Known, t: RekordboxTrack): boolean {
+  const names = JSON.parse(row.names ?? '{}') as { title?: string; artist?: string };
+  const title = sameName(t.title, names.title);
+  const artist = sameName(t.artist, names.artist);
+  if (title && artist) return true;
+  if (!title && !artist) return false;
+  return row.durationMs != null && t.durationMs != null && Math.abs(row.durationMs - t.durationMs) <= SAME_LENGTH_MS && !existsSync(row.path);
+}
+
+/** Files the user took out of Booth, at their own place or through Booth's copy. */
+const removedPaths = (db: Database): Set<string> =>
+  new Set(
+    (db.prepare(
+      `SELECT path FROM audio_file WHERE excluded <> 0
+       UNION SELECT o.path FROM audio_file o JOIN audio_file c ON c.copy_of = o.id WHERE c.excluded <> 0`,
+    ).all() as { path: string }[]).map((r) => nfc(r.path)),
+  );
 
 /** Each rekordbox entry Booth has, and the export's entry for it now, if any. One entry answers for at most one. */
 function matchKnown(db: Database, entries: RekordboxTrack[]): Map<Known, RekordboxTrack | null> {
   const rows = db
-    .prepare(`SELECT ce.catalog_id AS number, ce.file_id AS fileId, ce.location, f.path, ce.names FROM catalog_entry ce JOIN audio_file f ON f.id = ce.file_id WHERE ce.catalog = 'rekordbox'`)
+    .prepare(`SELECT ce.catalog_id AS number, ce.file_id AS fileId, ce.location, f.path, ce.names,
+              (SELECT t.duration_ms FROM source_link sl JOIN track t ON t.id = sl.entity_id
+                WHERE sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id) AS durationMs
+         FROM catalog_entry ce JOIN audio_file f ON f.id = ce.file_id WHERE ce.catalog = 'rekordbox'`)
     .all() as Known[];
   const out = new Map<Known, RekordboxTrack | null>();
   if (!rows.length) return out;
@@ -85,6 +114,7 @@ function matchKnown(db: Database, entries: RekordboxTrack[]): Map<Known, Rekordb
   for (const t of entries) byPath.set(nfc(placeOf(t.path)), t);
   for (const t of entries) byPath.set(nfc(t.path), t);
   const byNumber = new Map(entries.map((t) => [t.trackId, t]));
+  const removed = removedPaths(db);
 
   const claimed = new Set<RekordboxTrack>();
   const claim = (row: Known, t: RekordboxTrack | undefined) => {
@@ -97,8 +127,8 @@ function matchKnown(db: Database, entries: RekordboxTrack[]): Map<Known, Rekordb
   for (const r of rows) {
     if (out.get(r)) continue;
     const t = byNumber.get(r.number);
-    const names = JSON.parse(r.names ?? '{}') as { title?: string; artist?: string };
-    if (t && (sameName(t.title, names.title) || sameName(t.artist, names.artist))) claim(r, t);
+    // Onto a file taken out of Booth, the track would go with it: it leaves instead, and is counted.
+    if (t && !removed.has(nfc(placeOf(t.path))) && sameSong(r, t)) claim(r, t);
   }
   return out;
 }
@@ -120,12 +150,7 @@ export function selectTracks(
 
   const placeOf = placeFinder(db);
   const inBooth = trackIdsByPath(db);
-  const removed = new Set(
-    (db.prepare(
-      `SELECT path FROM audio_file WHERE excluded <> 0
-       UNION SELECT o.path FROM audio_file o JOIN audio_file c ON c.copy_of = o.id WHERE c.excluded <> 0`,
-    ).all() as { path: string }[]).map((r) => nfc(r.path)),
-  );
+  const removed = removedPaths(db);
 
   const out: Selection = { tracks: [], newTracks: 0, missingFiles: 0, gone: [] };
   for (const t of entries) {
@@ -175,6 +200,18 @@ export function whatLeaves(db: Database, tracks: RekordboxTrack[]): Leaving {
     inPlaylists: leaving.filter((t) => t.listed).length,
     anotherLibrary: looksLikeAnotherLibrary({ imported: known.size, matched: known.size - unlisted.length }),
   };
+}
+
+/**
+ * Tracks rekordbox now lists at another file. Usually Booth's file row moves
+ * there, but not when Booth already has that file, from a folder or iTunes:
+ * then the old file's track leaves, and what's on it goes to the one that stays.
+ */
+export function relocated(db: Database, tracks: RekordboxTrack[]): LeftOutEntry[] {
+  const placeOf = placeFinder(db);
+  return [...matchKnown(db, onePerFile(tracks))]
+    .filter(([row, t]) => t && nfc(t.path) !== nfc(row.location) && nfc(placeOf(t.path)) !== nfc(row.path))
+    .map(([row, t]) => ({ fileIds: [row.fileId], copyPath: t!.path }));
 }
 
 /**

@@ -60,7 +60,7 @@ This reverses one earlier rule for rekordbox: "catalog sources never create trac
 - **One file is one track.** If iTunes lists it too, iTunes' names win. If only a folder reaches it, rekordbox's names win.
 - **Booth keeps a copy of the export**, replaced by each import, and every library sync reads the copy, the way it reads the copy Booth makes of a live iTunes library. Moving, deleting or re-exporting the original changes nothing until the next import. If the copy is lost while tracks came from it, the sync stops and asks for an import, as it does when the iTunes library is lost.
 - **A file that goes missing later** keeps its track and shows in Needs attention, as iTunes files do. An unplugged drive never removes tracks.
-- **Moved files** are followed by rekordbox's track number, as iTunes' are by its id. Unlike iTunes' ids, the numbers can be reused, so a number only counts when the title or artist still agrees.
+- **Moved files** are followed by rekordbox's track number, as iTunes' are by its id. Unlike iTunes' ids, the numbers can be reused, so a number only counts when the title and artist still agree, or one of them does, the length is the same and nothing is left at the old place. If Booth already has the file at the new place, the star, note and playlists go to that track.
 - **Albums:** the export has no album artist, so it's read from the file's tags; without that, compilations split into one release per artist. Releases group by the same rule as every other source.
 - **The choice only decides what comes in**, as with iTunes. Taking a song out of a playlist, or switching choice, never removes a track from Booth. Deleting it from rekordbox does.
 - **A folder ticked whole** stands for every playlist in it, including ones added later.

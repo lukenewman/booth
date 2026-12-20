@@ -6,7 +6,7 @@ import { env } from '$lib/server/env';
 import { readRekordboxCollection, type RekordboxTrack } from '../../cdj/rekordbox-xml';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import { readRekordboxPlaylists } from '../../library/rekordboxPlaylists';
-import { placeFinder, readBring, selectTracks, settleNumbers } from '../../library/rekordboxTracks';
+import { placeFinder, readBring, relocated, selectTracks, settleNumbers } from '../../library/rekordboxTracks';
 import { readTags, type FileTags } from '../../library/tags';
 import { catalogReleases, pickDefined } from './catalogReleases';
 import { DATE_ADDED_KEY, DATE_ADDED_ORIGIN_KEY } from './date_overlay';
@@ -39,6 +39,7 @@ export async function rekordboxCatalog(db: Database, boothRoot: string): Promise
     throw new Error('Booth’s copy of your rekordbox collection is damaged. Import from rekordbox again in Settings.');
   }
 
+  const leftOut = relocated(db, entries);
   settleNumbers(db, entries);
   const { tracks: selected } = selectTracks(db, entries, playlists, readBring(db) ?? { kind: 'none' }, { boothRoot });
   const albumArtists = await albumArtistsOf(db, selected);
@@ -59,6 +60,7 @@ export async function rekordboxCatalog(db: Database, boothRoot: string): Promise
   return {
     id: 'rekordbox',
     fillFromTags: true,
+    leftOut,
     releases: await catalogReleases(tracks, (x) => x),
     tracks: tracks.map(({ t, title, artist, album, releaseExternalId }) => ({
       catalogId: t.trackId,
