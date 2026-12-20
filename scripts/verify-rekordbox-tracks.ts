@@ -5,15 +5,19 @@
  *  - what a newer export would take out is said first, and only tracks
  *    nothing else holds count;
  *  - rekordbox's track numbers can be reused: one only counts as the same
- *    song while its title or artist still agrees.
- * Made-up tracks in a temp folder, throwaway databases.
+ *    song while its title or artist still agrees;
+ *  - library syncs read Booth's copy of the export, never the export itself:
+ *    moving or deleting it changes nothing, and a lost copy stops the sync;
+ *  - one file is one track: iTunes' names win, then rekordbox's, then tags;
+ *  - a missing, moved or renamed file keeps its track, star and note.
+ * Needs ffmpeg. Made-up tracks in a temp folder, throwaway databases.
  *
  * Run: bun verify scripts/verify-rekordbox-tracks.ts
  */
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const tmp = mkdtempSync(join(tmpdir(), 'booth-rekordbox-tracks-'));
 process.env.BOOTH_DB_PATH = join(tmp, 'data', 'test.db');
@@ -29,12 +33,18 @@ delete process.env.BANDCAMP_USERNAME;
 delete process.env.ITUNES_SCOPE;
 delete process.env.ITUNES_SCOPE_PLAYLISTS;
 mkdirSync(join(tmp, 'data'));
+// A sync looks for missing covers online, behind itself: not from here.
+globalThis.fetch = Object.assign(async () => { throw new Error('no network in this script'); }, { preconnect() {} }) as never;
 
 const { runMigrations } = await import('../src/lib/server/db/migrate');
 const { readRekordboxCollection } = await import('../src/lib/server/cdj/rekordbox-xml');
 const { readRekordboxPlaylists } = await import('../src/lib/server/library/rekordboxPlaylists');
 const { saveImportChoices } = await import('../src/lib/server/grid/rekordboxChoice');
 const { readBring, saveBring, selectTracks, settleNumbers, whatLeaves } = await import('../src/lib/server/library/rekordboxTracks');
+const { getDb } = await import('../src/lib/server/db');
+const { runFreshSync } = await import('../src/lib/server/library/sync_run');
+const { addFolderSource } = await import('../src/lib/server/library/folders');
+const { rekordboxCopyPath } = await import('../src/lib/server/sources/local/rekordboxCatalog');
 type Bring = NonNullable<ReturnType<typeof readBring>>;
 
 let failures = 0;
@@ -76,6 +86,15 @@ const D: Entry = { id: 4, name: 'Delta', at: 'Music/d.mp3' };
 const E: Entry = { id: 5, name: 'Echo', at: 'Music/e.mp3' };
 const five = [A, B, C, D, E];
 const lists: List[] = [{ name: 'warmup', ids: [1] }, { name: 'gigs', lists: [{ name: 'peak', ids: [2] }] }];
+
+let freq = 200;
+/** A made-up song; the same path again is different audio. */
+function audio(at: string, tags: Record<string, string> = {}) {
+  mkdirSync(dirname(abs(at)), { recursive: true });
+  const meta = Object.entries(tags).flatMap(([k, v]) => ['-metadata', `${k}=${v}`]);
+  const r = Bun.spawnSync(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${(freq += 50)}:duration=1`, ...meta, abs(at)]);
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+}
 
 try {
   // ---- Task 1: which entries come in, and which would leave ----
@@ -226,6 +245,114 @@ try {
     ]).tracks;
     const fields = (t: typeof full) => [t.album, t.year, t.trackNumber, t.durationMs, t.genre, t.kind, t.bitRate, t.sampleRate, t.comment];
     check('album, year, length and the rest are read; blank or zero is null', same(fields(full), ['Made Up LP', 1999, 3, 201000, 'House', 'MP3 File', 320, 44100, 'hi']) && fields(bare).every((x) => x === null), [fields(full), fields(bare)]);
+  }
+  // ---- Task 2: Booth's copy of the export becomes tracks ----
+  {
+    const db = getDb();
+    const sync = () => runFreshSync(db, 'local');
+    const one = <T>(sql: string, ...a: string[]) => db.prepare(sql).get(...a) as T | null;
+    const titles = () => (db.prepare(`SELECT title FROM track ORDER BY title`).all() as { title: string }[]).map((r) => r.title).join(',');
+    type Row = { id: string; title: string; starred_at: string | null; note: string | null };
+    const at = (where: string) => db.prepare(`SELECT t.id, t.title, t.starred_at, t.note FROM audio_file f JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id JOIN track t ON t.id = sl.entity_id WHERE f.path = ?`).all(abs(where)) as Row[];
+    const facet = (id: string, key: string) => JSON.parse(one<{ value: string }>(`SELECT value FROM source_facets WHERE entity_kind = 'track' AND source = 'local' AND entity_id = ? AND key = ?`, id, key)?.value ?? 'null');
+    const releases = () => (db.prepare(`SELECT title FROM release ORDER BY title`).all() as { title: string }[]).map((r) => r.title);
+    const missing = () => one<{ n: number }>(`SELECT COUNT(*) AS n FROM finding WHERE kind = 'missing' AND state = 'open'`)!.n;
+    const setCopy = (entries: Entry[], l: List[] = []) => writeFileSync(rekordboxCopyPath(), exportXml(entries, l));
+    const itunes = (entries: { pid: string; name: string; at: string; album: string }[]) => {
+      const tracks = entries.map((e, i) => `<key>${i + 1}</key><dict><key>Track ID</key><integer>${i + 1}</integer><key>Persistent ID</key><string>${e.pid}</string><key>Name</key><string>${e.name}</string><key>Artist</key><string>Made Up</string><key>Album</key><string>${e.album}</string><key>Location</key><string>file://${encodeURI(abs(e.at))}</string></dict>`);
+      writeFileSync(join(tmp, 'Library.xml'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Tracks</key><dict>${tracks.join('')}</dict><key>Playlists</key><array/></dict></plist>`);
+      process.env.ITUNES_XML_PATH = join(tmp, 'Library.xml');
+    };
+
+    for (const e of [A, B, C, D]) audio(e.at);
+    const dated = { ...C, attrs: 'DateAdded="2021-03-04"' };
+    const four = [{ ...A, attrs: 'Album="Alpha LP"' }, B, dated, D];
+    saveImportChoices(db, { grids: false, cues: true, cuesGrid: true });
+    saveBring(db, { kind: 'library' });
+    setCopy(four);
+    writeFileSync(join(tmp, 'rekordbox.xml'), exportXml(four));
+    await sync();
+    check('tracks come in with no iTunes and no folders', titles() === 'Alpha,Bravo,Charlie,Delta', titles());
+    check('date added is rekordbox’s', String(facet(at(C.at)[0].id, 'dateAdded')).startsWith('2021-03-04') && facet(at(C.at)[0].id, 'dateAddedOrigin') === 'reported');
+
+    rmSync(join(tmp, 'rekordbox.xml'));
+    await sync();
+    check('deleting the original export and syncing removes nothing', titles() === 'Alpha,Bravo,Charlie,Delta', titles());
+
+    const refused = async () => { try { await sync(); return ''; } catch (e) { return (e as Error).message; } };
+    renameSync(rekordboxCopyPath(), join(tmp, 'aside.xml'));
+    const lost = await refused();
+    check('the copy gone: the sync stops and nothing is removed', lost.includes('Import from rekordbox again') && titles() === 'Alpha,Bravo,Charlie,Delta', lost);
+    writeFileSync(rekordboxCopyPath(), exportXml(four).slice(0, 400));
+    const damaged = await refused();
+    check('a damaged copy: the same', damaged.includes('Import from rekordbox again') && titles() === 'Alpha,Bravo,Charlie,Delta', damaged);
+    renameSync(join(tmp, 'aside.xml'), rekordboxCopyPath());
+
+    itunes([{ pid: 'AA01', name: 'Alpha (iTunes)', at: A.at, album: 'Alpha From iTunes' }]);
+    await sync();
+    check('in iTunes and rekordbox: one track, iTunes’ name', at(A.at).length === 1 && at(A.at)[0].title === 'Alpha (iTunes)' && titles() === 'Alpha (iTunes),Bravo,Charlie,Delta', titles());
+    check('and no empty release from rekordbox’s name for its album', !releases().includes('Alpha LP') && releases().includes('Alpha From iTunes'), releases());
+
+    // iTunes moves the file; rekordbox's copy still lists the old place.
+    renameSync(abs(A.at), abs('Music/a2.mp3'));
+    itunes([{ pid: 'AA01', name: 'Alpha (iTunes)', at: 'Music/a2.mp3', album: 'Alpha From iTunes' }]);
+    const alphaId = at(A.at)[0].id;
+    for (const round of ['', ', and at the sync after']) {
+      await sync();
+      check(`a file iTunes moved stays one track while rekordbox’s copy lists its old place${round}`, at('Music/a2.mp3')[0]?.id === alphaId && titles() === 'Alpha (iTunes),Bravo,Charlie,Delta' && missing() === 0, [titles(), missing()]);
+    }
+
+    // A folder had it first.
+    audio('Crate/e.mp3', { title: 'Echo (file)', artist: 'Echo Artist', genre: 'House', TBPM: '124' });
+    addFolderSource(db, join(tmp, 'Crate'));
+    await sync();
+    const before = at('Crate/e.mp3')[0];
+    check('scenario: a folder’s track has its tags’ name', before.title === 'Echo (file)');
+    db.prepare(`DELETE FROM source_facets WHERE entity_id = ?`).run(before.id);
+    const echo: Entry = { ...E, at: 'Crate/e.mp3' };
+    setCopy([...four, echo]);
+    await sync();
+    const after = at('Crate/e.mp3');
+    check('in a folder and rekordbox: one track, rekordbox’s name, same track id', after.length === 1 && after[0].id === before.id && after[0].title === 'Echo', after);
+    check('a folder track keeps the BPM and genre from its tags', facet(before.id, 'bpm') === 124 && facet(before.id, 'genre') === 'House', [facet(before.id, 'bpm'), facet(before.id, 'genre')]);
+
+    const sampler = [1, 2, 3].map((n): Entry => ({ id: 10 + n, name: `Cut ${n}`, at: `Music/cut${n}.mp3`, attrs: `Album="Made Up Sampler" Year="2020" TrackNumber="${n}"` }));
+    for (const e of sampler) audio(e.at, { album_artist: 'Various Artists' });
+    setCopy([...four, echo, ...sampler]);
+    await sync();
+    const once = releases().filter((r) => r === 'Made Up Sampler').length;
+    await sync();
+    check('a compilation is one release, also at the next sync', once === 1 && releases().filter((r) => r === 'Made Up Sampler').length === 1, releases());
+    setCopy([...four, echo]);
+    await sync();
+
+    db.prepare(`UPDATE track SET starred_at = '2026-01-01', note = 'mine' WHERE title IN ('Charlie', 'Delta')`).run();
+    rmSync(abs(C.at));
+    await sync();
+    check('a file that goes missing keeps its track and star, and is a finding', !!at(C.at)[0]?.starred_at && missing() === 1, missing());
+
+    const deltaId = at(D.at)[0].id;
+    rmSync(abs(D.at));
+    audio('Music/moved/d.mp3'); // other audio, so only rekordbox's number says it's the same song
+    const moved: Entry = { ...D, at: 'Music/moved/d.mp3' };
+    setCopy([four[0], B, dated, moved, echo]);
+    await sync();
+    const d = at(moved.at)[0];
+    check('a file moved in rekordbox keeps its track, star and note', d?.id === deltaId && !!d.starred_at && d.note === 'mine', d);
+
+    audio('Music/new.mp3');
+    setCopy([four[0], B, dated, { id: D.id, name: 'Newcomer', at: 'Music/new.mp3' }, echo]);
+    await sync();
+    const fresh = at('Music/new.mp3')[0];
+    check('a number reused for another song doesn’t carry the track over', !!fresh && fresh.id !== deltaId && !fresh.starred_at && !titles().includes('Delta'), [fresh, titles()]);
+
+    setCopy([dated, echo]);
+    await sync();
+    check('gone from the copy: leaves; gone from the copy but in iTunes: stays', titles() === 'Alpha (iTunes),Charlie,Echo', titles());
+
+    saveBring(db, { kind: 'none' });
+    await sync();
+    check('switching what comes in to nothing new removes nothing', titles() === 'Alpha (iTunes),Charlie,Echo', titles());
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

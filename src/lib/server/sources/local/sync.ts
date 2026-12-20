@@ -1,6 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { parseFile as parseAudioFile } from 'music-metadata';
+import { readFileSync, statSync } from 'node:fs';
 import { listAudioFiles, runInboxIngest } from './ingest';
 import { buildLocalResult, type Catalog } from './localResult';
 import { folderIsReadable, listFolderSources } from '../../library/folders';
@@ -10,7 +8,9 @@ import { writeTags } from '../../library/tag_writer';
 import { normalizeFilePath } from '../../library/normalize';
 import { bandcampHostFrom } from '../../genres/bandcampHost';
 import { withCompilationArtist } from './compilation';
-import { isSingleReleaseKey, releaseIdForTags } from './release_key';
+import { catalogReleases, pickDefined } from './catalogReleases';
+import { rekordboxCatalog } from './rekordboxCatalog';
+import { releaseIdForTags } from './release_key';
 
 export { releaseIdForTags };
 import { resolvedInboxRoot, resolvedLibraryRoot } from './ingest_env';
@@ -30,12 +30,12 @@ import { parseITunesLibrary, type ITunesTrack } from './parse';
 import { leaveOutTrashed } from './trash_entries';
 import { readScope, scopeKeys, tracksInScope } from './itunes_scope';
 import { readMusicPlaylists } from './musicPlaylists';
-import type { SourceRelease, SyncInput, SyncResult } from '../types';
-import { resolvedArtworkRoot } from '$lib/server/library/artworkPath';
+import type { SyncInput, SyncResult } from '../types';
 
 /**
- * The local sync: Music.app's library when one is set, Booth's folder, the
- * drop folder and any folder sources. Each part is optional, so someone whose
+ * The local sync: Music.app's library when one is set, Booth's copy of
+ * rekordbox's collection when one was imported, Booth's folder, the drop
+ * folder and any folder sources. Each part is optional, so someone whose
  * music is only folders syncs without ever setting up Music.app (BOO-173).
  */
 export async function syncITunesLibrary(): Promise<SyncResult> {
@@ -56,11 +56,12 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
   }
   const music = xmlPath ? await musicCatalog(xmlPath) : null;
   const input = music?.input;
+  const libraryRoot = resolvedLibraryRoot();
+  const rekordbox = await rekordboxCatalog(db, libraryRoot);
 
   // The drop folder moves settled files into Booth's folder first, so this
   // sync already sees them.
   const inboxRoot = resolvedInboxRoot();
-  const libraryRoot = resolvedLibraryRoot();
   // Drops are checked against the library by audio and tagged on arrival.
   const knownAudio = db.prepare(`SELECT 1 FROM audio_file WHERE fingerprint = ? AND present = 1 AND excluded = 0`);
   const ingest = await runInboxIngest(inboxRoot, libraryRoot, {
@@ -78,7 +79,8 @@ export async function syncITunesLibrary(): Promise<SyncResult> {
 
   const built = await buildLocalResult(
     db,
-    { catalogs: music ? [music.catalog] : [], boothFiles: listAudioFiles(libraryRoot, { skip: [inboxRoot] }), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
+    // Music.app first: where both list a file, its names win.
+    { catalogs: [music?.catalog, rekordbox].filter((c) => !!c), boothFiles: listAudioFiles(libraryRoot, { skip: [inboxRoot] }), boothRoot: libraryRoot, folders, groupIdFor: releaseIdForTags },
     { fingerprint: audioFingerprint, readTags },
   );
 
@@ -129,47 +131,8 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
     generatedAt: lib.generatedAt,
   };
 
-  // Group tracks by album; a track with no album is a release of its own.
   const releaseIdOf = (t: ITunesTrack) => releaseIdForTags({ ...t, title: t.name });
-  const groups = new Map<string, { tracks: ITunesTrack[] }>();
-  for (const t of libTracks) {
-    const id = releaseIdOf(t);
-    if (!id) continue;
-    let g = groups.get(id);
-    if (!g) {
-      g = { tracks: [] };
-      groups.set(id, g);
-    }
-    g.tracks.push(t);
-  }
-
-  const releases: SourceRelease[] = [];
-  // Process in parallel batches to keep sync fast without overwhelming the FS.
-  const groupEntries = [...groups.entries()];
-  const BATCH = 20;
-  for (let i = 0; i < groupEntries.length; i += BATCH) {
-    await Promise.all(
-      groupEntries.slice(i, i + BATCH).map(async ([id, g]) => {
-        const rep = g.tracks[0];
-        const release: SourceRelease = {
-          externalId: id,
-          title: isSingleReleaseKey(id) ? rep.name : rep.album!,
-          artist: (rep.albumArtist ?? rep.artist).trim(),
-          year: rep.year,
-          facets: { trackCount: g.tracks.length },
-        };
-        // The hash portion of the key for the cache filename; a single's
-        // keeps its prefix so it can never share an album's file.
-        const hash = id.replace('itunes-album:', '').replace(':', '-');
-        const artworkUrls = await extractArtwork(rep.location, hash);
-        if (artworkUrls) {
-          release.thumbUrl = artworkUrls.thumbUrl;
-          release.coverUrl = artworkUrls.coverUrl;
-        }
-        releases.push(release);
-      }),
-    );
-  }
+  const releases = await catalogReleases(libTracks, (t) => ({ ...t, releaseExternalId: releaseIdOf(t), title: t.name }));
 
   // Acquisition dates recovered from the old MacBook's library, applied here
   // rather than as a one-off backfill: this sync re-parses the live export on
@@ -224,53 +187,4 @@ async function musicCatalog(xmlPath: string): Promise<{ catalog: Catalog; input:
   };
 
   return { catalog, input };
-}
-
-function pickDefined<T extends Record<string, unknown>>(o: T): Partial<T> {
-  const out: Partial<T> = {};
-  for (const k of Object.keys(o) as (keyof T)[]) {
-    if (o[k] !== undefined) out[k] = o[k];
-  }
-  return out;
-}
-
-/**
- * Read embedded cover art from an audio file and cache it in the artwork folder (~/.booth/artwork unless BOOTH_ARTWORK_PATH).
- * Returns the local API URLs for the cached image, or null if no artwork found.
- * Skips file I/O on subsequent calls when the cache file already exists.
- */
-async function extractArtwork(
-  location: string,
-  hash: string,
-): Promise<{ thumbUrl: string; coverUrl: string } | null> {
-  try {
-    const ext = cachedArtworkExt(hash);
-    if (ext) {
-      const url = `/api/artwork/itunes-${hash}.${ext}`;
-      return { thumbUrl: url, coverUrl: url };
-    }
-
-    const filePath = decodeURIComponent(new URL(location).pathname);
-    const metadata = await parseAudioFile(filePath, { duration: false, skipCovers: false });
-    const picture = metadata.common.picture?.[0];
-    if (!picture) return null;
-
-    const imgExt = picture.format === 'image/png' ? 'png' : 'jpg';
-    const dir = resolvedArtworkRoot();
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `itunes-${hash}.${imgExt}`), picture.data);
-
-    const url = `/api/artwork/itunes-${hash}.${imgExt}`;
-    return { thumbUrl: url, coverUrl: url };
-  } catch {
-    return null;
-  }
-}
-
-/** Returns the extension of an already-cached artwork file, or null if not cached. */
-function cachedArtworkExt(hash: string): string | null {
-  for (const ext of ['jpg', 'png']) {
-    if (existsSync(join(resolvedArtworkRoot(), `itunes-${hash}.${ext}`))) return ext;
-  }
-  return null;
 }

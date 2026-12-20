@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import type { FileRow } from './fileList';
 
 /**
- * What catalogs (Music.app now, rekordbox later) say about where files are.
+ * What catalogs (Music.app, rekordbox) say about where files are.
  *
  * A catalog never creates a track. It lists files by location under its own
  * id, and that id is the cheapest way to recognise a file the catalog moved:
@@ -14,6 +14,8 @@ import type { FileRow } from './fileList';
 export interface CatalogRef {
   catalogId: string;
   path: string;
+  /** Where the catalog lists it, when that isn't `path`: the file has moved since (see movedFromListing). */
+  location?: string;
   /** What the catalog calls the file, kept so going back from a managed copy knows what it returns to. */
   names?: CatalogNames;
 }
@@ -64,6 +66,14 @@ export function applyCatalogMoves(db: Database, catalog: string, refs: CatalogRe
   return moved;
 }
 
+/** This catalog's ids whose file has moved away from where the catalog last listed it, and where it is now. */
+export function movedFromListing(db: Database, catalog: string): Map<string, { location: string; path: string }> {
+  const rows = db
+    .prepare(`SELECT ce.catalog_id AS id, ce.location, f.path FROM catalog_entry ce JOIN audio_file f ON f.id = ce.file_id WHERE ce.catalog = ? AND f.path <> ce.location`)
+    .all(catalog) as { id: string; location: string; path: string }[];
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
 /**
  * After scanning: record which file each listing points at, and forget
  * listings this catalog no longer has. The file rows themselves stay.
@@ -86,7 +96,7 @@ export function recordCatalogEntries(
   db.transaction(() => {
     for (const r of refs) {
       const file = files.get(r.path);
-      if (file) upsert.run(catalog, r.catalogId, file.id, r.path, stamp, r.names ? JSON.stringify(r.names) : null);
+      if (file) upsert.run(catalog, r.catalogId, file.id, r.location ?? r.path, stamp, r.names ? JSON.stringify(r.names) : null);
     }
     for (const { catalog_id } of db.prepare(`SELECT catalog_id FROM catalog_entry WHERE catalog = ?`).all(catalog) as { catalog_id: string }[]) {
       if (!listed.has(catalog_id)) drop.run(catalog, catalog_id);

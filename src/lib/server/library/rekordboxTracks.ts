@@ -62,7 +62,7 @@ function onePerFile(tracks: RekordboxTrack[]): RekordboxTrack[] {
 }
 
 /** Where Booth takes a listed path to be, as buildLocalResult does: a handed-over or located file's old path means where it is now. */
-function placeFinder(db: Database): (path: string) => string {
+export function placeFinder(db: Database): (path: string) => string {
   const handedOver = handedOverPaths(db);
   const located = locatedPaths(db);
   return (path) => {

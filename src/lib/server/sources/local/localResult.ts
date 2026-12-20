@@ -1,8 +1,10 @@
 import type { Database } from 'bun:sqlite';
-import { applyCatalogMoves, recordCatalogEntries, type CatalogRef } from '../../library/catalogs';
+import { existsSync } from 'node:fs';
+import { applyCatalogMoves, movedFromListing, recordCatalogEntries, type CatalogRef } from '../../library/catalogs';
 import { copiesByOriginal, fileById, fileByPath, trackedFilesUnder, knownPathsByNfc, scanFiles, type FileListDeps, type FileRow, type FileScanSummary } from '../../library/fileList';
 import type { FileTags } from '../../library/tags';
 import type { SourceRelease, SourceTrack } from '../types';
+import { pickDefined } from './catalogReleases';
 import { DATE_ADDED_KEY } from './date_overlay';
 import { ingestedFromFiles } from './ingest';
 import { isSingleReleaseKey } from './release_key';
@@ -14,7 +16,7 @@ import { locatedPaths } from '../../library/locate';
 /**
  * The local source's result, built from the file list.
  *
- * Files come from two places: locations a catalog lists (Music.app today) and
+ * Files come from two places: locations a catalog lists (Music.app, rekordbox) and
  * Booth's own folder. Every file becomes at most one track, keyed by its
  * file-list id. Where a catalog lists the file, the catalog's facets are used,
  * and its names too, unless the file is a managed copy carrying Booth's tags:
@@ -41,6 +43,8 @@ export interface Catalog {
   releases: SourceRelease[];
   /** Entries not among `tracks` because a good copy is: what Booth kept on them goes to that copy. */
   leftOut?: LeftOutEntry[];
+  /** The catalog leaves out facts the files have: BPM, rating and genre come from their tags where it gave none. */
+  fillFromTags?: boolean;
 }
 
 /** A folder source as the sync found it. An offline folder (unplugged drive) has no files listed. */
@@ -111,6 +115,8 @@ export async function buildLocalResult(
   const boothOffline = boothKept.length > 0;
   const offlineRows = [...folders.flatMap((f) => f.kept), ...boothKept];
 
+  /** Entries whose file another catalog has since moved: where this one still lists it. */
+  const listedAt = new Map<CatalogTrack, string>();
   const refsOf = (c: Catalog): CatalogRef[] => {
     const rel = new Map(c.releases.map((r) => [r.externalId, r]));
     return c.tracks.map((t) => {
@@ -119,6 +125,7 @@ export async function buildLocalResult(
       return {
         catalogId: t.catalogId,
         path: t.path,
+        ...(listedAt.has(t) ? { location: listedAt.get(t) } : {}),
         names: { title: t.track.title, artist: t.track.artist, album: t.track.album, albumArtist: r?.artist, year: r?.year ?? undefined, trackNumber: Number.isFinite(no) ? no : undefined },
       };
     });
@@ -126,6 +133,19 @@ export async function buildLocalResult(
 
   let catalogMoves = 0;
   for (const c of catalogs) catalogMoves += applyCatalogMoves(db, c.id, refsOf(c));
+  // Two catalogs can list one file, and only one of them hear that it moved:
+  // iTunes renames a folder, and rekordbox's copy lists the old place until
+  // the next import. That entry is the file where it is now, not a second,
+  // missing one.
+  for (const c of catalogs) {
+    const movedOn = movedFromListing(db, c.id);
+    for (const t of c.tracks) {
+      const now = movedOn.get(t.catalogId);
+      if (!now || now.location !== t.path || existsSync(t.path)) continue;
+      listedAt.set(t, t.path);
+      t.path = now.path;
+    }
+  }
 
   // Booth's copies are always asked about, so a copy that went missing is
   // seen as missing rather than quietly not listed by the folder walk.
@@ -164,10 +184,18 @@ export async function buildLocalResult(
   const catalogReleases = new Map(catalogs.flatMap((c) => c.releases.map((r) => [r.externalId, r] as const)));
   const ownedReleases = new Map<string, SourceRelease>();
   for (const c of catalogs) {
-    for (const r of c.releases) if (!releases.has(r.externalId)) releases.set(r.externalId, r);
+    // An album whose every track an earlier catalog named would be a release with nothing on it.
+    const taken = (ct: CatalogTrack) => { const f = standIn(files.get(ct.path)); return !!f && emitted.has(f.id); };
+    const mine = new Set(c.tracks.filter((ct) => !taken(ct)).map((ct) => ct.track.releaseExternalId));
+    const named = new Set(c.tracks.map((ct) => ct.track.releaseExternalId));
+    for (const r of c.releases) {
+      if (releases.has(r.externalId) || (named.has(r.externalId) && !mine.has(r.externalId))) continue;
+      releases.set(r.externalId, r);
+    }
     for (const ct of c.tracks) {
       const file = standIn(files.get(ct.path));
       if (!file || file.excluded || emitted.has(file.id)) continue;
+      if (c.fillFromTags) ct.track.facets = { ...pickDefined({ bpm: file.tags?.bpm, rating: file.tags?.rating, genre: file.tags?.genre }), ...ct.track.facets };
       emitted.add(file.id);
       const owned = ownedNames(file, input.groupIdFor);
       if (!owned) {
