@@ -153,9 +153,19 @@
     {:else}
       <fieldset class="bringing">
         <legend>What should come in?</legend>
-        <label><input type="radio" name="bringing" value="library" bind:group={musicLibrary.bringing} /> <span><em>Your whole library.</em> Every track comes in, and you can pick playlists to bring along.</span></label>
-        <label><input type="radio" name="bringing" value="playlists" bind:group={musicLibrary.bringing} /> <span><em>Only the tracks in some playlists.</em> You pick them once Booth has read your library.</span></label>
-        <p class="note">You can change this later in Settings. Tracks already in Booth stay either way.</p>
+        <div class="cards">
+          <label>
+            <input type="radio" name="bringing" value="library" bind:group={musicLibrary.bringing} />
+            <span class="name">Whole library<span class="tick" aria-hidden="true">✓</span></span>
+            <span>Every track comes in. You can pick playlists to bring along.</span>
+          </label>
+          <label>
+            <input type="radio" name="bringing" value="playlists" bind:group={musicLibrary.bringing} />
+            <span class="name">Only some playlists<span class="tick" aria-hidden="true">✓</span></span>
+            <span>Just the tracks in playlists you pick, once Booth has read your library.</span>
+          </label>
+        </div>
+        <p class="note">You can change this later in Settings.</p>
       </fieldset>
       <HeadsUp>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</HeadsUp>
     {/if}
@@ -202,9 +212,17 @@
 
   .bringing { border: 0; padding: 0; margin: 0 0 14px; }
   .bringing legend { padding: 0; margin-bottom: 8px; color: var(--text); font-weight: 500; }
-  .bringing label { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; line-height: 1.5; color: var(--text-muted); cursor: pointer; }
-  .bringing input { flex: none; width: auto; height: auto; padding: 0; margin: 4px 0 0; accent-color: var(--accent); }
-  .bringing .note { margin: 4px 0 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .cards label { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; line-height: 1.45; font-size: 13px; color: var(--text-muted); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 8px; cursor: pointer; }
+  .cards label:hover { border-color: var(--text-subtle); }
+  .cards label:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+  .cards label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Still there for the keyboard and screen readers; the card shows the choice. */
+  .cards input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; }
+  .cards .name { display: flex; justify-content: space-between; gap: 8px; color: var(--text); font-weight: 500; }
+  .tick { visibility: hidden; color: var(--accent-strong); }
+  .cards label:has(:checked) .tick { visibility: visible; }
+  .connect .bringing .note:not(:global(.heads-up p)) { margin: 10px 0 0; }
   .playlists { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
   .playlists :global(.import) { margin: 0; padding: 0; border: 0; }
   /* Bringing them is what this step is asking; elsewhere the panel is one thing among several. */
