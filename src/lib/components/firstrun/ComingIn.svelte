@@ -23,8 +23,10 @@
 
   // Still looking for the library, or couldn't read it: the server has nothing to list for it yet.
   const unlisted = $derived(!view.sources.some((s) => s.kind === 'itunes') && (phase.kind === 'checking' || phase.kind === 'problem'));
+  // Trying rekordbox again can wait a while for a sync to finish: say it's on its way at once.
+  const sources = $derived(view.sources.map((s): ArrivingSource => (s.kind === 'rekordbox' && rekordboxImport.starting ? { ...s, state: 'working', problem: null } : s)));
   // rekordbox can be imported again while nothing came of it: a drive to plug in, another export.
-  const connected = $derived(view.sources.filter((s) => s.kind !== 'folder' && !(s.kind === 'rekordbox' && (s.state === 'empty' || s.state === 'failed'))).map((s) => s.kind));
+  const connected = $derived(sources.filter((s) => s.kind !== 'folder' && !(s.kind === 'rekordbox' && (s.state === 'empty' || s.state === 'failed'))).map((s) => s.kind));
 
   // What the import itself says, beyond its count: the step it's on, files it couldn't find, playlists.
   const rb = $derived(rekordboxImport.state);
@@ -88,7 +90,7 @@
   <p class="totals"><strong>{fmt.format(view.tracks)}</strong> {view.tracks === 1 ? 'track' : 'tracks'} <span class="dot" aria-hidden="true">·</span> <strong>{fmt.format(view.releases)}</strong> {view.releases === 1 ? 'release' : 'releases'}</p>
 
   <ul class="sources" aria-live="polite">
-    {#each view.sources as s (s.id)}
+    {#each sources as s (s.id)}
       <li class={s.state}>
         <span class="mark" aria-hidden="true">{s.state === 'done' ? '✓' : s.state === 'failed' ? '!' : s.state === 'working' ? '' : '–'}</span>
         <div class="about">

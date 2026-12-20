@@ -23,9 +23,9 @@ class FirstRunStore {
   #sent = 0;
   #shown = 0;
 
-  /** A source is being read, or iTunes is still being looked for, which the server can't know about yet. */
+  /** A source is being read, or is about to be: iTunes still being looked for, a rekordbox import waiting its turn. */
   get arriving(): boolean {
-    return stillArriving(this.view) || musicLibrary.busy;
+    return stillArriving(this.view) || musicLibrary.busy || rekordboxImport.starting;
   }
 
   async load() {
