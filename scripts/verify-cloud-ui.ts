@@ -458,12 +458,12 @@ onPaused = null;
 await send('Fetch.disable');
 
 // ---- (g) Nothing that needs the Mac ------------------------------------------------------------
-const desktopOnly = `[...document.querySelectorAll('.bar .transport, .player-bar, audio, .idx-transport, .index.playable, .cover-btn, .cover-file, .title-edit, .record-cta, .takeover, [aria-label^="Play"], [title^="Play"]')].map((e) => e.className || e.tagName)`;
+const desktopOnly = `[...document.querySelectorAll('.bar .transport, .player-bar, audio, .idx-transport, .index.playable, .cover-btn, .cover-file, .title-edit, .record-cta, .takeover, .takeover-control, [aria-label^="Play"], [title^="Play"]')].map((e) => e.className || e.tagName)`;
 assert((await js<string[]>(desktopOnly)).length === 0, `no desktop-only controls in the library: ${await js(desktopOnly)}`);
 await tap(`.card-btn[data-id="${fx.release}"]`);
 await waitFor(`document.querySelectorAll('.track-row').length === 3`, 'the release tracklist');
 assert((await js<string[]>(desktopOnly)).length === 0, `no play buttons, cover upload, rename or takeover on the release: ${await js(desktopOnly)}`);
-assert(!/let Booth manage|Record from vinyl|Change cover/.test(await bodyText()), 'no takeover, record or cover text on the release');
+assert(!/Record from vinyl|Change cover/.test(await bodyText()), 'no record or cover text on the release');
 shots.push(await screenshot('g-release'));
 
 // Nothing on these screens asked for something only the Mac can do; a request that does gets the toast.

@@ -70,7 +70,7 @@
     const res = await fetch(`/api/takeover/release/${encodeURIComponent(releaseId)}`, { method: 'DELETE' });
     busy = false;
     undoing = null;
-    problem = res.ok ? null : ((await res.json()).error ?? 'Couldn’t go back.');
+    problem = res.ok ? null : ((await res.json()).error ?? 'Couldn’t unmanage it.');
     await load();
   }
 
@@ -97,7 +97,7 @@
       onCancel={() => (sample = null)} />
   {:else if sample}
     <ManagedWhy />
-    <p class="after">Other apps, like rekordbox, keep using the originals until you hand over, so they won’t see changes Booth makes to these releases.</p>
+    <p class="after">Other apps, like rekordbox, keep using the originals until you choose “Use everywhere” on a release’s page, so they won’t see changes Booth makes to these releases.</p>
     <ul class="sample">
       {#each sample.releases as r (r.releaseId)}
         <li><span class="rtitle">{r.title}</span> <span class="sub">— {r.artist} · {r.files} file{r.files === 1 ? '' : 's'}</span>
@@ -113,7 +113,7 @@
     </div>
   {:else if status}
     {#if !status.owned.length}
-      <p>Booth reads your music where it is: those releases are <em>linked</em>. Letting Booth manage a release means its stars, notes and edits live in the files themselves. Try it on a few releases first; you can go back on any of them.</p>
+      <p>Booth reads your music where it is: those releases are <em>linked</em>. Letting Booth manage a release means its stars, notes and edits live in the files themselves. Try it on a few releases first; you can unmanage any of them.</p>
     {/if}
     {#if status.lastRun && (status.lastRun.failed.length || status.lastRun.error || status.lastRun.state === 'stopped')}
       <p class="warn">
@@ -143,11 +143,11 @@
           {#if o.copies < o.files}
             <span class="sub right">added through Add to Library</span>
           {:else if undoing?.releaseId === o.releaseId}
-            <span class="confirm">{o.loose ? 'The track goes back to its linked file' : 'The tracks go back to the linked files'} and Booth deletes its {o.files} cop{o.files === 1 ? 'y' : 'ies'}. Stars, notes and playlists stay.
-              <button class="button secondary" disabled={busy} onclick={() => undo(o.releaseId)}>Go back</button>
-              <button class="link" onclick={() => (undoing = null)}>cancel</button></span>
+            <span class="confirm">Booth deletes its {o.files} cop{o.files === 1 ? 'y' : 'ies'} and plays your originals again. Stars, notes and playlists stay.
+              <button class="button secondary" disabled={busy} onclick={() => undo(o.releaseId)}>Unmanage</button>
+              <button class="link" onclick={() => (undoing = null)}>Cancel</button></span>
           {:else}
-            <button class="link right" onclick={() => (undoing = { releaseId: o.releaseId, files: o.files })}>go back…</button>
+            <button class="link right" onclick={() => (undoing = { releaseId: o.releaseId, files: o.files })}>Unmanage…</button>
           {/if}
         </div>
       {/each}

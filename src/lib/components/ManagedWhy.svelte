@@ -8,7 +8,7 @@
     <li>Booth keeps the files tidy and correct without touching the ones other music apps rely on.</li>
     <li>Another app moving, deleting or re-downloading things no longer affects Booth.</li>
   </ul>
-  <p><strong>What happens:</strong> Booth copies each release into its own folder, checks the copy, and plays it from there. Your originals stay where they are, so this uses extra disk space for now. Later you can hand over to Booth and clear the originals out to get the space back. Until then you can go back on any release.</p>
+  <p><strong>What happens:</strong> Booth copies each release into its own folder, checks the copy, and plays it from there. Your originals stay where they are, so this uses extra disk space for now. Later you can choose “Use everywhere” on a release, so your other apps play Booth’s copies too, and clear the originals out to get the space back. Until then you can unmanage any release.</p>
 </div>
 
 <style>

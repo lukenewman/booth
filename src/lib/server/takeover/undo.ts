@@ -80,7 +80,7 @@ export async function undoRelease(db: Database, deps: { fingerprint(path: string
     const rows = copiesOf(db, releaseId);
     if (!rows.length) throw new TakeoverError('Booth doesn’t manage this release.');
     if (db.prepare(`SELECT 1 FROM handover_file WHERE unit = ?`).get(releaseId)) {
-      throw new TakeoverError('The Music app and rekordbox now use Booth’s copies of this release. Hand it back first, then go back.');
+      throw new TakeoverError('The Music app and rekordbox now use Booth’s copies of this release. Hand it back first, then unmanage it.');
     }
     const listed = db.prepare(`SELECT 1 FROM catalog_entry WHERE file_id = ?`);
     const folders = listFolderSources(db);
