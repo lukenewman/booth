@@ -27,6 +27,7 @@
     if (path === '/api/backup') return answer(fixture.backup);
     if (path === '/api/analysis') return answer(fixture.analysis && earlier ? { ...fixture.analysis, done: earlier.done } : fixture.analysis);
     if (path === '/api/analysis/failures') return json({ groups: fixture.failures ?? [] });
+    if (path === '/api/rekordbox/import') return json(fixture.rekordboxImport ?? { phase: 'idle' });
     if (path === '/api/setup/discogs') return json({ status: fixture.discogsProblem ? 'invalid_token' : 'ok' });
     console.info('[hub-gallery] not sent:', path);
     return json({});

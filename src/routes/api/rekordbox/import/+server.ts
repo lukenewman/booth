@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { previewRekordboxImport } from '$lib/server/library/rekordboxImport';
-import { importFinished, ImportRefused, importStateNow, previewTracks, retryImport, startImport, type ImportRequest } from '$lib/server/library/rekordboxJob';
+import { ImportRefused, importStateNow, retryImport, startImport, type ImportRequest } from '$lib/server/library/rekordboxJob';
 import { asBring, connectedExport, unreadable } from '$lib/server/library/rekordboxRequest';
 import { readBring, type Bring } from '$lib/server/library/rekordboxTracks';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
@@ -46,9 +46,6 @@ export const POST: RequestHandler = async ({ request }) => {
 	const path = connectedExport();
 	if (typeof path !== 'string') return path;
 
-	// TODO(BOO-341): the import dialog before its new choices sends only these three. Goes when the dialog does.
-	if (body && !('bring' in body)) return importAsBefore(path, choices);
-
 	const bring = asBring(body?.bring);
 	const seen = previewed as { modifiedAt?: unknown; leaving?: unknown } | null | undefined;
 	if (!bring || (bring.kind === 'playlists' && !bring.picked.length) || typeof seen?.modifiedAt !== 'string' || typeof seen.leaving !== 'number') {
@@ -73,16 +70,4 @@ async function answer(path: string, start: (path: string) => ReturnType<typeof s
 		console.warn('[rekordbox] import failed to start:', e);
 		return json({ problem: 'import_failed' }, { status: 500 });
 	}
-}
-
-/** What comes in stays as last chosen (none, at first), and the answer waits for the import to finish. Never takes a track out. */
-async function importAsBefore(path: string, choices: ImportRequest['choices']): Promise<Response> {
-	const db = getDb();
-	const bring = readBring(db) ?? { kind: 'none' };
-	let modifiedAt: string;
-	try { modifiedAt = previewTracks(db, path, bring).modifiedAt; } catch { return unreadable(path); }
-	const res = await answer(path, () => startImport(db, path, { bring, choices, playlists: [], previewed: { modifiedAt, leaving: 0 }, rightLibrary: false }));
-	if (res.status !== 202) return res;
-	const state = await importFinished(db);
-	return state.phase === 'done' ? json(state) : json({ problem: 'import_failed' }, { status: 500 });
 }

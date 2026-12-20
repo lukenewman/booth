@@ -47,18 +47,11 @@
 
   // Connecting iTunes asks about playlists itself; the panel under it would ask twice.
   const connectAsks = $derived(hub.appleMusicConnect && musicLibrary.pick.kind !== 'none' && musicLibrary.pick.kind !== 'done');
-  // Set when rekordbox's first import lands, so the playlist picker opens as its last step (BOO-221).
-  let offerPlaylists = $state(false);
   // Keeps the switch to reading live showing its progress once the library counts as live.
   let switchingToLive = $state(false);
 
   $effect(() => {
-    if (!hub.modal) { offerPlaylists = false; switchingToLive = false; }
-  });
-  // A connect in one source's window offers only there.
-  $effect(() => {
-    void key;
-    offerPlaylists = false;
+    if (!hub.modal) switchingToLive = false;
   });
 </script>
 
@@ -78,8 +71,8 @@
         {#if !musicLibrary.busy && !connectAsks && !hub.appleMusicConnect && hub.summary?.sources.appleMusic}<MusicScopeSetting onChanged={bump} />{/if}
         {#if !musicLibrary.busy && !connectAsks}<PlaylistImportPanel available={!!hub.summary?.sources.appleMusic} />{/if}
       {:else if key === 'rekordbox'}
-        <RekordboxPanel onConnected={bump} onFirstImport={() => (offerPlaylists = true)} />
-        <PlaylistImportPanel source="rekordbox" app="rekordbox" offer={offerPlaylists} />
+        <RekordboxPanel onConnected={bump} />
+        <PlaylistImportPanel source="rekordbox" app="rekordbox" available={!!hub.summary?.sources.rekordbox} />
       {:else if key === 'discogs'}
         {#if discogsNeedsLogin}
           <!-- The login's store refreshes the hub, which closes this step. -->

@@ -2,6 +2,7 @@
 // endpoints behind Settings and the title bar's icons would answer, so the real cards and icons
 // draw it without a real library behind them.
 import type { HubSummary } from '$lib/hub';
+import type { ImportState } from '$lib/rekordboxImport';
 import type { AnalysisStatus } from '$lib/statusIcons';
 import type { FailureGroup, FailureReason } from '$lib/analysisFailures';
 import type { StatusPopover } from '$lib/stores/statusBar.svelte';
@@ -18,6 +19,8 @@ export interface HubState {
   analysis: AnalysisStatus | null;
   discogsProblem?: boolean;
   syncing?: 'local' | 'discogs';
+  /** How the rekordbox import stands, when the page asks. */
+  rekordboxImport?: ImportState;
   /** The status icon whose popover is open. */
   open?: StatusPopover;
   /** Why files failed, for a state whose analysis has failures. */
@@ -42,6 +45,8 @@ function sources(s: Partial<Omit<Sources, 'anyConnected'>> = {}): Sources {
     folders: [],
     localLastSyncedAt: null,
     rekordboxImportedAt: null,
+    rekordboxExportedAt: null,
+    rekordboxImport: null,
     ...s,
   };
   return { ...full, anyConnected: full.appleMusic || full.rekordbox || full.bandcamp || full.discogs.connected || full.folders.length > 0 };
@@ -147,7 +152,7 @@ export const HUB_STATES: HubState[] = [
     title: 'rekordbox only',
     shows: 'A DJ who only uses rekordbox. Hand-over names rekordbox alone.',
     summary: {
-      sources: sources({ rekordbox: true, localLastSyncedAt: daysAgo(3), rekordboxImportedAt: daysAgo(3) }),
+      sources: sources({ rekordbox: true, localLastSyncedAt: daysAgo(3), rekordboxImportedAt: daysAgo(3), rekordboxExportedAt: daysAgo(4) }),
       attention: [],
       files: { releases: 820, managed: 0, handedOver: 0, keptOriginals: 0 },
       drop: waitingDrop,
@@ -156,6 +161,22 @@ export const HUB_STATES: HubState[] = [
     },
     backup: backup([dest('/Volumes/Backup Drive', { days: null })]),
     analysis: analysis({ library: 6100, analysed: 340 }),
+  },
+  {
+    id: 'rekordbox-importing',
+    title: 'Importing from rekordbox',
+    shows: 'The import carries on with its window closed; the row says which step it’s on.',
+    ...settled,
+    summary: { ...settled.summary!, sources: sources({ rekordbox: true, rekordboxExportedAt: daysAgo(1), rekordboxImport: 'importing' }) },
+    rekordboxImport: { phase: 'tracks', newTracks: 1240 },
+  },
+  {
+    id: 'rekordbox-failed',
+    title: 'The rekordbox import didn’t finish',
+    shows: 'Booth was quit partway, or a step failed. The row is marked; its window has “Try again”.',
+    ...settled,
+    summary: { ...settled.summary!, sources: sources({ rekordbox: true, rekordboxImportedAt: daysAgo(30), rekordboxExportedAt: daysAgo(1), rekordboxImport: 'failed' }) },
+    rekordboxImport: { phase: 'failed', step: 'interrupted', message: null },
   },
   {
     id: 'no-player',

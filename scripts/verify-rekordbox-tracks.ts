@@ -565,14 +565,9 @@ try {
     await runFreshSync(db, 'local');
     check('disconnecting keeps the tracks, also after a sync', titles() === before && copyText() !== null, titles());
 
-    // The dialog before this change sends no "bring": tracks stay as they are, cues come over.
     wipe();
     exported([alpha, bravo], base);
-    addFolderSource(db, join(tmp, 'Music'));
-    await runFreshSync(db, 'local');
-    const had = titles();
-    const old = await send(importRoute.POST as never, choices);
-    check('the current dialog still imports cues and adds no tracks', old.status === 200 && titles() === had && (db.prepare(`SELECT COUNT(*) AS n FROM cue_set`).get() as { n: number }).n === 2, [old, titles() === had]);
+    check('a request that doesn’t say what comes in is refused', (await send(importRoute.POST as never, choices)).status === 400);
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

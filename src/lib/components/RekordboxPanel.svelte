@@ -1,11 +1,12 @@
 <script lang="ts">
   /**
-   * rekordbox's collection export, shown above the local source's sync
-   * history next to Bandcamp. Booth reads it only when you import, and
-   * attaches tempo, key, beat grid and cues to the tracks whose files it
-   * names; nothing is written back to rekordbox.
+   * rekordbox's collection export: connecting it, importing from it, and how
+   * the last import went. Booth reads it only when you import (tracks, cues,
+   * grids, tempo, key and playlists); nothing is written back to rekordbox.
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { importFailed, importProgress, importResult } from '$lib/rekordboxImport';
+  import { rekordboxImport } from '$lib/stores/rekordboxImport.svelte';
   import RekordboxImport from './RekordboxImport.svelte';
 
   interface Last {
@@ -16,26 +17,16 @@
     matched?: number;
     withGrid?: number;
     withCues?: number;
-    unmatchedCount?: number;
-    unmatched?: { path: string; title: string | null; artist: string | null }[];
   }
   interface Status { path: string | null; modifiedAt: string | null; last: Last | null; suggested: string | null }
 
-  let {
-    onConnected,
-    onFirstImport,
-  }: {
-    onConnected?: () => void;
-    /** The import right after connecting finished: time to offer the playlists (BOO-221). */
-    onFirstImport?: () => void;
-  } = $props();
-  let justConnected = false;
+  let { onConnected }: { onConnected?: () => void } = $props();
 
   let status = $state<Status | null>(null);
   let path = $state('');
   let busy = $state(false);
   let problem = $state<string | null>(null);
-  let importing = $state(false);
+  const now = $derived(rekordboxImport.state);
 
   const PROBLEMS: Record<string, string> = {
     missing: 'No file there. In rekordbox: File → Export Collection in xml format.',
@@ -62,8 +53,7 @@
       await load();
       onConnected?.();
       // Nothing is read until you choose what comes over.
-      justConnected = true;
-      importing = true;
+      rekordboxImport.open = true;
     } finally {
       busy = false;
     }
@@ -73,14 +63,27 @@
     busy = true;
     try {
       await fetch('/api/setup/rekordbox', { method: 'DELETE' });
-      await load();
+      await Promise.all([load(), rekordboxImport.load()]);
       onConnected?.();
     } finally {
       busy = false;
     }
   }
 
-  onMount(() => { void load(); });
+  async function retry() {
+    // Refused, as when the export changed since: the dialog says why and shows the new numbers.
+    if (!(await rekordboxImport.retry())) rekordboxImport.open = true;
+  }
+
+  onMount(() => {
+    void rekordboxImport.load();
+    return () => { rekordboxImport.open = false; };
+  });
+  // Now, and whenever an import ends.
+  $effect(() => {
+    void rekordboxImport.ended;
+    untrack(() => void load());
+  });
 
   const n = (x: number | undefined) => (x ?? 0).toLocaleString();
   const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -98,25 +101,21 @@
       <div class="line muted">
         {n(status.last.matched)} of {n(status.last.entries)} tracks matched · {n(status.last.withGrid)} with beat grids · {n(status.last.withCues)} with cues
       </div>
-      {#if status.last.unmatchedCount}
-        <details>
-          <summary>{n(status.last.unmatchedCount)} rekordbox tracks aren’t in Booth</summary>
-          <ul>
-            {#each status.last.unmatched ?? [] as u, i (i)}
-              <li title={u.path}>{u.title ?? u.path.split('/').pop()}{#if u.artist} <span class="muted">— {u.artist}</span>{/if}</li>
-            {/each}
-            {#if (status.last.unmatchedCount ?? 0) > (status.last.unmatched?.length ?? 0)}<li class="muted">…and {n((status.last.unmatchedCount ?? 0) - (status.last.unmatched?.length ?? 0))} more</li>{/if}
-          </ul>
-        </details>
-      {/if}
     {:else}
       <div class="line muted">Not imported yet.</div>
     {/if}
-    <div class="actions"><button class="button secondary" disabled={busy} onclick={() => (importing = true)}>Import from rekordbox</button></div>
-    <p class="note">Re-export after changing cues or grids in rekordbox. Cues set on a USB stick inside rekordbox stay on the stick and never reach the export.
-      <button class="link" disabled={busy} onclick={disconnect}>Disconnect</button></p>
+    {#if rekordboxImport.busy}
+      <div class="line" role="status">{rekordboxImport.starting ? 'Reading the export…' : importProgress(now)}</div>
+    {:else if now.phase === 'failed'}
+      <div class="line problem" role="alert">{importFailed(now)} <button class="link" onclick={retry}>Try again</button></div>
+    {:else if now.phase === 'done'}
+      {#each importResult(now) as line (line)}<div class="line">{line}</div>{/each}
+    {/if}
+    <div class="actions"><button class="button secondary" disabled={busy || rekordboxImport.busy} onclick={() => (rekordboxImport.open = true)}>Import from rekordbox</button></div>
+    <p class="note">Export again after changing your collection in rekordbox, then import. Cues set on a USB stick inside rekordbox stay on the stick and never reach the export.</p>
+    <p class="note"><button class="link" disabled={busy || rekordboxImport.busy} onclick={disconnect}>Disconnect</button> Your tracks stay. Cues, grids, tempo and key from rekordbox go.</p>
   {:else if status}
-    <p>Connect rekordbox’s collection export to bring its tempo, key, beat grids and cues into Booth. Booth only reads it, and only when you import.</p>
+    <p>Connect rekordbox’s collection export to bring your tracks, cues, grids and playlists into Booth. Booth only reads it, and only when you import.</p>
     <form onsubmit={(e) => { e.preventDefault(); void connect(); }}>
       <label class="visually-hidden" for="rekordbox-path">rekordbox export file</label>
       <input id="rekordbox-path" bind:value={path} placeholder="~/Documents/rekordbox.xml" spellcheck="false" autocomplete="off" disabled={busy} />
@@ -126,12 +125,7 @@
   {/if}
 </section>
 
-{#if importing}
-  <RekordboxImport
-    onClose={() => { importing = false; justConnected = false; }}
-    onImported={() => { void load(); onConnected?.(); if (justConnected) onFirstImport?.(); }}
-  />
-{/if}
+{#if rekordboxImport.open}<RekordboxImport onClose={() => (rekordboxImport.open = false)} />{/if}
 
 <style>
   .rekordbox { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
@@ -144,10 +138,6 @@
   .problem { color: var(--danger); margin-top: 8px; }
   .actions { margin: 8px 0 4px; }
   .link { background: none; border: 0; padding: 0; color: var(--text-subtle); text-decoration: underline; cursor: pointer; font: inherit; }
-  details { margin-top: 4px; font-size: 12px; }
-  summary { cursor: pointer; color: var(--text-muted); }
-  ul { margin: 4px 0 0; padding-left: 16px; max-height: 180px; overflow-y: auto; }
-  li { line-height: 1.5; }
   form { display: flex; gap: 8px; flex-wrap: wrap; }
   input {
     flex: 1; min-width: 0; height: 28px; padding: 0 10px;

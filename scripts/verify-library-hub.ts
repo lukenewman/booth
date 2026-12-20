@@ -1,8 +1,13 @@
 // The library hub: its pure rules (attention sentences, Your files steps, backup flag, analysis ETA) and the server summary.
 import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { runMigrations } from '../src/lib/server/db/migrate';
 import { collate } from '../src/lib/server/library/collate';
 import { libraryHub } from '../src/lib/server/library/hub';
+import { importFailed, importProgress, importResult, pickedCover, trackLines } from '../src/lib/rekordboxImport';
+import { saveImportChoices } from '../src/lib/server/grid/rekordboxChoice';
 import { syncedLabel, importedLabel, backedUpLabel, analysisEtaMinutes, attentionSentence, attentionTotal, backupNeedsYou, filesHidden, filesSteps, handoverOpensAt, playersName } from '../src/lib/hub';
 
 let failures = 0;
@@ -128,6 +133,55 @@ db.prepare(`INSERT INTO sync_run (id, source, finished_at, summary) VALUES ('r0'
 assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogs: false, bandcampUser: null }, live).sources.rekordboxImportedAt === '2026-11-20T09:00:00.000Z', 'BOO-215: before the first import on request, the hub shows the last sync that read the export, as the rekordbox panel does');
 db.prepare(`INSERT OR REPLACE INTO source_state (source, last_synced_at) VALUES ('rekordbox', '2026-12-01T10:00:00.000Z')`).run();
 assert(libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogs: false, bandcampUser: null }, live).sources.rekordboxImportedAt === '2026-12-01T10:00:00.000Z', 'the last rekordbox import time');
+// An import running or cut short shows on the rekordbox row (BOO-341).
+const rbHub = () => libraryHub(db, { itunesXml: null, rekordboxXml: '/x/rekordbox.xml', discogs: false, bandcampUser: null }, live).sources;
+assert(rbHub().rekordboxImport === null && rbHub().rekordboxExportedAt === null, 'no import under way, and an export that isn’t there has no date');
+saveImportChoices(db, { grids: false, cues: true, cuesGrid: true });
+db.prepare(`UPDATE rekordbox_choice SET unfinished = '{}'`).run();
+assert(rbHub().rekordboxImport === 'failed', 'an import Booth quit during shows as failed');
+db.prepare(`UPDATE rekordbox_choice SET unfinished = NULL`).run();
+const exportFile = join(mkdtempSync(join(tmpdir(), 'booth-hub-')), 'rekordbox.xml');
+writeFileSync(exportFile, '');
+utimesSync(exportFile, 1764756000, 1764756000);
+assert(libraryHub(db, { itunesXml: null, rekordboxXml: exportFile, discogs: false, bandcampUser: null }, live).sources.rekordboxExportedAt === new Date(1764756000_000).toISOString(), 'when the export was made');
+rmSync(dirname(exportFile), { recursive: true });
+
+// What the import dialog says.
+const eqs = (got: unknown, want: unknown, m: string) => assert(JSON.stringify(got) === JSON.stringify(want), `${m}${JSON.stringify(got) === JSON.stringify(want) ? '' : `: ${JSON.stringify(got)}`}`);
+const nothingLeaves = { tracks: 0, starred: 0, withNotes: 0, inPlaylists: 0, anotherLibrary: false };
+const seen = { newTracks: 1240, missingFiles: 0, gone: [] as string[], leaving: nothingLeaves, olderThanLast: false, modifiedAt: '' };
+eqs(trackLines({ kind: 'library' }, seen), ['Brings in 1,240 new tracks. Files stay where they are.'], 'only the count when nothing else applies');
+eqs(trackLines({ kind: 'none' }, { ...seen, newTracks: 0 }), ['No tracks will be added.'], 'no new tracks');
+eqs(trackLines({ kind: 'library' }, { ...seen, newTracks: 0 }), ['No new tracks to bring in.'], 'everything is in already');
+eqs(trackLines({ kind: 'playlists', picked: [] }, { ...seen, newTracks: 0 }), [], 'nothing picked yet: no count to give');
+eqs(trackLines({ kind: 'library' }, { ...seen, newTracks: 1, missingFiles: 45, gone: ['warmup'], leaving: { ...nothingLeaves, tracks: 12, starred: 3, withNotes: 1 }, olderThanLast: true }), [
+	'Brings in 1 new track. Files stay where they are.',
+	'45 tracks’ files can’t be found, so they won’t come in. If they’re on a drive, plug it in and import again.',
+	'Not in this export any more: “warmup”. If you renamed it, pick it again.',
+	'12 tracks are no longer in rekordbox and will leave Booth. 3 have stars, 1 has a note. Their files stay where they are.',
+	'This export is older than the last one you imported.',
+], 'every line');
+eqs(trackLines({ kind: 'none' }, { ...seen, newTracks: 0, missingFiles: 1, gone: ['a', 'b'], leaving: { ...nothingLeaves, tracks: 1, starred: 1, inPlaylists: 1 } }).slice(1), [
+	'1 track’s file can’t be found, so it won’t come in. If it’s on a drive, plug it in and import again.',
+	'Not in this export any more: “a”, “b”. If you renamed them, pick them again.',
+	'1 track is no longer in rekordbox and will leave Booth. It has a star and is in a playlist. Its file stays where it is.',
+], 'singular');
+eqs([importProgress({ phase: 'tracks', newTracks: 1240 }), importProgress({ phase: 'tracks', newTracks: 0 }), importProgress({ phase: 'cues', newTracks: 1 }), importProgress({ phase: 'playlists', newTracks: 1 }), importProgress({ phase: 'idle' })],
+	['Bringing in 1,240 tracks…', 'Checking your tracks…', 'Bringing in cues and grids…', 'Copying playlists…', 'Reading the export…'], 'the step it’s on');
+eqs(importResult({ phase: 'done', newTracks: 4, missingFiles: 1, left: 2, playlists: { playlists: 2, folders: 0, tracks: 9, missing: 0, duplicates: 0 } }), [
+	'Brought in 4 new tracks.', '2 tracks left Booth.', '1 track’s file couldn’t be found. If it’s on a drive, plug it in and import again.', 'Imported 2 playlists and 9 tracks.',
+], 'what came in');
+eqs(importResult({ phase: 'done', newTracks: 0, missingFiles: 0, left: 0, playlists: null }), ['No new tracks came in.'], 'nothing new');
+assert(importFailed({ phase: 'failed', step: 'interrupted', message: null }) === 'The import didn’t finish.', 'cut short');
+assert(importFailed({ phase: 'failed', step: 'tracks', message: 'The disk is full' }) === 'The tracks didn’t come in. The disk is full', 'a failure says why');
+const tree = [
+	{ sourceId: 'F', name: 'Gigs', parentId: null, kind: 'folder' }, { sourceId: 'F2', name: 'Old', parentId: 'F', kind: 'folder' },
+	{ sourceId: 'P1', name: 'peak', parentId: 'F2', kind: 'plain' }, { sourceId: 'P2', name: 'late', parentId: 'F', kind: 'plain' }, { sourceId: 'P3', name: 'warmup', parentId: null, kind: 'plain' },
+];
+eqs(pickedCover(tree, ['P1', 'P2', 'P3'], ['F', 'F2']), [{ id: 'F', name: 'Gigs' }, { id: 'P3', name: 'warmup' }], 'a folder ticked whole stands for everything in it');
+eqs(pickedCover(tree, ['P1'], ['F2']), [{ id: 'F2', name: 'Old' }], 'a folder inside one that isn’t');
+eqs(pickedCover(tree, [], []), [], 'nothing picked');
+
 const emptyDb = new Database(':memory:');
 runMigrations(emptyDb);
 const empty = libraryHub(emptyDb, { itunesXml: null, rekordboxXml: null, discogs: false, bandcampUser: null }, live);

@@ -85,7 +85,7 @@ export function createFakeLibrary(view: () => FirstRunView, furnished: boolean):
       sources: {
         appleMusic: has('itunes'), rekordbox: false, discogs: { connected: has('discogs'), lastSyncedAt: has('discogs') ? at : null }, bandcamp: false,
         folders: v.sources.filter((s) => s.kind === 'folder').map((s) => ({ id: s.id, path: s.name, online: true })),
-        localLastSyncedAt: at, rekordboxImportedAt: null, anyConnected: v.sources.length > 0,
+        localLastSyncedAt: at, rekordboxImportedAt: null, rekordboxExportedAt: null, rekordboxImport: null, anyConnected: v.sources.length > 0,
       },
       attention: [],
       files: { releases: v.releases, managed: 0, handedOver: 0, keptOriginals: 0 },

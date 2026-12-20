@@ -38,6 +38,10 @@ export interface HubSummary {
     localLastSyncedAt: string | null;
     /** rekordbox is read only when you import (BOO-146). */
     rekordboxImportedAt: string | null;
+    /** When the connected export was made; null when it isn't there. */
+    rekordboxExportedAt: string | null;
+    /** An import is running, or the last one didn't finish (BOO-341). */
+    rekordboxImport: 'importing' | 'failed' | null;
     anyConnected: boolean;
   };
   attention: AttentionRow[];

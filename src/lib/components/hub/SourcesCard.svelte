@@ -2,12 +2,20 @@
   import HubCard from './HubCard.svelte';
   import HubRow from './HubRow.svelte';
   import { hub, type HubSourceKey } from '$lib/stores/hub.svelte';
-  import { importedLabel, syncedLabel, dropStatus } from '$lib/hub';
+  import { rekordboxImport } from '$lib/stores/rekordboxImport.svelte';
+  import { importProgress, importRunning } from '$lib/rekordboxImport';
+  import { dayLabel, importedLabel, syncedLabel, dropStatus } from '$lib/hub';
   import { agoText } from '$lib/cloudPanel';
 
   const s = $derived(hub.summary?.sources ?? null);
   const localBusy = $derived(hub.syncing !== null);
   const drop = $derived(hub.summary?.drop ?? null);
+  // An import goes on with its window closed: the row follows it, also after a reload.
+  const importing = $derived(rekordboxImport.busy || s?.rekordboxImport === 'importing');
+  const unfinished = $derived(!importing && s?.rekordboxImport === 'failed');
+  $effect(() => {
+    if (s?.rekordboxImport === 'importing') void rekordboxImport.load().then(() => { if (!rekordboxImport.busy) void hub.load(); });
+  });
   const folderName = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 </script>
 
@@ -50,15 +58,15 @@
 
       {#if s.rekordbox}
         <!-- Read only when you import, never by a sync (BOO-146). -->
-        <HubRow mark="done" text="rekordbox">
+        <HubRow mark={unfinished ? 'needs' : 'done'} text="rekordbox" small="tracks, cues and playlists{s.rekordboxExportedAt ? ` · export from ${dayLabel(s.rekordboxExportedAt)}` : ''}">
           {#snippet action()}
-            <span class="hub-when">{importedLabel(s.rekordboxImportedAt)}</span>
-            <button class="hub-btn" onclick={() => hub.open('rekordbox')}>Import</button>
+            <span class="hub-when">{importing ? (importRunning(rekordboxImport.state) ? importProgress(rekordboxImport.state) : 'importing…') : unfinished ? 'the import didn’t finish' : importedLabel(s.rekordboxImportedAt)}</span>
+            <button class="hub-btn" disabled={importing} onclick={() => hub.open('rekordbox')}>{importing ? 'Importing…' : 'Import'}</button>
             <button class="hub-gear" aria-label="rekordbox settings" onclick={() => hub.open('rekordbox')}>⚙</button>
           {/snippet}
         </HubRow>
       {:else}
-        <HubRow mark="add" dim text="rekordbox" small="cues, grids and playlists">
+        <HubRow mark="add" dim text="rekordbox" small="tracks, cues and playlists">
           {#snippet action()}{@render connect('rekordbox')}{/snippet}
         </HubRow>
       {/if}

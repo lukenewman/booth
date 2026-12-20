@@ -1,6 +1,9 @@
 import type { Database } from 'bun:sqlite';
 import { folderStatus } from './folders';
+import { statSync } from 'node:fs';
 import { lastRekordboxImport } from './rekordbox';
+import { importStateNow } from './rekordboxJob';
+import { importRunning } from '$lib/rekordboxImport';
 import { tildePath } from '../sources/local/music_library';
 import { basename } from 'node:path';
 import { ATTENTION_ORDER, type AttentionKind, type AttentionRow, type DropAdded, type DropRun, type DropSummary, type HubSummary, type StorageSummary } from '$lib/hub';
@@ -62,6 +65,15 @@ export function rekordboxImportedAt(db: Database): string | null {
   return last && !('error' in last) ? last.at : null;
 }
 
+function madeAt(path: string | null): string | null {
+  try { return path ? statSync(path).mtime.toISOString() : null; } catch { return null; }
+}
+
+function rekordboxImportNow(db: Database): HubSummary['sources']['rekordboxImport'] {
+  const state = importStateNow(db);
+  return importRunning(state) ? 'importing' : state.phase === 'failed' ? 'failed' : null;
+}
+
 /** Open findings per kind. Duplicates and failed takeovers count per finding; missing and unsupported per distinct file (a file can sit in two findings). */
 export function openAttention(db: Database): Map<AttentionKind, number> {
   const perFinding = db.prepare(`SELECT kind, COUNT(*) AS n FROM finding WHERE state = 'open' AND kind IN ('duplicate', 'takeover') GROUP BY kind`).all() as { kind: AttentionKind; n: number }[];
@@ -108,6 +120,8 @@ export function libraryHub(
       folders,
       localLastSyncedAt: synced('local'),
       rekordboxImportedAt: synced('rekordbox') ?? rekordboxImportedAt(db),
+      rekordboxExportedAt: madeAt(settings.rekordboxXml),
+      rekordboxImport: rekordboxImportNow(db),
       anyConnected: appleMusic || rekordbox || bandcamp || settings.discogs || folders.length > 0,
     },
     attention,
