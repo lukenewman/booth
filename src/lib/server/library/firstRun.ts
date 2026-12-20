@@ -1,13 +1,16 @@
 import type { Database } from 'bun:sqlite';
 import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRunView, type NoteKey } from '$lib/firstRun';
+import { importFailed, importRunning, type ImportState } from '$lib/rekordboxImport';
 import { tildePath } from '../sources/local/music_library';
 import { folderStatus } from './folders';
 
 type SettingKey = 'BOOTH_FIRST_RUN' | 'BOOTH_NOTES_SEEN' | 'BOOTH_USAGE_SHARE';
 
 export interface FirstRunDeps {
-  /** `other`: rekordbox or Bandcamp, which the first run doesn't offer but which mean Booth was already set up. */
+  /** `other`: Bandcamp, which the first run doesn't offer, or a rekordbox export, which brings nothing in until it's imported. Either means Booth was already set up, if the first run never started. */
   connected: { itunes: boolean; discogs: boolean; other: boolean };
+  /** How the import from rekordbox stands; null when there never was one. */
+  rekordbox: ImportState | null;
   syncing: (sourceId: 'local' | 'discogs') => boolean;
   read: (key: SettingKey) => string | undefined;
   write: (key: SettingKey, value: string) => void;
@@ -30,6 +33,7 @@ function arriving(db: Database, deps: FirstRunDeps): ArrivingSource[] {
   };
   const out: ArrivingSource[] = [];
   if (deps.connected.itunes) out.push(source('local', { id: 'itunes', kind: 'itunes', name: 'iTunes', items: count(db, `SELECT COUNT(*) AS n FROM catalog_entry WHERE catalog = 'music'`) }));
+  if (deps.rekordbox) out.push(fromRekordbox(db, deps.rekordbox));
   for (const f of folderStatus(db)) {
     out.push(source('local', { id: f.id, kind: 'folder', name: tildePath(f.path), items: f.files ?? 0 }, { read: f.online !== null, online: f.online }));
   }
@@ -37,16 +41,23 @@ function arriving(db: Database, deps: FirstRunDeps): ArrivingSource[] {
   return out;
 }
 
+/** Its state is the import's own: a later sync reads Booth's copy, and says nothing about it. */
+function fromRekordbox(db: Database, s: ImportState): ArrivingSource {
+  const items = count(db, `SELECT COUNT(*) AS n FROM catalog_entry WHERE catalog = 'rekordbox'`);
+  const state = importRunning(s) ? 'working' : s.phase === 'failed' ? 'failed' : items ? 'done' : 'empty';
+  return { id: 'rekordbox', kind: 'rekordbox', name: 'rekordbox', state, items, problem: s.phase === 'failed' ? importFailed(s) : null };
+}
+
 /** Where someone is in the first run. The first look ever decides whether they're new, and saves it. */
 export function firstRunView(db: Database, deps: FirstRunDeps): FirstRunView {
   const sources = arriving(db, deps);
   const releases = count(db, `SELECT COUNT(*) AS n FROM release`);
   const tracks = count(db, `SELECT COUNT(*) AS n FROM track`);
-  const untouched = !sources.length && !deps.connected.other && !releases && !tracks;
+  const untouched = !sources.length && !releases && !tracks;
 
   let progress = deps.read('BOOTH_FIRST_RUN') as Progress | undefined;
   if (!progress) {
-    progress = untouched ? 'started' : 'existing';
+    progress = untouched && !deps.connected.other ? 'started' : 'existing';
     deps.write('BOOTH_FIRST_RUN', progress);
   }
   const seen = notesSeen(deps);

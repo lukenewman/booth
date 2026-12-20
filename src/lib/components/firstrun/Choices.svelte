@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The three places music can come from, as cards: the opening question's, and smaller ones for adding another. */
+  /** The places music can come from, as cards: the opening question's, and smaller ones for adding another. */
   import type { SourceChoice } from '$lib/firstRun';
   import { SOURCE_ICONS } from './sourceIcons';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
@@ -13,6 +13,7 @@
 
   const CHOICES: { kind: SourceChoice; title: string; what: string }[] = [
     { kind: 'itunes', title: 'iTunes', what: 'Library and playlists' },
+    { kind: 'rekordbox', title: 'rekordbox', what: 'Tracks, cues and playlists' },
     { kind: 'folder', title: 'A folder', what: 'Downloads, USB dumps, a drive' },
     { kind: 'discogs', title: 'Discogs', what: 'Your record collection' },
   ];
@@ -38,7 +39,7 @@
 </div>
 
 <style>
-  .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+  .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .choice {
     display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
     padding: 20px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
@@ -56,7 +57,7 @@
   .tick { color: var(--tone); margin-left: 5px; }
   .what { color: var(--text-muted); font-size: 13px; line-height: 1.4; }
 
-  .small { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .small { gap: 10px; }
   .small .choice { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 0; align-items: center; padding: 10px 12px; }
   .small .icon { width: 28px; height: 28px; margin: 0; grid-row: 1 / 3; }
   .small svg { width: 16px; height: 16px; }

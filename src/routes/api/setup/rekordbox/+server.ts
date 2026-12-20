@@ -11,8 +11,8 @@ import { forgetImport } from '$lib/server/library/rekordboxJob';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
 
 /**
- * GET → { path, last, suggested }: the connected export (or null), the last
- * import's counts, and the standard location when a file is there.
+ * GET → { path, last, suggested, canChooseFile }: the connected export (or null), the last
+ * import's counts, the standard location when a file is there, and whether a native Open dialog is.
  */
 const mtimeOf = (path: string) => {
   try { return statSync(path).mtime.toISOString(); } catch { return null; }
@@ -28,6 +28,7 @@ export const GET: RequestHandler = () => {
     modifiedAt: path ? mtimeOf(path) : null,
     last: last ? { ...last, path: tildePath(last.path) } : null,
     suggested,
+    canChooseFile: !!globalThis.__boothDesktop,
   });
 };
 

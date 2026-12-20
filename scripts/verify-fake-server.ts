@@ -21,7 +21,7 @@ function eq(got: unknown, want: unknown, what: string) {
 
 function fake(o: Partial<FakeOptions>) {
   let time = 1_000_000;
-  const f = createFakeServer({ itunes: 'works', folder: 'works', discogs: 'works', now: () => time, ...o });
+  const f = createFakeServer({ itunes: 'works', rekordbox: 'works', folder: 'works', discogs: 'works', now: () => time, ...o });
   const post = (path: string, body: unknown = {}) => f(path, { method: 'POST', body: JSON.stringify(body) });
   const wait = (seconds: number) => { time += seconds * 1000; };
   const login = async (method = 'GET') => (await (await f('/api/setup/discogs/login', { method })).json()) as { state: string; username?: string };
@@ -32,6 +32,7 @@ function fake(o: Partial<FakeOptions>) {
     login,
     view: async () => (await (await f('/api/first-run')).json()) as FirstRunView,
     itunes: async () => { const r = await post('/api/setup/music'); if (r.ok) void post('/api/sources/local/sync'); return r; },
+    rekordbox: async () => { const r = await post('/api/setup/rekordbox'); if (r.ok) await post('/api/rekordbox/import', { bring: { kind: 'library' }, playlists: [] }); return r; },
     folder: () => post('/api/folders', { path: '~/Music/Downloads' }),
     discogs: async () => {
       let s = await login('POST');
@@ -42,7 +43,7 @@ function fake(o: Partial<FakeOptions>) {
     },
   };
 }
-const connects = ['itunes', 'folder', 'discogs'] as const;
+const connects = ['itunes', 'rekordbox', 'folder', 'discogs'] as const;
 const looks = (v: FirstRunView) => [v.step, v.sources.map((s) => s.state), v.canContinue];
 
 for (const kind of connects) {

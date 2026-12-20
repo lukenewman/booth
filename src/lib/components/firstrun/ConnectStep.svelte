@@ -9,6 +9,7 @@
   import DiscogsConnect from '../DiscogsConnect.svelte';
   import FolderSourcesPanel from '../FolderSourcesPanel.svelte';
   import MusicLibraryConnect from '../MusicLibraryConnect.svelte';
+  import RekordboxStep from './RekordboxStep.svelte';
 
   let { kind, onBack, onConnected, restore }: {
     kind: SourceChoice | 'restore';
@@ -19,7 +20,7 @@
   } = $props();
 
   // DiscogsConnect carries its own heading.
-  const TITLES: Partial<Record<SourceChoice | 'restore', string>> = { itunes: 'Connect iTunes', folder: 'Add a folder', restore: 'Restore from Booth Cloud' };
+  const TITLES: Partial<Record<SourceChoice | 'restore', string>> = { itunes: 'Connect iTunes', rekordbox: 'Connect rekordbox', folder: 'Add a folder', restore: 'Restore from Booth Cloud' };
 
   // Reading the library takes the whole step: no Back, which would look like it stops the read. The
   // read can last minutes, so there's still a way to do something else; it carries on behind that.
@@ -39,6 +40,8 @@
     {#if TITLES[kind] && !reading}<h2>{TITLES[kind]}</h2>{/if}
     {#if kind === 'itunes'}
       <MusicLibraryConnect />
+    {:else if kind === 'rekordbox'}
+      <RekordboxStep onStarted={() => onConnected('rekordbox')} />
     {:else if kind === 'folder'}
       <FolderSourcesPanel onAdded={() => onConnected('folder')} />
     {:else if kind === 'discogs'}

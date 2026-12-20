@@ -4,7 +4,7 @@ import type { NavValue } from './nav';
 /** The first-visit notes, in the order someone would meet them. */
 export const NOTE_KEYS = ['gig', 'stick', 'settings', 'intake'] as const;
 export type NoteKey = (typeof NOTE_KEYS)[number];
-export type SourceChoice = 'itunes' | 'folder' | 'discogs';
+export type SourceChoice = 'itunes' | 'rekordbox' | 'folder' | 'discogs';
 export type ArrivalState = 'working' | 'done' | 'empty' | 'offline' | 'failed';
 
 export interface ArrivingSource {
@@ -12,9 +12,9 @@ export interface ArrivingSource {
   kind: SourceChoice;
   name: string;
   state: ArrivalState;
-  /** Tracks from iTunes, files in a folder, releases from Discogs. */
+  /** Tracks from iTunes or rekordbox, files in a folder, releases from Discogs. */
   items: number;
-  /** Why the last sync failed, while it stands. */
+  /** Why the last sync or import failed, while it stands. */
   problem: string | null;
 }
 

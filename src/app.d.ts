@@ -23,6 +23,8 @@ declare global {
 				titlebarDoubleClick(): void;
 				/** The native Open dialog, starting in the Music folder; null if cancelled. */
 				chooseMusicLibrary(): Promise<string | null>;
+				/** The same, for rekordbox's export, starting in Documents. */
+				chooseRekordboxExport(): Promise<string | null>;
 				/** Quit and open Booth again (finishing a restore from Booth Cloud). */
 				relaunch?(): void;
 		  }

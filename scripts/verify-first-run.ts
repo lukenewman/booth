@@ -9,6 +9,8 @@
  *    both read as working, not as done, empty or failed;
  *  - the question about usage numbers (BOO-243) is asked once, past the source
  *    question, and Continue without an answer is a no that never undoes a yes.
+ *  - rekordbox (BOO-341) shows how its import stands, not the last sync, and
+ *    connecting its export brings nothing in: until an import, it's still the question.
  * In-memory databases only.
  *
  * Run: bun run verify scripts/verify-first-run.ts
@@ -44,9 +46,11 @@ function addRun(db: Database, source: string, r: { finished?: boolean; error?: s
 
 let settings = new Map<string, string>();
 const saved = (key: string) => settings.get(key);
+let rekordbox: FirstRunDeps['rekordbox'] = null;
 function deps(connected: Partial<FirstRunDeps['connected']> = {}, syncing: ('local' | 'discogs')[] = []): FirstRunDeps {
   return {
     connected: { itunes: false, discogs: false, other: false, ...connected },
+    rekordbox,
     syncing: (s) => syncing.includes(s),
     read: (k) => settings.get(k),
     write: (k, v) => void settings.set(k, v),
@@ -105,6 +109,7 @@ eq(view(emptyDb, {}, 'started').step, 'question', 'quit before connecting asks a
 eq(view(emptyDb, { discogs: true }).step, 'done', 'a source but no library before this shipped');
 eq(saved('BOOTH_FIRST_RUN'), 'existing', 'and remembers they were here already');
 eq(view(emptyDb, { other: true }).step, 'done', 'rekordbox or Bandcamp counts too');
+eq(view(emptyDb, { other: true }, 'started').step, 'question', 'an export connected but not imported yet: still the question');
 eq(view(libraryDb, {}).step, 'done', 'a library but no source');
 eq(view(trackDb, {}).step, 'done', 'a lone track is a library too');
 eq(view(libraryDb, {}).notes, [], 'no notes for an existing user');
@@ -175,6 +180,34 @@ const states = (x: FirstRunView) => x.sources.map((s) => [s.kind, s.state]);
     ['folder', '/Volumes/Gone', 'offline', 0],
     ['discogs', 'Discogs', 'done', 1],
   ], 'each source with its own state and count');
+}
+
+// rekordbox: its state is the import's.
+{
+  const db = newDb();
+  db.exec(`INSERT INTO audio_file (id, path) VALUES ('f0', '/0.mp3')`);
+  db.exec(`INSERT INTO catalog_entry (catalog, catalog_id, file_id, location, seen_at) VALUES ('music', 'P1', 'f0', '/0.mp3', 'x')`);
+  for (let i = 1; i <= 4; i++) {
+    db.prepare(`INSERT INTO audio_file (id, path) VALUES (?, ?)`).run(`f${i}`, `/${i}.mp3`);
+    db.prepare(`INSERT INTO catalog_entry (catalog, catalog_id, file_id, location, seen_at) VALUES ('rekordbox', ?, ?, ?, 'x')`).run(`R${i}`, `f${i}`, `/${i}.mp3`);
+  }
+  const rb = (state: FirstRunDeps['rekordbox'], on = db, connected: Partial<FirstRunDeps['connected']> = {}) => {
+    rekordbox = state;
+    const v = view(on, { other: true, ...connected }, 'started');
+    rekordbox = null;
+    return v;
+  };
+  const done = { phase: 'done', newTracks: 4, missingFiles: 0, left: 0, playlists: null } as const;
+  eq([rb({ phase: 'tracks', newTracks: 4 }).step, rb({ phase: 'tracks', newTracks: 4 }).sources[0].state], ['coming-in', 'working'], 'importing');
+  eq([rb({ phase: 'cues', newTracks: 4 }).sources[0].state, rb({ phase: 'playlists', newTracks: 4 }).sources[0].state], ['working', 'working'], 'still importing while cues and playlists come over');
+  eq(rb({ phase: 'tracks', newTracks: 4 }, newDb()).canContinue, false, 'Continue is closed until something is in');
+  eq(rb({ phase: 'failed', step: 'interrupted', message: null }).sources[0].problem, 'The import didn’t finish.', 'quit partway');
+  eq(rb({ phase: 'failed', step: 'tracks', message: 'x' }, newDb()).canContinue, true, 'a failed import still opens Continue');
+  eq(rb(done).sources[0], { id: 'rekordbox', kind: 'rekordbox', name: 'rekordbox', state: 'done', items: 4, problem: null }, 'in, with its count');
+  eq(rb(done, newDb()).sources[0].state, 'empty', 'nothing came in');
+  addRun(db, 'local', { error: 'a later sync failed' });
+  eq(rb(done).sources[0].state, 'done', 'a later failed sync says nothing about the import');
+  eq(rb(done, db, { itunes: true, discogs: true }).sources.map((s) => s.kind), ['itunes', 'rekordbox', 'discogs'], 'listed after iTunes');
 }
 
 // Finishing and notes.

@@ -101,6 +101,15 @@ let pendingUpdate: { version: string } | null = null;
 		});
 		return path || null;
 	},
+	chooseRekordboxExport: async () => {
+		const [path] = await Utils.openFileDialog({
+			startingFolder: join(homedir(), "Documents"),
+			allowedFileTypes: "xml",
+			canChooseDirectory: false,
+			allowsMultipleSelection: false,
+		});
+		return path || null;
+	},
 	relaunch: () => {
 		// Open this app again a moment after it has quit (one copy runs at a time).
 		const app = join(PATHS.RESOURCES_FOLDER, "..", "..");

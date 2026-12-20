@@ -9,6 +9,7 @@
   import FirstRun from '$lib/components/firstrun/FirstRun.svelte';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
+  import { rekordboxImport } from '$lib/stores/rekordboxImport.svelte';
   import { createFakeServer } from './fakeServer';
   import { DEV_MARKER, FIRST_RUN_STATES } from './firstRunStates';
   import GalleryFrame from './GalleryFrame.svelte';
@@ -16,7 +17,7 @@
   const id = new URLSearchParams(location.search).get('state');
   const state = FIRST_RUN_STATES.find((s) => s.id === id) ?? FIRST_RUN_STATES[0];
 
-  const fake = createFakeServer({ itunes: 'works', folder: 'works', discogs: 'works', view: state.view, furnished: true });
+  const fake = createFakeServer({ itunes: 'works', rekordbox: 'works', folder: 'works', discogs: 'works', view: state.view, furnished: true });
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
     const answer = state.answers?.[`${init?.method ?? 'GET'} ${path}`];
@@ -29,6 +30,7 @@
   firstRun.introSeen = !state.intro;
   firstRun.screen = state.screen ?? null;
   if (state.phase) musicLibrary.phase = state.phase;
+  if (state.rekordbox) rekordboxImport.state = state.rekordbox;
   if (state.pick) musicLibrary.pick = state.pick;
 
   /** Waits up to 5 s for an element; a state that can't be reached says so, rather than passing for the one before it. */
@@ -42,6 +44,7 @@
   }
 
   async function drive(root: HTMLElement) {
+    if (state.pickOption) (await until(`“${state.pickOption}”`, () => [...root.querySelectorAll('label')].find((l) => l.textContent?.trim().startsWith(state.pickOption!)))).click();
     for (const label of state.press ?? []) {
       const button = await until(`“${label}”`, () => [...root.querySelectorAll('button')].find((b) => !b.disabled && b.textContent?.trim().startsWith(label)));
       button.click();

@@ -15,7 +15,7 @@
 
   const params = new URLSearchParams(location.search);
   const how = (kind: string) => (params.get(kind) ?? 'works') as Behaviour;
-  window.fetch = createFakeServer({ itunes: how('itunes'), folder: how('folder'), discogs: how('discogs') });
+  window.fetch = createFakeServer({ itunes: how('itunes'), rekordbox: how('rekordbox'), folder: how('folder'), discogs: how('discogs') });
 
   onMount(() => void firstRun.load());
 </script>

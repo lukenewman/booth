@@ -7,6 +7,8 @@
   import type { ArrivingSource, FirstRunView, SourceChoice } from '$lib/firstRun';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
+  import { importProgress, importResult, importRunning } from '$lib/rekordboxImport';
+  import { rekordboxImport } from '$lib/stores/rekordboxImport.svelte';
   import { importSummary } from '$lib/playlistImport';
   import { usage } from '$lib/stores/usage.svelte';
   import UsageQuestion from '../usage/UsageQuestion.svelte';
@@ -16,14 +18,25 @@
 
   const fmt = new Intl.NumberFormat();
   const count = (n: number, one: string) => `${fmt.format(n)} ${one}${n === 1 ? '' : 's'}`;
-  const UNIT: Record<SourceChoice, string> = { itunes: 'track', folder: 'file', discogs: 'release' };
+  const UNIT: Record<SourceChoice, string> = { itunes: 'track', rekordbox: 'track', folder: 'file', discogs: 'release' };
   const phase = $derived(musicLibrary.phase);
 
   // Still looking for the library, or couldn't read it: the server has nothing to list for it yet.
   const unlisted = $derived(!view.sources.some((s) => s.kind === 'itunes') && (phase.kind === 'checking' || phase.kind === 'problem'));
-  const connected = $derived(view.sources.map((s) => s.kind).filter((k) => k !== 'folder'));
+  // rekordbox can be imported again while nothing came of it: a drive to plug in, another export.
+  const connected = $derived(view.sources.filter((s) => s.kind !== 'folder' && !(s.kind === 'rekordbox' && (s.state === 'empty' || s.state === 'failed'))).map((s) => s.kind));
+
+  // What the import itself says, beyond its count: the step it's on, files it couldn't find, playlists.
+  const rb = $derived(rekordboxImport.state);
+  const rbMore = $derived(rb.phase === 'done' ? importResult(rb).slice(1) : []);
+  onMount(() => { if (view.sources.some((s) => s.kind === 'rekordbox')) void rekordboxImport.load(); });
 
   function says(s: ArrivingSource): string {
+    if (s.kind === 'rekordbox') {
+      if (s.state === 'working') return importRunning(rb) ? importProgress(rb) : 'Importing from rekordbox…';
+      if (s.state === 'failed') return s.problem ?? 'The import didn’t finish.';
+      if (s.state === 'empty') return 'No tracks came in.';
+    }
     if (s.kind === 'itunes' && phase.kind === 'scoping') return 'Read. Waiting for you to pick which playlists come in.';
     switch (s.state) {
       case 'working':
@@ -81,7 +94,8 @@
         <div class="about">
           <span class="name">{s.name}</span>
           <span class="says">{says(s)}</span>
-          {#if s.problem}<span class="why">{s.problem}</span>{/if}
+          {#if s.kind === 'rekordbox' && s.state !== 'working'}{#each rbMore as line (line)}<span class="says">{line}</span>{/each}{/if}
+          {#if s.problem && s.kind !== 'rekordbox'}<span class="why">{s.problem}</span>{/if}
           {#if s.kind === 'itunes' && playlistsSay(s.state === 'failed')}<span class="says">{playlistsSay(s.state === 'failed')}</span>{/if}
         </div>
         {#if s.state === 'failed'}<button class="button secondary" onclick={() => void firstRun.retry(s.kind)}>Try again</button>

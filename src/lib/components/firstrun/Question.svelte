@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The first run's opening question (BOO-251): where the music is, as three cards. */
+  /** The first run's opening question (BOO-251): where the music is, as cards. */
   import type { SourceChoice } from '$lib/firstRun';
   import { onMount } from 'svelte';
   import Choices from './Choices.svelte';
@@ -22,7 +22,7 @@
 </div>
 
 <style>
-  .question { width: 100%; max-width: 780px; text-align: center; }
+  .question { width: 100%; max-width: 600px; text-align: center; }
   h1 { font-size: 26px; font-weight: 600; margin: 0 0 8px; outline: none; }
   .sub { color: var(--text-muted); margin: 0 0 28px; }
   .restore:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

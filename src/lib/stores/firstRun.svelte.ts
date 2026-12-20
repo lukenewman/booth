@@ -5,6 +5,7 @@
 import { broughtIn, stillArriving, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
 import { hub } from './hub.svelte';
 import { musicLibrary } from './musicLibrary.svelte';
+import { rekordboxImport } from './rekordboxImport.svelte';
 import { toast } from './toast.svelte';
 
 class FirstRunStore {
@@ -80,6 +81,12 @@ class FirstRunStore {
 
   /** Read a source again after its sync failed. */
   async retry(kind: SourceChoice) {
+    if (kind === 'rekordbox') {
+      // Refused, as when the export changed since: its step says why and shows the new numbers.
+      if (!(await rekordboxImport.retry())) this.screen = 'rekordbox';
+      await this.load();
+      return;
+    }
     const sync = fetch(`/api/sources/${kind === 'discogs' ? 'discogs' : 'local'}/sync`, { method: 'POST' }).catch(() => null);
     await this.load(); // it reads as working straight away
     await sync;

@@ -82,6 +82,14 @@ export function importStateNow(db: Database): ImportState {
   return job?.state ?? { phase: 'idle' };
 }
 
+/** How importing stands for someone setting up, also after a restart: null until an import has been started that could be read. */
+export function importEver(db: Database): ImportState | null {
+  const state = importStateNow(db);
+  const imported = readBring(db) !== null;
+  if (state.phase === 'idle') return imported ? { phase: 'done', newTracks: 0, missingFiles: 0, left: 0, playlists: null } : null;
+  return state.phase === 'failed' && state.step === 'export' && !imported ? null : state;
+}
+
 /** The state once nothing is running. */
 export async function importFinished(db: Database): Promise<ImportState> {
   for (let job = jobs().get(db); job && isBusy(job); job = jobs().get(db)) await (job.started ?? job.running)?.catch(() => {});

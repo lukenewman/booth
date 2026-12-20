@@ -48,7 +48,7 @@ const { getDb } = await import('../src/lib/server/db');
 const { runFreshSync } = await import('../src/lib/server/library/sync_run');
 const { addFolderSource } = await import('../src/lib/server/library/folders');
 const { rekordboxCopyPath } = await import('../src/lib/server/sources/local/rekordboxCatalog');
-const { importFinished, importStateNow, retryImport } = await import('../src/lib/server/library/rekordboxJob');
+const { importEver, importFinished, importStateNow, retryImport } = await import('../src/lib/server/library/rekordboxJob');
 const { setEnv } = await import('../src/lib/server/env');
 const { saveBoothCues } = await import('../src/lib/server/grid/cues');
 const importRoute = await import('../src/routes/api/rekordbox/import/+server');
@@ -427,10 +427,20 @@ try {
     exported(all, base);
     check('a new Booth starts on the whole collection', same((await get()).bring, { kind: 'library' }) && (await get()).hasTracks === false);
     const untouched = dump();
+    delete (globalThis as Record<string, unknown>).__boothRekordboxImports;
+    check('connected but never imported', importEver(db) === null);
     const p1 = await preview({ kind: 'library' });
     check('previewing writes nothing', dump() === untouched && copyText() === null && p1.body.newTracks === 4 && p1.body.missingFiles === 1 && p1.body.olderThanLast === false, p1);
     const done = await run({ kind: 'library' }, { playlists: ['p:warmup', 'p:extra'] });
     check('whole collection: tracks, cues and the picked playlists in one go', done.phase === 'done' && done.newTracks === 4 && done.missingFiles === 1 && cuesOn('Alpha') === 2 && done.playlists?.missing === 0 && playlistNames() === 'extra,warmup' && titles() === 'Alpha,Bravo,Charlie,Delta', [done, titles(), playlistNames()]);
+    check('once imported, it stays imported: also in a Booth that has been restarted', importEver(db)?.phase === 'done');
+    {
+      const g = globalThis as Record<string, unknown>;
+      const jobs = g.__boothRekordboxImports;
+      delete g.__boothRekordboxImports;
+      check('after a restart it still reads as done', importStateNow(db).phase === 'idle' && importEver(db)?.phase === 'done');
+      g.__boothRekordboxImports = jobs;
+    }
     check('the state can be polled, and the choice is remembered', (await get('?state=1')).phase === 'done' && same((await get()).bring, { kind: 'library' }));
 
     // Some playlists.
@@ -494,6 +504,7 @@ try {
     writeFileSync(exportPath, exportXml(crowd).slice(0, 900));
     const cut = await send(importRoute.POST as never, { bring: { kind: 'library' }, playlists: [], ...choices, previewed: { modifiedAt: '', leaving: 0 }, rightLibrary: true });
     const cutState = importStateNow(db) as { phase: string; step?: string };
+    check('an import before it still counts', importEver(db)?.phase === 'failed');
     check('a cut-off export changes nothing', cutState.phase === 'failed' && cutState.step === 'export' && dump() === quiet && copyText() === kept, [cut, cutState]);
 
     const boom = () => db.exec(`CREATE TRIGGER boom BEFORE INSERT ON track BEGIN SELECT RAISE(ABORT, 'made-up failure'); END`);

@@ -2,10 +2,10 @@
   /** The pretend first run with its controls (BOO-205): for judging order, pace and dead ends. Dev only. */
   import type { Behaviour } from './fakeServer';
 
-  const SOURCES = [['itunes', 'iTunes'], ['folder', 'A folder'], ['discogs', 'Discogs']] as const;
+  const SOURCES = [['itunes', 'iTunes'], ['rekordbox', 'rekordbox'], ['folder', 'A folder'], ['discogs', 'Discogs']] as const;
   const HOW: [Behaviour, string][] = [['works', 'works'], ['slow', 'is slow (25 s)'], ['empty', 'is empty'], ['blocked', 'can’t be reached'], ['fails', 'fails while reading']];
 
-  let how = $state<Record<string, Behaviour>>({ itunes: 'works', folder: 'works', discogs: 'works' });
+  let how = $state<Record<string, Behaviour>>({ itunes: 'works', rekordbox: 'works', folder: 'works', discogs: 'works' });
   let round = $state(0);
   const src = $derived(`/dev/first-run/frame?try=${round}&${new URLSearchParams(how)}`);
 </script>

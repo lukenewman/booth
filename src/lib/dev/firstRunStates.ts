@@ -2,6 +2,7 @@
 // Each is the made-up server's answers plus the presses that get the real screens there.
 import type { ArrivingSource, FirstRunView, NoteKey, SourceChoice } from '$lib/firstRun';
 import { canContinue, NOTE_KEYS } from '$lib/firstRun';
+import type { ImportState } from '$lib/rekordboxImport';
 import type { LoginProblem } from '$lib/server/sources/discogs/login';
 import type { ConnectPhase, PlaylistPick } from '$lib/stores/musicLibrary.svelte';
 
@@ -26,10 +27,14 @@ export interface FirstRunState {
   nav?: string;
   /** How far connecting iTunes has got. */
   phase?: ConnectPhase;
+  /** How the import from rekordbox stands. */
+  rekordbox?: ImportState;
   /** What's happening to the iTunes playlists. */
   pick?: PlaylistPick;
   /** Answers given instead of the fake server's, by "METHOD /path"; 'never' leaves it hanging. */
   answers?: Record<string, Answer | 'never'>;
+  /** An option to choose first, by how its wording starts. */
+  pickOption?: string;
   /** Buttons to press in order, by how their wording starts, once the screen is up. */
   press?: string[];
 }
@@ -47,13 +52,20 @@ const discogsProblem = (state: LoginProblem, title: string, shows: string): Firs
 const discogsWaiting: Answer = { body: { state: 'waiting', authorizeUrl: 'https://www.discogs.com/' } };
 
 const from = (kind: SourceChoice, state: ArrivingSource['state'], items = 0, over: Partial<ArrivingSource> = {}): ArrivingSource => ({
-  id: kind, kind, name: { itunes: 'iTunes', folder: '~/Music/Downloads', discogs: 'Discogs' }[kind], state, items, problem: null, ...over,
+  id: kind, kind, name: { itunes: 'iTunes', rekordbox: 'rekordbox', folder: '~/Music/Downloads', discogs: 'Discogs' }[kind], state, items, problem: null, ...over,
 });
 const coming = (tracks: number, releases: number, ...sources: ArrivingSource[]): FirstRunView => {
   const v = { tracks, releases, sources };
   return { step: 'coming-in', ...v, canContinue: canContinue(v), notes: [...NOTE_KEYS], askUsage: false };
 };
 const imported: Extract<ConnectPhase, { kind: 'done' }> = { kind: 'done', trackCount: 12_400, modifiedAt: '2026-12-01T12:00:00.000Z', failed: false, live: true };
+
+/** rekordbox's screens ask how the import stands, so the answer matches what's shown. */
+const rekordbox = (id: string, title: string, shows: string, view: FirstRunView, state: ImportState): FirstRunState => ({
+  id: `coming-rekordbox-${id}`, title: `Coming in: rekordbox ${title}`, shows, view, rekordbox: state, answers: { 'GET /api/rekordbox/import': { body: state } },
+});
+/** An export is connected already, so its step opens on what comes in. */
+const rekordboxConnected: Answer = { body: { path: '~/Documents/rekordbox.xml', modifiedAt: null, last: null, suggested: null, canChooseFile: true } };
 
 const importing: ConnectPhase = { kind: 'importing', trackCount: 12_400 };
 const ids = ['P1', 'P2', 'P3'];
@@ -82,6 +94,14 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'itunes-playlists-unread', title: 'iTunes: the playlists can’t be read', shows: 'Not now moves on without them.', view: coming(0, 0, from('itunes', 'working')), screen: 'itunes', phase: importing, pick: { kind: 'choosing' },
     answers: { 'GET /api/playlists/import/music': { status: 400, body: { message: 'Booth couldn’t read the Music app’s library. Try again.' } } } },
 
+  { id: 'rekordbox-before', title: 'rekordbox: before choosing', shows: 'How to export the collection, with the standard location offered when a file is there.', view: question, screen: 'rekordbox' },
+  { id: 'rekordbox-before-none', title: 'rekordbox: no export yet', shows: 'Nothing in the standard location, so choosing a file is the main button.', view: question, screen: 'rekordbox', answers: { 'GET /api/setup/rekordbox': { body: { path: null, modifiedAt: null, last: null, suggested: null, canChooseFile: true } } } },
+  { id: 'rekordbox-missing', title: 'rekordbox: export not found', shows: 'The file was moved between being offered and being chosen.', view: question, screen: 'rekordbox', press: ['Choose file'], answers: { 'POST /api/setup/rekordbox': { status: 400, body: { problem: 'missing' } } } },
+  { id: 'rekordbox-not-an-export', title: 'rekordbox: the wrong file', shows: 'They chose some other XML file.', view: question, screen: 'rekordbox', press: ['Choose file'], answers: { 'POST /api/setup/rekordbox': { status: 400, body: { problem: 'not_an_export' } } } },
+  { id: 'rekordbox-choices', title: 'rekordbox: what comes in', shows: 'The same choices Settings has, less “No new tracks”. Some files can’t be found.', view: question, screen: 'rekordbox', answers: { 'GET /api/setup/rekordbox': rekordboxConnected } },
+  { id: 'rekordbox-playlists', title: 'rekordbox: playlists to bring along', shows: 'With the whole collection: asked before the import starts, so it never waits for an answer.', view: question, screen: 'rekordbox', press: ['Next'], answers: { 'GET /api/setup/rekordbox': rekordboxConnected } },
+  { id: 'rekordbox-scope', title: 'rekordbox: only some playlists', shows: 'Their tracks come in, and the playlists themselves.', view: question, screen: 'rekordbox', pickOption: 'Only the tracks', press: ['Next'], answers: { 'GET /api/setup/rekordbox': rekordboxConnected } },
+
   { id: 'folder-before', title: 'Folder: before choosing', shows: 'What Booth does with a folder, and why macOS may ask.', view: question, screen: 'folder' },
   { id: 'folder-choosing', title: 'Folder: choosing', shows: 'While the Mac’s folder chooser is open.', view: question, screen: 'folder', press: ['Add folder'], answers: { 'POST /api/pick-folder': 'never' } },
   { id: 'folder-no-chooser', title: 'Folder: the chooser didn’t open', shows: 'The only time Booth asks for a typed path.', view: question, screen: 'folder', press: ['Add folder'],
@@ -104,9 +124,14 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'restore', title: 'Restore from Booth Cloud', shows: 'Where the link leads. The rest of restoring is the same as in Settings.', view: question, screen: 'restore' },
 
   { id: 'coming-itunes', title: 'Coming in: iTunes', shows: 'Just after iTunes was found. Continue is closed until something is in.', view: coming(0, 0, from('itunes', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
+  rekordbox('importing', 'importing', 'The step the import is on.', coming(0, 0, from('rekordbox', 'working')), { phase: 'tracks', newTracks: 4_310 }),
+  rekordbox('done', 'in', 'With its playlists.', coming(4_310, 902, from('rekordbox', 'done', 4_310)), { phase: 'done', newTracks: 4_310, missingFiles: 0, left: 0, playlists: { playlists: 3, folders: 1, tracks: 156, missing: 0, duplicates: 0 } }),
+  rekordbox('missing', 'in, with missing files', 'Some of its files couldn’t be found.', coming(4_310, 902, from('rekordbox', 'done', 4_310)), { phase: 'done', newTracks: 4_310, missingFiles: 45, left: 0, playlists: null }),
+  rekordbox('empty', 'with nothing found', 'Every file is on a drive that isn’t plugged in. rekordbox can be picked again.', coming(0, 0, from('rekordbox', 'empty')), { phase: 'done', newTracks: 0, missingFiles: 45, left: 0, playlists: null }),
+  rekordbox('interrupted', 'cut short', 'Booth was quit during the import. Try again finishes it with the same choices.', coming(1_200, 260, from('rekordbox', 'failed', 1_200, { problem: 'The import didn’t finish.' })), { phase: 'failed', step: 'interrupted', message: null }),
   { id: 'coming-folder', title: 'Coming in: a folder', shows: 'A folder being read.', view: coming(0, 0, from('folder', 'working')) },
   { id: 'coming-discogs', title: 'Coming in: Discogs', shows: 'A Discogs collection being read.', view: coming(0, 0, from('discogs', 'working')) },
-  { id: 'coming-several', title: 'Coming in: several at once', shows: 'All three sources still being read. iTunes and Discogs can’t be added twice; another folder can.', view: coming(0, 0, from('itunes', 'working'), from('folder', 'working'), from('discogs', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
+  { id: 'coming-several', title: 'Coming in: several at once', shows: 'iTunes, a folder and Discogs still being read. iTunes and Discogs can’t be added twice; another folder can.', view: coming(0, 0, from('itunes', 'working'), from('folder', 'working'), from('discogs', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
   { id: 'coming-slow', title: 'Coming in: iTunes still being looked for', shows: 'They connected Discogs while iTunes was taking its time.', view: coming(0, 0, from('discogs', 'working')), phase: { kind: 'checking' } },
   { id: 'coming-choose', title: 'Coming in: playlists not picked yet', shows: 'iTunes was read while they were connecting Discogs, so nobody has asked about playlists yet.', view: coming(0, 0, from('itunes', 'working'), from('discogs', 'working')), phase: importing, pick: { kind: 'choosing' } },
   { id: 'coming-mixed', title: 'Coming in: one in, one working', shows: 'Continue is open, and says the rest carries on.', view: coming(2_870, 312, from('folder', 'working'), from('discogs', 'done', 312)) },

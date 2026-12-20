@@ -2,6 +2,7 @@
 // what the first run's screens ask, with each source behaving as chosen, and nothing it's asked
 // reaches the real one. What a source is doing comes from the same rules the real server uses.
 import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRunView, type NoteKey, type SourceChoice } from '$lib/firstRun';
+import type { ImportState, TracksPreview } from '$lib/rekordboxImport';
 import type { UsageView } from '$lib/server/usage/sharing';
 import { reportText } from '$lib/usageReport';
 import type { LoginStatus } from '$lib/server/sources/discogs/login';
@@ -10,6 +11,7 @@ import { createFakeLibrary } from './fakeLibrary';
 export type Behaviour = 'works' | 'slow' | 'empty' | 'blocked' | 'fails';
 export interface FakeOptions {
   itunes: Behaviour;
+  rekordbox: Behaviour;
   folder: Behaviour;
   discogs: Behaviour;
   /** Pins /api/first-run to this view, for a gallery state. */
@@ -22,11 +24,13 @@ export interface FakeOptions {
 /** What each source brings in once it lands. */
 const BRINGS: Record<SourceChoice, { items: number; tracks: number; releases: number }> = {
   itunes: { items: 12_400, tracks: 12_400, releases: 1_515 },
+  rekordbox: { items: 4_310, tracks: 4_310, releases: 902 },
   folder: { items: 840, tracks: 840, releases: 96 },
   discogs: { items: 312, tracks: 2_870, releases: 312 },
 };
 const FAILS_WITH: Record<SourceChoice, string> = {
   itunes: 'The library file couldn’t be read.',
+  rekordbox: 'The tracks didn’t come in.',
   folder: 'The disk stopped answering.',
   discogs: 'Discogs didn’t answer (503).',
 };
@@ -70,6 +74,17 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
       connect('discogs', 'discogs', 'Discogs');
     }
     return login.connected ? { state: 'connected', username: 'example_dj' } : { state: 'waiting', authorizeUrl: 'https://www.discogs.com/' };
+  }
+
+  /** The export they chose; importing from it is what makes it a source. */
+  let rekordboxPath: string | null = null;
+  function rekordboxState(): ImportState {
+    const s = sources.find((x) => x.kind === 'rekordbox');
+    if (!s) return { phase: 'idle' };
+    const { items, state } = arriving(s);
+    if (state === 'working') return { phase: 'tracks', newTracks: o.rekordbox === 'empty' ? 0 : BRINGS.rekordbox.items };
+    if (state === 'failed') return { phase: 'failed', step: 'tracks', message: null };
+    return { phase: 'done', newTracks: items, missingFiles: 45, left: 0, playlists: null };
   }
 
   const landed = (s: Source) => now() - s.syncedFrom >= seconds(o[s.kind]) * 1000;
@@ -157,6 +172,25 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
         const tracksIn = !!o.view || (!!itunes && bringsAnything(itunes));
         return json({ playlists: picked.length, folders: 0, tracks: tracksIn ? entries : 0, missing: tracksIn ? 0 : entries, duplicates: 0 });
       }
+
+      case 'GET /api/setup/rekordbox':
+        return json({ path: rekordboxPath, modifiedAt: rekordboxPath && new Date(now()).toISOString(), last: null, suggested: rekordboxPath ? null : '~/Documents/rekordbox.xml', canChooseFile: true });
+      case 'POST /api/setup/rekordbox':
+        if (o.rekordbox === 'blocked') return json({ problem: 'missing', path: '~/Documents/rekordbox.xml' }, 400);
+        rekordboxPath = String(body.path ?? '~/Documents/rekordbox.xml');
+        return json({ path: rekordboxPath, trackCount: BRINGS.rekordbox.items });
+      case 'POST /api/setup/rekordbox/choose':
+        return json({ path: '~/Documents/rekordbox.xml' });
+      case 'GET /api/rekordbox/import':
+        if (url.searchParams.get('state')) return json(rekordboxState());
+        return json({ matched: 0, cueSets: { added: 0, changed: 0, keptMine: 0, removedIfOff: 0 }, grids: { disagree: 0, compared: 0 }, choices: { grids: false, cues: true, cuesGrid: true }, bring: { kind: 'library' }, hasTracks: false, state: rekordboxState() });
+      case 'POST /api/rekordbox/import/preview':
+        return json({ newTracks: o.rekordbox === 'empty' ? 0 : BRINGS.rekordbox.items, missingFiles: 45, gone: [], leaving: { tracks: 0, starred: 0, withNotes: 0, inPlaylists: 0, anotherLibrary: false }, olderThanLast: false, modifiedAt: new Date(0).toISOString() } satisfies TracksPreview);
+      case 'POST /api/rekordbox/import':
+        connect('rekordbox', 'rekordbox', 'rekordbox');
+        return json(rekordboxState(), 202);
+      case 'GET /api/playlists/import/rekordbox':
+        return json({ items: PLAYLISTS.filter((p) => p.kind !== 'smart') });
 
       case 'GET /api/folders':
         return json({ folders: sources.filter((s) => s.kind === 'folder').map((s) => ({ id: s.id, path: s.name, files: landed(s) ? arriving(s).items : null, online: landed(s) ? true : null })) });
