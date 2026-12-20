@@ -7,6 +7,7 @@
    * Settings' iTunes window.
    */
   import ConnectPicture from './ConnectPicture.svelte';
+  import HeadsUp from './HeadsUp.svelte';
   import { importSummary } from '$lib/playlistImport';
   import PlaylistImportPanel from './PlaylistImportPanel.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
@@ -115,7 +116,7 @@
       <span class="spinner" aria-hidden="true"></span>
       <p class="good">Reading your iTunes library…</p>
       {#if musicLibrary.liveAvailable}<p>The first time can take a few minutes.</p>{/if}
-      <p>If macOS asks whether Booth can access your music, click “Allow”.</p>
+      <HeadsUp>If macOS asks whether Booth can access your music, click “Allow”.</HeadsUp>
     </div>
   {:else}
     {#if phase.kind === 'problem'}
@@ -156,7 +157,7 @@
         <label><input type="radio" name="bringing" value="playlists" bind:group={musicLibrary.bringing} /> <span><em>Only the tracks in some playlists.</em> You pick them once Booth has read your library.</span></label>
         <p class="note">You can change this later in Settings. Tracks already in Booth stay either way.</p>
       </fieldset>
-      <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</p>
+      <HeadsUp>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</HeadsUp>
     {/if}
 
     <div class="actions">
@@ -186,14 +187,15 @@
 </div>
 
 <style>
-  .connect p { margin: 0 0 10px; line-height: 1.5; color: var(--text-muted); }
+  .connect p:not(:global(.heads-up p)) { margin: 0 0 10px; line-height: 1.5; color: var(--text-muted); }
   .connect em { font-style: normal; color: var(--text); }
   .connect .good { color: var(--text); }
   .connect .note { font-size: 12px; color: var(--text-subtle); }
   .problem p:not(.note), .problem li { color: var(--text); }
   ol { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }
   .reading { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px 0 14px; }
-  .reading p { margin: 0 0 6px; }
+  .reading > p { margin: 0 0 6px; }
+  .reading :global(.heads-up) { margin: 12px 0 0; }
   .spinner { width: 28px; height: 28px; margin-bottom: 14px; border: 3px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }

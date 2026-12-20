@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { env } from '$lib/server/env';
-import { expandHome } from './music_library';
+import { checkMusicXml, expandHome } from './music_library';
 
 /**
  * Reading the Music app's library live (BOO-259). Newer Music apps no longer
@@ -59,6 +59,8 @@ export type LiveRead =
 const TIMEOUT_MS = 10 * 60_000;
 /** A sync reuses a copy this recent: drops and the sync button come often, and each read could be a cold one. */
 export const REUSE_MS = 5 * 60_000;
+/** How old a copy an interrupted first import carries on from. */
+const RESUME_MS = 24 * 60 * 60_000;
 
 let inFlight: Promise<LiveRead> | null = null;
 let last: { at: number; result: LiveRead } | null = null;
@@ -119,8 +121,17 @@ export async function currentMusicXml(): Promise<string | null> {
  * read live, so a slow read doesn't hold the lock (and with it takeovers and
  * file moves) for minutes. The sync then reuses this copy.
  */
-export async function prepareLiveRead(): Promise<void> {
-  if (isLiveSnapshot(env.ITUNES_XML_PATH)) await readLiveLibrary({ maxAgeMs: REUSE_MS });
+export async function prepareLiveRead(opts: { firstImport?: boolean } = {}): Promise<void> {
+  if (!isLiveSnapshot(env.ITUNES_XML_PATH)) return;
+  // Booth was closed partway through the first import: carry on from the library as it was read then,
+  // not another read that can take minutes with nothing to show (BOO-205).
+  if (opts.firstImport && !last && !inFlight) {
+    const copy = checkMusicXml(liveSnapshotPath());
+    if (copy.ok && Date.now() - Date.parse(copy.modifiedAt) < RESUME_MS) {
+      last = { at: Date.now(), result: { ok: true, path: copy.path, trackCount: copy.trackCount, playlists: 0 } };
+    }
+  }
+  await readLiveLibrary({ maxAgeMs: REUSE_MS });
 }
 
 /**

@@ -6,7 +6,7 @@
  * writes to it (hand-over to Music is off).
  *
  *   bun scripts/sandbox.ts build            build the app (once, and after code changes)
- *   bun scripts/sandbox.ts reset fresh      empty data folder: a first launch, day one
+ *   bun scripts/sandbox.ts reset fresh      empty data folder and no macOS permissions: a first launch, day one
  *   bun scripts/sandbox.ts reset fixture    a small made-up Apple Music library and a folder of loose files, real audio
  *   bun scripts/sandbox.ts reset folders    day one with only the folder of loose files: no Apple Music export
  *   bun scripts/sandbox.ts reset first-run  the fixture's library and loose files on disk, with nothing connected yet
@@ -172,6 +172,11 @@ switch (cmd) {
     mkdirSync(BACKUP_DRIVE, { recursive: true });
     if (arg === 'fixture' || arg === 'first-run') seedFixture(arg === 'fixture');
     if (arg !== 'fresh') seedUsbDump();
+    else {
+      // macOS remembers past answers by the app's identifier, so without this a fresh start never sees the prompts.
+      const r = Bun.spawnSync(['tccutil', 'reset', 'All', 'com.lukenewman.booth.sandbox']);
+      console.log(r.exitCode === 0 ? 'macOS permissions: forgotten for the sandbox app only, so it asks again' : 'macOS permissions: could not be reset, so it may not ask again');
+    }
     console.log(`reset ${DATA_DIR} to "${arg}". Open with: bun scripts/sandbox.ts open`);
     console.log(`backup drive: type ${BACKUP_DRIVE.replace(homedir(), '~')} into the backup path field`);
     break;

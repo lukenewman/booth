@@ -82,6 +82,9 @@ html, body {
   min-height: 100vh;
 }
 
+/* Pages start below the title bar with a margin, which adds to the body's height: a full-height body would make the window scroll by that much. */
+body { min-height: calc(100vh - var(--titlebar-h)); }
+
 button {
   font-family: inherit;
   font-size: inherit;

@@ -134,7 +134,7 @@
     {:else}
       <label><input type="checkbox" checked={!!picked[it.sourceId]} onchange={(e) => (picked = { ...picked, [it.sourceId]: (e.currentTarget as HTMLInputElement).checked })} /> {it.name}</label>
       <span class="sub">{it.count} track{it.count === 1 ? '' : 's'}</span>
-      {#if it.kind === 'smart'}<span class="sub">smart: comes in as today’s tracks</span>{/if}
+      {#if it.kind === 'smart'}<span class="sub smart"><span class="bang" aria-hidden="true">!</span>smart</span>{/if}
       {#if it.importedAt}<span class="sub">imported on {day(it.importedAt)}{it.stillInBooth ? '' : ', since deleted from Booth'}</span>{/if}
     {/if}
   </div>
@@ -145,25 +145,31 @@
 
 {#if shown}
 <section class="import">
-  <div class="line"><span class="label">playlists from {app}</span></div>
+  {#if !offer}<div class="line"><span class="label">playlists from {app}</span></div>{/if}
   {#if items && !items.length}
     <p class="muted">{app} has no playlists to bring over.</p>
     <div class="actions"><button class="link" onclick={close}>{leave ?? 'ok'}</button></div>
   {:else if items}
     {#if scope}
       <p><strong>Which playlists?</strong></p>
-      <p class="muted">Booth brings in the tracks in the playlists you tick{onCancel && source === 'music' ? '' : ', and the playlists themselves'}. Songs you add to them in {app} later come in {source === 'music' ? 'too' : 'when you import again'}. {app} isn’t changed.</p>
+      <p class="muted">Booth brings in the tracks in the playlists you tick{onCancel && source === 'music' ? '' : ', and the playlists themselves'}. Songs you add to them in {app} later come in {source === 'music' ? 'too' : 'when you import again'}. {app} doesn’t change.</p>
     {:else}
       {#if offering}<p><strong>Bring your playlists too?</strong></p>{/if}
-      <p class="muted">Pick what to bring into Booth. Each comes in once, as a Booth playlist you can change; {app} isn’t changed.{#if offering}{' '}You can import more later in Settings.{/if}</p>
+      <p class="muted">Pick what to bring. Each is copied over to Booth. {app} doesn’t change.{#if offering}{' '}You can import more later in Settings.{/if}</p>
       {#if source === 'music'}<p class="muted">{scoped ? 'Any of their tracks that aren’t in Booth yet come in too.' : 'Your tracks are already coming in. This only adds the playlists.'}</p>{:else if !onPick}<p class="muted">Tracks that aren’t in Booth yet come in too.</p>{/if}
     {/if}
-    <div class="actions">
-      <button class="link" disabled={busy} onclick={() => tickAll(true)}>Select all</button>
-      <button class="link" disabled={busy} onclick={() => tickAll(false)}>Deselect all</button>
-    </div>
-    <div class="tree">
-      {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
+    <div class="list">
+      <div class="actions all">
+        <button class="link" disabled={busy} onclick={() => tickAll(true)}>Select all</button>
+        <button class="link" disabled={busy} onclick={() => tickAll(false)}>Deselect all</button>
+        <span class="sub picked">{chosen.length} of {playlistIds.size} picked</span>
+      </div>
+      <div class="tree">
+        {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
+      </div>
+      {#if items.some((i) => i.kind === 'smart')}
+        <p class="key"><span class="bang" aria-hidden="true">!</span><span><strong>Smart playlists</strong> come in as regular playlists, with the tracks they have today. They won’t update themselves in Booth.</span></p>
+      {/if}
     </div>
     <div class="actions">
       <button disabled={busy || !chosen.length} onclick={runImport}>{busy ? 'Importing…' : `${scope ? 'Bring in' : 'Import'} ${chosen.length} playlist${chosen.length === 1 ? '' : 's'}`}</button>
@@ -190,7 +196,15 @@
   .label { color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; }
   .muted { color: var(--text-subtle); margin: 0; }
   p { margin: 0; color: var(--text-muted); }
-  .tree { display: grid; gap: 3px; max-height: 360px; overflow-y: auto; }
+  .list { margin: 8px 0; background: var(--bg-sunken); border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+  .all { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .picked { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .tree { display: grid; gap: 6px; max-height: 320px; padding: 10px 12px; overflow-y: auto; }
+  .key { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-top: 1px solid var(--border); line-height: 1.45; }
+  .key strong { color: var(--text); font-weight: 500; }
+  .smart { display: inline-flex; align-items: center; gap: 4px; }
+  .bang { flex: none; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--accent-strong); font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; }
+  .key .bang { margin-top: 1px; }
   .row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   .row label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; color: var(--text); }
   .sub { color: var(--text-subtle); font-size: 11px; }

@@ -127,6 +127,10 @@ export function syncInFlight(sourceId: string): Promise<unknown> | undefined {
   return inFlight.get(sourceId);
 }
 
+/** No local sync has ever worked: this one is the first import, maybe cut short by quitting. */
+const neverFinished = (db: Database) =>
+  !db.prepare(`SELECT 1 FROM sync_run WHERE source = 'local' AND finished_at IS NOT NULL AND error IS NULL LIMIT 1`).get();
+
 export function runSync(db: Database, sourceId: string): Promise<SyncRunRow> {
   // While a new-Mac restore brings files back, a sync would find them all gone (BOO-126).
   if (restoreInProgress(dataDir())) return Promise.reject(new SyncPausedError());
@@ -135,7 +139,7 @@ export function runSync(db: Database, sourceId: string): Promise<SyncRunRow> {
   // A local sync and a takeover's switch take turns (see library/lock.ts).
   const start = () => runSyncNow(db, sourceId);
   // Reading the Music library live can take minutes when cold: done before the lock, not under it.
-  const run = (sourceId === 'local' ? prepareLiveRead().then(() => withLibraryLock(start)) : start()).finally(() => inFlight.delete(sourceId));
+  const run = (sourceId === 'local' ? prepareLiveRead({ firstImport: neverFinished(db) }).then(() => withLibraryLock(start)) : start()).finally(() => inFlight.delete(sourceId));
   inFlight.set(sourceId, run);
   return run;
 }

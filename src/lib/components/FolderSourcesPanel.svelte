@@ -4,6 +4,7 @@
    * Adding one starts a sync; removing one first says which tracks go with it.
    */
   import { onMount } from 'svelte';
+  import HeadsUp from './HeadsUp.svelte';
   import { chooseFolder } from '$lib/pickFolder';
 
   interface Folder { id: string; path: string; files: number | null; online: boolean | null }
@@ -98,7 +99,7 @@
   {#if !folders.length}
     <p>Point Booth at a folder of music, like a downloads folder or a drive. It reads the files where they are and never changes them. You can optionally let Booth organize your files later.</p>
   {/if}
-  <p>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</p>
+  <HeadsUp>macOS may ask for access to any folder where your music lives, like Downloads. Booth needs it to play and analyze those files. Click “Allow” when it asks.</HeadsUp>
   {#if typing}
     <form onsubmit={(e) => { e.preventDefault(); if (path.trim()) void add(); }}>
       <label class="visually-hidden" for="folder-path">Folder path</label>

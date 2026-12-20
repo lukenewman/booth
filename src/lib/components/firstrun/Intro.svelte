@@ -23,11 +23,11 @@
 
   /** From the notes to the three cards, the library and Slow Tide. */
   const ARROWS = [
-    'M46 160 C52 122 84 102 124 102',
-    'M100 196 L124 197',
-    'M46 228 C52 272 84 294 124 294',
-    'M532 44 C566 48 590 66 600 100',
-    'M824 216 C824 186 800 170 766 170',
+    'M46 86 C52 58 84 42 124 42',
+    'M100 137 L124 137',
+    'M46 190 C52 216 84 234 124 234',
+    'M615 334 C609 320 609 308 614 294',
+    'M824 156 C824 126 800 110 766 110',
   ];
 
   let heading: HTMLElement;
@@ -42,8 +42,8 @@
   <h1 bind:this={heading} tabindex="-1">Your music lives in a few places</h1>
 
   <div class="picture" role="img" aria-label="iTunes, a folder, Discogs and more each hold some of your music. Booth calls each one a source. Everything shows up as one library in Booth, where a record you have in two places shows up once.">
-    <p class="note each">Booth calls each one a source</p>
-    <p class="note all">Everything shows up as one library in Booth</p>
+    <p class="note each"><span class="n">1</span>Booth calls each one a source</p>
+    <p class="note all"><span class="n">2</span>Everything shows up as one library in Booth</p>
     <div class="sources">
       {#each SOURCES as s (s.kind)}
         <div class="source" style:--tone={SOURCE_ICONS[s.kind].tone}>
@@ -69,7 +69,7 @@
         </div>
       {/each}
     </div>
-    <p class="note twice">A record you have in two places shows up once</p>
+    <p class="note twice"><span class="n">3</span>A record you have in two places shows up once</p>
     <!-- Drawn over the picture at its full width, where everything has a fixed place. -->
     <svg class="arrows" viewBox="0 0 900 388">
       <defs><marker id="intro-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M2 1 L8 5 L2 9" /></marker></defs>
@@ -83,14 +83,17 @@
 <style>
   .intro { width: 100%; max-width: 900px; text-align: center; }
   h1 { font-size: 26px; font-weight: 600; margin: 0 0 24px; outline: none; }
-  .picture { position: relative; display: grid; grid-template-columns: 130px 220px 120px 290px 140px; grid-template-rows: 60px 328px; align-items: center; text-align: left; margin-bottom: 30px; }
+  .picture { position: relative; display: grid; grid-template-columns: 130px 220px 120px 290px 140px; grid-template-rows: 328px 60px; align-items: center; text-align: left; margin-bottom: 30px; }
   .note { margin: 0; color: var(--accent-strong); font-size: 14px; line-height: 1.35; text-wrap: balance; }
-  .each { grid-area: 2 / 1; width: 96px; padding-bottom: 60px; }
-  .all { grid-area: 1 / 2 / 2 / 5; align-self: start; margin-left: 226px; width: 172px; text-align: center; }
-  .twice { grid-area: 2 / 5; width: 112px; margin-left: 24px; padding-top: 60px; }
-  .sources { grid-area: 2 / 2; }
-  .lines { grid-area: 2 / 3; }
-  .library { grid-area: 2 / 4; }
+  /* Numbered, so they're read in this order and not from the top of the picture. */
+  .n { display: block; width: 20px; height: 20px; margin-bottom: 5px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 17px; text-align: center; }
+  .all .n { display: inline-block; margin: 0 8px 0 0; }
+  .each { grid-area: 1 / 1; width: 96px; padding-bottom: 52px; }
+  .all { grid-area: 2 / 3 / 3 / 6; align-self: center; margin: 14px 20px 0 0; text-align: center; }
+  .twice { grid-area: 1 / 5; width: 112px; margin-left: 24px; padding-top: 60px; }
+  .sources { grid-area: 1 / 2; }
+  .lines { grid-area: 1 / 3; }
+  .library { grid-area: 1 / 4; }
   .arrows { position: absolute; inset: 0; width: 900px; height: 388px; pointer-events: none; fill: none; stroke: var(--accent-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .sources { display: grid; grid-template-rows: repeat(3, 84px) 40px; gap: 12px; }
   .more { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border); border-radius: 8px; color: var(--text-subtle); font-size: 12px; }
@@ -115,6 +118,7 @@
   @media (max-width: 947px) {
     .picture { grid-template-columns: minmax(0, 220px) minmax(50px, 120px) minmax(0, 300px); grid-template-rows: auto; justify-content: center; row-gap: 14px; }
     .note { width: auto; margin: 0; padding: 0; text-align: center; }
+    .n { display: inline-block; margin: 0 8px 0 0; }
     .each { grid-area: 1 / 1 / 2 / 4; }
     .sources { grid-area: 2 / 1; }
     .lines { grid-area: 2 / 2; }

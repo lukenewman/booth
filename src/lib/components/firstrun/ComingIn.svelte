@@ -13,6 +13,7 @@
   import { usage } from '$lib/stores/usage.svelte';
   import UsageQuestion from '../usage/UsageQuestion.svelte';
   import Choices from './Choices.svelte';
+  import HeadsUp from '../HeadsUp.svelte';
 
   let { view }: { view: FirstRunView } = $props();
 
@@ -42,7 +43,7 @@
     if (s.kind === 'itunes' && phase.kind === 'scoping') return 'Read. Waiting for you to pick which playlists come in.';
     switch (s.state) {
       case 'working':
-        if (s.kind === 'itunes') return phase.kind === 'importing' ? `Found ${count(phase.trackCount, 'track')}. Importing…` : 'Reading your iTunes library…';
+        if (s.kind === 'itunes') return phase.kind === 'importing' ? `Found ${count(phase.trackCount, 'track')}. Importing…` : 'Reading your iTunes library… This can take a few minutes.';
         return s.kind === 'folder' ? 'Reading the files in this folder…' : 'Reading your Discogs collection…';
       case 'done': return `${count(s.items, UNIT[s.kind])} in`;
       case 'empty': return 'Nothing in here yet. You can add another source below.';
@@ -110,12 +111,13 @@
         <span class="mark" aria-hidden="true">{phase.kind === 'problem' ? '!' : ''}</span>
         <div class="about">
           <span class="name">iTunes</span>
-          <span class="says">{phase.kind === 'problem' ? 'Booth couldn’t read your iTunes library.' : 'Reading your iTunes library… If macOS asks, click “Allow”.'}</span>
+          <span class="says">{phase.kind === 'problem' ? 'Booth couldn’t read your iTunes library.' : 'Reading your iTunes library…'}</span>
         </div>
         {#if phase.kind === 'problem'}<button class="button secondary" onclick={() => (firstRun.screen = 'itunes')}>See why</button>{/if}
       </li>
     {/if}
   </ul>
+  {#if unlisted && phase.kind === 'checking'}<div class="asks"><HeadsUp>If macOS asks whether Booth can access your music, click “Allow”.</HeadsUp></div>{/if}
 
   <h2>Add another source</h2>
   <Choices small {connected} onPick={(kind) => (firstRun.screen = kind)} />
@@ -141,6 +143,7 @@
   .dot { margin: 0 4px; }
   .sources { list-style: none; margin: 0; padding: 0; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 10px; }
   .sources:empty { display: none; }
+  .asks { margin-top: 12px; }
   li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
   li + li { border-top: 1px solid var(--border); }
   .mark { flex: none; width: 18px; height: 18px; line-height: 18px; text-align: center; font-weight: 600; color: var(--text-subtle); }

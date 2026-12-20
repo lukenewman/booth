@@ -67,6 +67,10 @@ const v = (over: Partial<ArrivalInput>) => arrivalState({ syncing: false, lastRu
 eq(v({}), 'done', 'done');
 eq(v({ items: 0 }), 'empty', 'empty');
 eq(v({ syncing: true, lastRun: { error: 'x' } }), 'working', 'a retry reads as working');
+eq(v({ syncing: true }), 'done', 'already in, while the sync it shares reads a new folder');
+eq(v({ syncing: true, items: 0 }), 'working', 'nothing in yet, so this sync is its first');
+eq(v({ syncing: true, read: false, items: 0 }), 'working', 'the folder just added');
+eq(v({ syncing: true, lastRun: null }), 'working', 'the first import');
 eq(v({ lastRun: null }), 'working', 'never finished a sync');
 eq(v({ read: false, items: 0 }), 'working', 'a folder added after the last sync is still to be read');
 eq(v({ lastRun: { error: 'offline' } }), 'failed', 'failed');

@@ -41,7 +41,10 @@ export interface ArrivalInput {
 }
 
 export function arrivalState(i: ArrivalInput): ArrivalState {
-  if (i.syncing || !i.lastRun) return 'working';
+  if (!i.lastRun) return 'working';
+  // iTunes and every folder share one sync: adding a folder mustn't make the ones already in look unfinished.
+  const alreadyIn = i.lastRun.error === null && i.read && i.items > 0;
+  if (i.syncing && !alreadyIn) return 'working';
   if (i.lastRun.error !== null) return 'failed';
   if (!i.read) return 'working';
   if (i.online === false) return 'offline';
