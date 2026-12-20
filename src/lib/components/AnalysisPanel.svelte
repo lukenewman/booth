@@ -5,6 +5,7 @@
    */
   import { onMount } from 'svelte';
   import { analysisSpanFor } from '$lib/hub';
+  import { fasterEstimate } from '$lib/analysisView';
   import { FAILURE_TEXT, RETRYABLE, type FailureReason } from '$lib/analysisFailures';
 
   interface FailureGroup {
@@ -18,6 +19,8 @@
     done: number;
     running: number;
     mode: 'normal' | 'fast';
+    fastWorkers: number;
+    maxWorkers: number;
     scope: 'requested' | 'library';
     onBattery: boolean;
     batteryOverride: boolean;
@@ -81,6 +84,8 @@
   const mb = (b: number) => Math.round(b / 1e6);
   // Failed files aren't left to do: the list below says why (BOO-265).
   const left = $derived(status ? Math.max(0, status.library - status.analysed - (status.failed ?? 0)) : 0);
+  // A run under way is what faster would speed up; otherwise, everything left.
+  const faster = $derived(status && fasterEstimate(status, status.running > 0 && status.done < status.total ? status.total - status.done : left));
 </script>
 
 <section class="analysis">
@@ -122,6 +127,7 @@
         onchange={(e) => save({ mode: e.currentTarget.checked ? 'fast' : 'normal' })} />
       Analyse faster
     </label>
+    {#if faster}<p class="note">{faster}</p>{/if}
     {#if status.mode === 'fast'}
       <p class="note">Uses several CPU cores at once: the fans will run, the laptop gets hot, and the battery drains fast. On battery it stays at one core unless you allow it.</p>
       <label class="check sub">

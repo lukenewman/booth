@@ -38,6 +38,14 @@ export function etaStart(prev: EtaStart | null, s: AnalysisStatus, now: number):
   return { at: now, done: s.done, seen: now, speed };
 }
 
+/** How long `ahead` files take with "Analyze faster" on. Held back by the battery, it's the plugged-in time, and says so. Null when faster changes nothing. */
+export function fasterEstimate(s: Pick<AnalysisStatus, 'fastWorkers' | 'maxWorkers' | 'onBattery' | 'batteryOverride'>, ahead: number): string | null {
+  const heldBack = s.onBattery && !s.batteryOverride;
+  const workers = heldBack ? s.maxWorkers : s.fastWorkers;
+  if (ahead <= 0 || workers <= 1) return null;
+  return `Estimated ${analysisSpanFor(ahead, workers)}${heldBack ? ' when plugged in' : ''}.`;
+}
+
 /** `eta` is the minutes left as measured on the page, null until there's enough to go on. */
 export function analysisView(s: AnalysisStatus, eta: number | null): AnalysisView {
   const going = analysisGoing(s);
@@ -57,10 +65,11 @@ export function analysisView(s: AnalysisStatus, eta: number | null): AnalysisVie
   else auto = `${files(left)}. Estimated ${analysisSpanFor(left)}. Runs on limited CPU.`;
 
   const ahead = going ? s.total - s.done : left;
+  const estimate = fasterEstimate(s, ahead);
   let faster: string;
   if (tooSmall) faster = 'This Mac can only analyze one file at a time.';
-  else if (fast && heldBack) faster = `On battery now, so Booth ${going ? 'is going' : 'will go'} at normal speed.`;
-  else faster = `${!fast && s.fastWorkers > 1 && ahead > 0 ? `Estimated ${analysisSpanFor(ahead, s.fastWorkers)}. ` : ''}${CPU}`;
+  else if (fast && heldBack) faster = `On battery now, so Booth ${going ? 'is going' : 'will go'} at normal speed.${estimate ? ` ${estimate}` : ''}`;
+  else faster = `${!fast && estimate ? `${estimate} ` : ''}${CPU}`;
 
   return {
     intro,

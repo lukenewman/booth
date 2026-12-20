@@ -61,10 +61,10 @@ eq(view({ ...run, mode: 'fast' }).faster.small, CPU, 'faster, on: the time left 
 eq(view({ mode: 'fast' }).auto, '12,400 files. Estimated 5 hours with “Analyze faster” on.', 'automatic, off, with faster on');
 
 const battery = { ...run, mode: 'fast', onBattery: true, fastWorkers: 1 } as const;
-eq([view(battery).faster, view(battery).battery], [{ small: 'On battery now, so Booth is going at normal speed.', disabled: false }, true], 'held back by the battery');
-eq(view({ mode: 'fast', onBattery: true, fastWorkers: 1 }).faster.small, 'On battery now, so Booth will go at normal speed.', 'held back by the battery, idle');
+eq([view(battery).faster, view(battery).battery], [{ small: 'On battery now, so Booth is going at normal speed. Estimated 3 hours when plugged in.', disabled: false }, true], 'held back by the battery');
+eq(view({ mode: 'fast', onBattery: true, fastWorkers: 1 }).faster.small, 'On battery now, so Booth will go at normal speed. Estimated 5 hours when plugged in.', 'held back by the battery, idle');
 eq(view({ mode: 'fast', onBattery: true, fastWorkers: 1 }).auto, '12,400 files. Estimated 28 hours. Runs on limited CPU.', 'held back by the battery: the slow estimate');
-eq(view({ ...run, onBattery: true, fastWorkers: 1 }).faster, { small: CPU, disabled: false }, 'on battery, faster off: no estimate, since one worker is all it would get');
+eq(view({ ...run, onBattery: true, fastWorkers: 1 }).faster, { small: `Estimated 3 hours when plugged in. ${CPU}`, disabled: false }, 'on battery, faster off: how long it would take plugged in');
 eq(view({ ...battery, batteryOverride: true, fastWorkers: 6 }).faster.small, CPU, 'allowed on battery');
 const small = view({ ...run, fastWorkers: 1, maxWorkers: 1 });
 eq([small.faster, small.battery], [{ small: 'This Mac can only analyze one file at a time.', disabled: true }, false], 'a Mac that can’t go faster');
