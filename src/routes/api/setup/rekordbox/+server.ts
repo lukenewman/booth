@@ -7,6 +7,7 @@ import { setEnv } from '$lib/server/env';
 import { writeSetting } from '$lib/server/settings';
 import { expandHome, tildePath } from '$lib/server/sources/local/music_library';
 import { checkRekordboxXml, clearRekordboxFacts, defaultRekordboxXmlPath, lastRekordboxImport } from '$lib/server/library/rekordbox';
+import { forgetImport } from '$lib/server/library/rekordboxJob';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
 
 /**
@@ -47,8 +48,10 @@ export const POST: RequestHandler = async ({ request }) => {
   return json({ path: tildePath(check.path), trackCount: check.trackCount });
 };
 
-/** DELETE → disconnect: forget the export and take rekordbox's facts off every track. */
-export const DELETE: RequestHandler = () => {
+/** DELETE → disconnect: forget the export and take rekordbox's facts off every track. Its tracks stay: Booth keeps its copy. */
+export const DELETE: RequestHandler = async () => {
+  // One still running would put the facts back.
+  await forgetImport(getDb());
   writeSetting('REKORDBOX_XML_PATH', '');
   setEnv('REKORDBOX_XML_PATH', '');
   const cleared = clearRekordboxFacts(getDb());

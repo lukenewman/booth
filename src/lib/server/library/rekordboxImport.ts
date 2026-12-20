@@ -2,7 +2,7 @@
  * Importing rekordbox's collection export, only when you ask (BOO-146). A preview says what an
  * import would change; a run saves your choices, writes rekordbox's facts, brings cues over as
  * imported sets (or removes them, with cues unticked) and refreshes the grid comparisons.
- * Library syncs never read the export.
+ * Library syncs never read the export, only Booth's copy of it (rekordboxJob.ts).
  */
 import type { Database } from 'bun:sqlite';
 import { statSync } from 'node:fs';
@@ -41,8 +41,9 @@ export class UnreadableExport extends Error {}
 let parsed: { key: string; tracks: RekordboxTrack[] } | null = null;
 function readExport(path: string): { tracks: RekordboxTrack[]; modifiedAt: string } {
 	try {
-		const modifiedAt = statSync(path).mtime.toISOString();
-		const key = `${path}\n${modifiedAt}`;
+		const { mtime, size } = statSync(path);
+		const modifiedAt = mtime.toISOString();
+		const key = `${path}\n${modifiedAt}\n${size}`;
 		if (parsed?.key !== key) parsed = { key, tracks: readRekordboxCollection(path) };
 		return { tracks: parsed.tracks, modifiedAt };
 	} catch (e) {
@@ -119,9 +120,15 @@ export async function runRekordboxImport(
 	db: Database,
 	path: string,
 	choices: ImportChoices,
-	deps: { shiftMs?: (path: string) => Promise<number> } = {},
+	deps: {
+		shiftMs?: (path: string) => Promise<number>;
+		/** Booth's copy of the export, read in its place; `path` is still the one to name. */
+		readFrom?: string;
+		/** Nothing new was imported, only tracks added since: the last import stays as old as it is. */
+		keepDate?: boolean;
+	} = {},
 ): Promise<RekordboxRunSummary> {
-	const { tracks } = readExport(path);
+	const { tracks } = readExport(deps.readFrom ?? path);
 	let shifts = new Map<string, number>();
 	if (choices.cues) {
 		const cuesByTrack = new Map<string, string>();
@@ -134,8 +141,9 @@ export async function runRekordboxImport(
 		const cues = importRekordboxCues(db, { enabled: choices.cues, shiftOf: (f) => shifts.get(f.id) ?? defaultShift(db, f) });
 		const run: RekordboxRunSummary = { ...summary, cues };
 		db.prepare(
-			`INSERT OR REPLACE INTO source_state (source, last_synced_at, last_summary) VALUES ('rekordbox', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)`,
-		).run(JSON.stringify(run));
+			`INSERT INTO source_state (source, last_synced_at, last_summary) VALUES ('rekordbox', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?1)
+			 ON CONFLICT(source) DO UPDATE SET last_summary = ?1, last_synced_at = CASE WHEN ?2 THEN COALESCE(last_synced_at, excluded.last_synced_at) ELSE excluded.last_synced_at END`,
+		).run(JSON.stringify(run), deps.keepDate ? 1 : 0);
 		return run;
 	})();
 	try {

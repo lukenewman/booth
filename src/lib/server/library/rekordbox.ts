@@ -7,7 +7,8 @@ import { hasTable } from '../db/hasTable';
  * rekordbox as a catalog source: its collection export describes files by
  * location, and what it knows about each (tempo, key, beat grid, cues, rating,
  * plays, date added) is attached to the Booth track whose file sits there.
- * It never creates a track; entries with no Booth track are reported instead.
+ * Entries with no Booth track are reported; bringing those in as tracks is
+ * the sync's job (rekordboxTracks.ts), before this runs.
  *
  * Facts are stored as track facets under source 'rekordbox'. The export is
  * read only when you import (rekordboxImport.ts), never by a library sync. Paths are compared Unicode-normalised:

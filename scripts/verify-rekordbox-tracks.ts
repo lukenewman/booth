@@ -10,12 +10,15 @@
  *    moving or deleting it changes nothing, and a lost copy stops the sync;
  *  - one file is one track: iTunes' names win, then rekordbox's, then tags;
  *  - a missing, moved or renamed file keeps its track, star and note.
+ *  - an import runs tracks, cues, playlists in that order, refuses what its
+ *    preview didn't say, and puts everything back when the tracks fail;
+ *  - Booth quitting partway is noticed, and trying again finishes it.
  * Needs ffmpeg. Made-up tracks in a temp folder, throwaway databases.
  *
  * Run: bun verify scripts/verify-rekordbox-tracks.ts
  */
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -45,6 +48,13 @@ const { getDb } = await import('../src/lib/server/db');
 const { runFreshSync } = await import('../src/lib/server/library/sync_run');
 const { addFolderSource } = await import('../src/lib/server/library/folders');
 const { rekordboxCopyPath } = await import('../src/lib/server/sources/local/rekordboxCatalog');
+const { importFinished, importStateNow, retryImport } = await import('../src/lib/server/library/rekordboxJob');
+const { setEnv } = await import('../src/lib/server/env');
+const { saveBoothCues } = await import('../src/lib/server/grid/cues');
+const importRoute = await import('../src/routes/api/rekordbox/import/+server');
+const previewRoute = await import('../src/routes/api/rekordbox/import/preview/+server');
+const playlistRoute = await import('../src/routes/api/playlists/import/rekordbox/+server');
+const setupRoute = await import('../src/routes/api/setup/rekordbox/+server');
 type Bring = NonNullable<ReturnType<typeof readBring>>;
 
 let failures = 0;
@@ -353,6 +363,216 @@ try {
     saveBring(db, { kind: 'none' });
     await sync();
     check('switching what comes in to nothing new removes nothing', titles() === 'Alpha (iTunes),Charlie,Echo', titles());
+  }
+
+  // ---- Task 3: the import, start to finish ----
+  {
+    const db = getDb();
+    const exportPath = join(tmp, 'rekordbox.xml');
+    const copy = rekordboxCopyPath();
+    /** An empty Booth again: this throwaway database, its copy of the export, and no iTunes. */
+    const wipe = () => {
+      delete process.env.ITUNES_XML_PATH;
+      setEnv('REKORDBOX_XML_PATH', exportPath);
+      rmSync(copy, { force: true });
+      db.exec('PRAGMA foreign_keys = OFF');
+      for (const { name } of db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_migrations'`).all() as { name: string }[]) db.exec(`DELETE FROM "${name}"`);
+      db.exec('PRAGMA foreign_keys = ON');
+    };
+    const req = (body: unknown) => ({ request: new Request('http://x/', { method: 'POST', body: JSON.stringify(body) }), url: new URL('http://x/') }) as never;
+    const send = async (handler: (e: never) => unknown, body: unknown) => {
+      try {
+        const res = (await handler(req(body))) as Response;
+        return { status: res.status, body: await res.json() };
+      } catch (e) {
+        return { status: (e as { status: number }).status ?? 0, body: (e as { body: unknown }).body ?? String(e) };
+      }
+    };
+    const get = async (q = '') => ((await importRoute.GET({ url: new URL(`http://x/${q}`) } as never)) as Response).json();
+    const preview = (bring: Bring) => send(previewRoute.POST as never, { bring });
+    const choices = { grids: false, cues: true, cuesGrid: true };
+    const post = async (bring: Bring, o: { playlists?: string[]; previewed?: unknown; rightLibrary?: boolean } = {}) => {
+      const p = (await preview(bring)).body;
+      return send(importRoute.POST as never, { bring, playlists: o.playlists ?? [], ...choices, previewed: o.previewed ?? { modifiedAt: p.modifiedAt, leaving: p.leaving?.tracks ?? 0 }, rightLibrary: o.rightLibrary ?? false });
+    };
+    type Done = { phase: string; step?: string; message?: string | null; newTracks: number; missingFiles: number; left: number; playlists: { playlists: number; tracks: number; missing: number } | null };
+    const run = async (bring: Bring, o: Parameters<typeof post>[1] = {}) => {
+      const r = await post(bring, o);
+      if (r.status !== 202) throw new Error(`import refused: ${JSON.stringify(r)}`);
+      return (await importFinished(db)) as unknown as Done;
+    };
+    const titles = () => (db.prepare(`SELECT title FROM track ORDER BY title`).all() as { title: string }[]).map((r) => r.title).join(',');
+    const playlistNames = () => (db.prepare(`SELECT name FROM playlist ORDER BY name`).all() as { name: string }[]).map((r) => r.name).join(',');
+    const entries = (name: string) => (db.prepare(`SELECT COUNT(*) AS n FROM playlist_track pt JOIN playlist p ON p.id = pt.playlist_id WHERE p.name = ?`).get(name) as { n: number }).n;
+    const fileOf = (title: string) => db.prepare(`SELECT f.id, f.fingerprint FROM audio_file f JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.external_id = f.id JOIN track t ON t.id = sl.entity_id WHERE t.title = ?`).get(title) as { id: string; fingerprint: string | null };
+    const cuesOn = (title: string) => JSON.parse((db.prepare(`SELECT cues FROM cue_set WHERE file_id = ?`).get(fileOf(title).id) as { cues: string } | null)?.cues ?? '[]').length;
+    const pickedIds = () => { const b = readBring(db); return b?.kind === 'playlists' ? b.picked.map((p) => p.id) : []; };
+    const dump = () => JSON.stringify((db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('sync_run', 'finding_scope') ORDER BY name`).all() as { name: string }[]).map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]));
+    const copyText = () => (existsSync(copy) ? readFileSync(copy, 'utf8') : null);
+    const marks = (n: number) => Array.from({ length: n }, (_, i) => `<POSITION_MARK Name="" Type="0" Start="0.${i + 1}" Num="${i}"/>`).join('');
+    let clock = Date.parse('2026-01-01T00:00:00Z') / 1000;
+    /** Each export is written a minute after the last. */
+    const exported = (e: Entry[], l: List[] = []) => { writeFileSync(exportPath, exportXml(e, l)); clock += 60; utimesSync(exportPath, clock, clock); };
+
+    for (const e of [A, B, C, D]) audio(e.at);
+    const alpha = { ...A, body: marks(2) };
+    const bravo = { ...B, body: marks(2) };
+    const all: Entry[] = [alpha, bravo, C, D, E];
+    const extra: List = { name: 'extra', ids: [4] };
+    const base: List[] = [...lists, extra];
+    const some = picked('p:warmup', 'f:gigs');
+
+    // The whole collection.
+    wipe();
+    exported(all, base);
+    check('a new Booth starts on the whole collection', same((await get()).bring, { kind: 'library' }) && (await get()).hasTracks === false);
+    const untouched = dump();
+    const p1 = await preview({ kind: 'library' });
+    check('previewing writes nothing', dump() === untouched && copyText() === null && p1.body.newTracks === 4 && p1.body.missingFiles === 1 && p1.body.olderThanLast === false, p1);
+    const done = await run({ kind: 'library' }, { playlists: ['p:warmup', 'p:extra'] });
+    check('whole collection: tracks, cues and the picked playlists in one go', done.phase === 'done' && done.newTracks === 4 && done.missingFiles === 1 && cuesOn('Alpha') === 2 && done.playlists?.missing === 0 && playlistNames() === 'extra,warmup' && titles() === 'Alpha,Bravo,Charlie,Delta', [done, titles(), playlistNames()]);
+    check('the state can be polled, and the choice is remembered', (await get('?state=1')).phase === 'done' && same((await get()).bring, { kind: 'library' }));
+
+    // Some playlists.
+    wipe();
+    exported(all, base);
+    const first = await run(some);
+    check('some playlists: their tracks and both playlists', titles() === 'Alpha,Bravo' && playlistNames() === 'peak,warmup' && first.playlists?.missing === 0, [titles(), playlistNames(), first]);
+    const again = await run(some);
+    check('importing the same export again adds nothing, and no second playlist', again.newTracks === 0 && again.left === 0 && playlistNames() === 'peak,warmup', again);
+    const grown: List[] = [{ name: 'warmup', ids: [1, 3] }, lists[1], extra];
+    exported(all, grown);
+    await run(some);
+    check('a song added to a picked playlist comes in; Booth’s copy of the playlist is unchanged', titles() === 'Alpha,Bravo,Charlie' && entries('warmup') === 1, [titles(), entries('warmup')]);
+    db.prepare(`DELETE FROM playlist WHERE name = 'peak'`).run();
+    await run(some);
+    check('a playlist deleted from Booth isn’t brought back by importing again', playlistNames() === 'warmup', playlistNames());
+
+    let before = titles();
+    saveBoothCues(db, fileOf('Bravo'), [{ ms: 500, num: -1, name: '', rgb: null }]);
+    exported([{ ...A, body: marks(3) }, bravo, C, D, E], grown);
+    const noNew = await run({ kind: 'none' });
+    check('no new tracks: adds none, still updates cues on matching ones', noNew.newTracks === 0 && titles() === before && cuesOn('Alpha') === 3, [noNew, titles(), cuesOn('Alpha')]);
+    check('your own cues survive', cuesOn('Bravo') === 1, cuesOn('Bravo'));
+    await run(some);
+    await run({ kind: 'none' });
+    check('switching between the choices removes nothing', titles() === before, titles());
+
+    // A newer export with fewer tracks, and what's refused.
+    db.prepare(`UPDATE track SET starred_at = '2026-01-01' WHERE title = 'Charlie'`).run();
+    exported([alpha, bravo, E], lists);
+    const stale = (await preview({ kind: 'none' })).body;
+    check('the preview says what leaves', stale.leaving.tracks === 1 && stale.leaving.starred === 1, stale);
+    exported([alpha], lists);
+    const changed = await post({ kind: 'none' }, { previewed: { modifiedAt: stale.modifiedAt, leaving: 1 } });
+    check('an export changed since the preview is refused', changed.status === 409 && changed.body.problem === 'changed' && titles() === before, changed);
+    const now = (await preview({ kind: 'none' })).body;
+    const miscounted = await post({ kind: 'none' }, { previewed: { modifiedAt: now.modifiedAt, leaving: 1 } });
+    check('so is one that would take out more than it said', miscounted.status === 409 && miscounted.body.problem === 'changed' && titles() === before, miscounted);
+    const left = await run({ kind: 'none' });
+    check('a smaller export: exactly the tracks the preview named leave', now.leaving.tracks === 2 && left.left === 2 && titles() === 'Alpha', [now.leaving, left, titles()]);
+    utimesSync(exportPath, clock - 3600, clock - 3600);
+    check('an export older than the last one imported is noticed', (await preview({ kind: 'none' })).body.olderThanLast === true);
+    check('no playlists picked is refused', (await post({ kind: 'playlists', picked: [] })).status === 400);
+
+    // Another library.
+    wipe();
+    const crowd = Array.from({ length: 24 }, (_, i): Entry => ({ id: 100 + i, name: `Song ${i}`, at: `Crowd/s${i}.mp3` }));
+    audio(crowd[0].at);
+    for (const e of crowd) writeFileSync(abs(e.at), readFileSync(abs(crowd[0].at)));
+    exported(crowd);
+    await run({ kind: 'library' });
+    before = titles();
+    exported(crowd.map((e, i) => ({ ...e, name: `Other ${i}`, artist: `Other ${i}`, at: `Elsewhere/o${i}.mp3` })));
+    const other = await post({ kind: 'library' });
+    check('another library is refused without the tick', before.split(',').length === 24 && other.status === 409 && other.body.problem === 'another_library' && titles() === before, other);
+    check('a refusal leaves the last import’s state as it was', importStateNow(db).phase === 'done');
+
+    // What can go wrong.
+    const quiet = dump();
+    const kept = copyText();
+    writeFileSync(exportPath, exportXml(crowd).slice(0, 900));
+    const cut = await send(importRoute.POST as never, { bring: { kind: 'library' }, playlists: [], ...choices, previewed: { modifiedAt: '', leaving: 0 }, rightLibrary: true });
+    const cutState = importStateNow(db) as { phase: string; step?: string };
+    check('a cut-off export changes nothing', cutState.phase === 'failed' && cutState.step === 'export' && dump() === quiet && copyText() === kept, [cut, cutState]);
+
+    const boom = () => db.exec(`CREATE TRIGGER boom BEFORE INSERT ON track BEGIN SELECT RAISE(ABORT, 'made-up failure'); END`);
+    wipe();
+    exported(all, base);
+    boom();
+    const failed = await run({ kind: 'library' });
+    check('a first import whose sync fails leaves no copy, choice or listing behind', failed.phase === 'failed' && failed.step === 'tracks' && !!failed.message?.includes('made-up failure') && copyText() === null && readBring(db) === null && (db.prepare(`SELECT COUNT(*) AS n FROM catalog_entry`).get() as { n: number }).n === 0, failed);
+    db.exec(`DROP TRIGGER boom`);
+    await runFreshSync(db, 'local');
+    check('and syncs carry on after it', titles() === '');
+    await retryImport(db, exportPath);
+    check('trying again brings it all in', (await importFinished(db)).phase === 'done' && titles() === 'Alpha,Bravo,Charlie,Delta', titles());
+
+    wipe();
+    exported([alpha, bravo], base);
+    await run(some);
+    const copyBefore = copyText();
+    exported(all, grown);
+    boom();
+    const failedLater = await run({ kind: 'library' });
+    check('a later one that fails puts back the last copy and choices', failedLater.step === 'tracks' && copyText() === copyBefore && same(readBring(db), some) && titles() === 'Alpha,Bravo', failedLater);
+    db.exec(`DROP TRIGGER boom`);
+
+    // Booth quits partway: a child process starts the import and dies while the sync runs.
+    wipe();
+    exported(all, base);
+    const root = join(import.meta.dir, '..');
+    const { modifiedAt } = (await preview(some)).body;
+    writeFileSync(join(tmp, 'quitter.ts'), `
+      const { getDb } = await import(${JSON.stringify(join(root, 'src/lib/server/db/index.ts'))});
+      const { startImport } = await import(${JSON.stringify(join(root, 'src/lib/server/library/rekordboxJob.ts'))});
+      await startImport(getDb(), ${JSON.stringify(exportPath)}, ${JSON.stringify({ bring: some, choices, playlists: [], previewed: { modifiedAt, leaving: 0 }, rightLibrary: false })});
+      process.exit(9);`);
+    const quit = Bun.spawnSync(['bun', '--preload', join(root, 'scripts/sveltekit-env-shim.ts'), join(tmp, 'quitter.ts')], { cwd: root, env: process.env as Record<string, string> });
+    delete (globalThis as Record<string, unknown>).__boothRekordboxImports; // a new Booth remembers nothing
+    const found = importStateNow(db) as { phase: string; step?: string };
+    check('quit mid-import: reads as interrupted', quit.exitCode === 9 && found.phase === 'failed' && found.step === 'interrupted' && titles() === '', [quit.exitCode, quit.stderr.toString().slice(-300), found]);
+    rmSync(exportPath);
+    await retryImport(db, exportPath);
+    const finished = (await importFinished(db)) as unknown as Done;
+    check('and retry finishes it with the same choices, from Booth’s copy', finished.phase === 'done' && finished.newTracks === 2 && titles() === 'Alpha,Bravo' && playlistNames() === 'peak,warmup' && cuesOn('Alpha') === 2, [finished, titles(), playlistNames()]);
+
+    db.prepare(`UPDATE rekordbox_choice SET unfinished = json_object('request', json(?), 'path', ?, 'startedAt', '2020-01-01T00:00:00.000Z', 'counts', json(?))`)
+      .run(JSON.stringify({ bring: some, choices, playlists: ['p:warmup'], previewed: { modifiedAt, leaving: 0 }, rightLibrary: false }), exportPath, JSON.stringify({ newTracks: 2, missingFiles: 0, left: 0 }));
+    db.prepare(`UPDATE rekordbox_choice SET unfinished = json_set(unfinished, '$.request.bring', json('{"kind":"library"}'))`).run();
+    delete (globalThis as Record<string, unknown>).__boothRekordboxImports;
+    await retryImport(db, exportPath);
+    await importFinished(db);
+    check('quit after the playlists were copied: retry makes no second copies', playlistNames() === 'peak,warmup', playlistNames());
+
+    // Another playlist later, from Settings.
+    wipe();
+    exported(all, base);
+    const early = await send(playlistRoute.POST as never, { pick: ['p:extra'] });
+    check('a playlist before any import is refused, and says to import first', early.status === 409 && playlistNames() === '', early);
+    exported([alpha, bravo, C, { ...D, body: marks(2) }, E], base);
+    await run(some);
+    exported([alpha], []); // a newer export nobody imported
+    const added = await send(playlistRoute.POST as never, { pick: ['p:extra'] });
+    check('importing one more playlist from Settings brings its tracks and joins the picked ones', added.body.tracks === 1 && added.body.missing === 0 && titles() === 'Alpha,Bravo,Delta' && pickedIds().join() === 'p:warmup,f:gigs,p:extra', [added, titles(), pickedIds()]);
+    check('its new tracks get their cues', cuesOn('Delta') === 2, cuesOn('Delta'));
+    const listed = (await ((await playlistRoute.GET({ url: new URL('http://x/') } as never)) as Response).json()).items.length;
+    const fresh = (await ((await playlistRoute.GET({ url: new URL('http://x/?from=export') } as never)) as Response).json()).items.length;
+    check('Settings lists the copy’s playlists, the dialog the export’s', listed === 4 && fresh === 0, [listed, fresh]);
+
+    before = titles();
+    await setupRoute.DELETE({} as never);
+    await runFreshSync(db, 'local');
+    check('disconnecting keeps the tracks, also after a sync', titles() === before && copyText() !== null, titles());
+
+    // The dialog before this change sends no "bring": tracks stay as they are, cues come over.
+    wipe();
+    exported([alpha, bravo], base);
+    addFolderSource(db, join(tmp, 'Music'));
+    await runFreshSync(db, 'local');
+    const had = titles();
+    const old = await send(importRoute.POST as never, choices);
+    check('the current dialog still imports cues and adds no tracks', old.status === 200 && titles() === had && (db.prepare(`SELECT COUNT(*) AS n FROM cue_set`).get() as { n: number }).n === 2, [old, titles() === had]);
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
