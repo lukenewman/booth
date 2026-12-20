@@ -4,6 +4,7 @@
    * no status icons, until there's music to browse. The server works out the step, so quitting
    * partway resumes where it left off.
    */
+  import { onMount } from 'svelte';
   import type { SourceChoice } from '$lib/firstRun';
   import { firstRun } from '$lib/stores/firstRun.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
@@ -35,6 +36,11 @@
     return { Flow: flow.default, connected: !!s?.detached };
   }
 
+  // Quit while iTunes was being read: it carries on, behind the screen that shows it.
+  onMount(async () => {
+    if (await musicLibrary.resume()) firstRun.behind = true;
+  });
+
   const connected = (kind: SourceChoice) => void firstRun.connected(kind);
 </script>
 
@@ -49,6 +55,8 @@
     {#key firstRun.screen}
       <ConnectStep kind={firstRun.screen} onBack={() => firstRun.back()} onConnected={connected} {restore} />
     {/key}
+  {:else if firstRun.view && firstRun.behind}
+    <ComingIn view={firstRun.view} />
   {:else if firstRun.view?.step === 'question' && !firstRun.introSeen}
     <Intro onNext={() => (firstRun.introSeen = true)} />
   {:else if firstRun.view?.step === 'question'}

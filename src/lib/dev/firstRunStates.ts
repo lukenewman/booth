@@ -25,6 +25,10 @@ export interface FirstRunState {
   noRestore?: boolean;
   /** Past the first run: the app itself, open here ("section:item"). */
   nav?: string;
+  /** iTunes is being read behind this screen. */
+  behind?: boolean;
+  /** How many of its tracks have been read. */
+  reading?: { done: number; total: number };
   /** How far connecting iTunes has got. */
   phase?: ConnectPhase;
   /** How the import from rekordbox stands. */
@@ -67,6 +71,7 @@ const rekordbox = (id: string, title: string, shows: string, view: FirstRunView,
 /** An export is connected already, so its step opens on what comes in. */
 const rekordboxConnected: Answer = { body: { path: '~/Documents/rekordbox.xml', modifiedAt: null, last: null, suggested: null, canChooseFile: true } };
 
+const reading: Answer = { body: { status: 'not_connected', nudgeDismissed: false, canChooseFile: true, liveAvailable: true, reading: { done: 5_210, total: 12_400 } } };
 const importing: ConnectPhase = { kind: 'importing', trackCount: 12_400 };
 const ids = ['P1', 'P2', 'P3'];
 
@@ -81,9 +86,12 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
 
   { id: 'itunes-before', title: 'iTunes: before connecting', shows: 'What comes in, and why macOS may ask. Nothing has been read yet. Reads the same on a Mac that needs an exported file.', view: question, screen: 'itunes' },
   { id: 'itunes-looking', title: 'iTunes: looking', shows: 'After the click, while the library is read. This is when macOS asks.', view: question, screen: 'itunes', press: ['Find my iTunes library'], answers: { 'POST /api/setup/music': 'never' } },
+  { id: 'itunes-reading', title: 'iTunes: reading', shows: 'The same, once tracks are being read.', view: question, screen: 'itunes', press: ['Find my iTunes library'], answers: { 'POST /api/setup/music': 'never', 'GET /api/setup/music': reading } },
   problem('no-permission', 'macOS said no', 'Access to the Music folder was denied.', { problem: 'no_permission', path: '~/Music/Music/Library.xml' }),
+  problem('denied', 'macOS said no to the Music app', 'They clicked “Don’t Allow”. Exporting by hand is a button, with its own page.', { problem: 'unreadable', message: 'macOS is probably keeping Booth out of it.' }),
+  { ...problem('by-hand', 'exporting by hand', 'After that button.', { problem: 'unreadable', message: 'macOS is probably keeping Booth out of it.' }), press: ['Find my iTunes library', 'Try manual export'] },
   problem('missing', 'no library found', 'A Mac where Booth can’t read the Music app itself, and no exported file in the usual place.', { problem: 'missing', path: '~/Music/Music/Library.xml' }),
-  problem('unreadable', 'the library can’t be read', 'Reading the Music app took too long or stopped, often because a macOS prompt was left waiting.', { problem: 'unreadable', message: 'The Music library took too long to read. If macOS asked whether Booth may use your music library, allow it and try again.' }),
+  problem('unreadable', 'the library can’t be read', 'Reading the Music app took too long or stopped, often because a macOS prompt was left waiting.', { problem: 'unreadable', message: 'It took too long. If macOS asked whether Booth may use your music library, allow it and try again.' }),
   problem('not-a-library', 'the wrong file', 'They chose a file that isn’t a library export.', { problem: 'not_a_library', path: '~/Downloads/Playlist.xml' }),
   problem('unreachable', 'something else went wrong', 'Booth didn’t answer, or failed in a way it has no wording for.', null),
 
@@ -133,6 +141,7 @@ export const FIRST_RUN_STATES: FirstRunState[] = [
   { id: 'coming-discogs', title: 'Coming in: Discogs', shows: 'A Discogs collection being read.', view: coming(0, 0, from('discogs', 'working')) },
   { id: 'coming-several', title: 'Coming in: several at once', shows: 'iTunes, a folder and Discogs still being read. iTunes and Discogs can’t be added twice; another folder can.', view: coming(0, 0, from('itunes', 'working'), from('folder', 'working'), from('discogs', 'working')), phase: { kind: 'importing', trackCount: 12_400 } },
   { id: 'coming-slow', title: 'Coming in: iTunes still being looked for', shows: 'They connected Discogs while iTunes was taking its time.', view: coming(0, 0, from('discogs', 'working')), phase: { kind: 'checking' } },
+  { id: 'coming-behind', title: 'Coming in: only iTunes, still being read', shows: 'They pressed “Connect something else while this runs”, or quit partway and opened Booth again.', view: question, behind: true, phase: { kind: 'checking' }, reading: { done: 5_210, total: 12_400 } },
   { id: 'coming-choose', title: 'Coming in: playlists not picked yet', shows: 'iTunes was read while they were connecting Discogs, so nobody has asked about playlists yet.', view: coming(0, 0, from('itunes', 'working'), from('discogs', 'working')), phase: importing, pick: { kind: 'choosing' } },
   { id: 'coming-mixed', title: 'Coming in: one in, one working', shows: 'Continue is open, and says the rest carries on.', view: coming(2_870, 312, from('folder', 'working'), from('discogs', 'done', 312)) },
   { id: 'coming-done', title: 'Coming in: everything in', shows: 'Nothing left to wait for.', view: coming(3_710, 408, from('folder', 'done', 840), from('discogs', 'done', 312)) },

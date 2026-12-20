@@ -14,6 +14,7 @@
   import UsageQuestion from '../usage/UsageQuestion.svelte';
   import Choices from './Choices.svelte';
   import HeadsUp from '../HeadsUp.svelte';
+  import ReadProgress from '../ReadProgress.svelte';
 
   let { view }: { view: FirstRunView } = $props();
 
@@ -44,6 +45,8 @@
     switch (s.state) {
       case 'working':
         if (s.kind === 'itunes') return phase.kind === 'importing' ? `Found ${count(phase.trackCount, 'track')}. Importing…` : 'Reading your iTunes library… This can take a few minutes.';
+        // They share one sync, so neither is done before the other.
+        if (s.kind === 'folder' && sources.some((o) => o.kind === 'itunes' && o.state === 'working')) return 'Comes in together with iTunes, so it can take a few minutes.';
         return s.kind === 'folder' ? 'Reading the files in this folder…' : 'Reading your Discogs collection…';
       case 'done': return `${count(s.items, UNIT[s.kind])} in`;
       case 'empty': return 'Nothing in here yet. You can add another source below.';
@@ -112,6 +115,7 @@
         <div class="about">
           <span class="name">iTunes</span>
           <span class="says">{phase.kind === 'problem' ? 'Booth couldn’t read your iTunes library.' : 'Reading your iTunes library…'}</span>
+          {#if phase.kind === 'checking'}<ReadProgress />{/if}
         </div>
         {#if phase.kind === 'problem'}<button class="button secondary" onclick={() => (firstRun.screen = 'itunes')}>See why</button>{/if}
       </li>

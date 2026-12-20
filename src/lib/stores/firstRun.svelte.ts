@@ -15,6 +15,8 @@ class FirstRunStore {
   screen = $state<SourceChoice | 'restore' | null>(null);
   /** They've been past what a source is. Not saved: someone who quits at the question sees it again. */
   introSeen = $state(false);
+  /** iTunes is being read behind another screen, which the server can't list yet: show it coming in, not the question again. */
+  behind = $state(false);
   /** This session went through the first run, so Browse may still be filling. Anyone else has nothing to follow. */
   #here = false;
   /** Notes closed this session. An answer to a request sent before the close still lists them, and mustn't bring them back. */
@@ -39,6 +41,8 @@ class FirstRunStore {
 
   /** Back from a connect step. A folder can be removed in there, so ask again. */
   back() {
+    // Coming back from iTunes itself after it failed, the question is right again.
+    this.behind = musicLibrary.phase.kind === 'checking' || (this.behind && this.screen !== 'itunes');
     this.screen = null;
     void this.load();
   }

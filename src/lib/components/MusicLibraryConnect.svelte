@@ -9,6 +9,7 @@
   import ChoiceCards from './ChoiceCards.svelte';
   import ConnectPicture from './ConnectPicture.svelte';
   import HeadsUp from './HeadsUp.svelte';
+  import ReadProgress from './ReadProgress.svelte';
   import { importSummary } from '$lib/playlistImport';
   import PlaylistImportPanel from './PlaylistImportPanel.svelte';
   import { musicLibrary } from '$lib/stores/musicLibrary.svelte';
@@ -24,12 +25,17 @@
   const pick = $derived(musicLibrary.pick);
   let typing = $state(false);
   let typedPath = $state('');
+  /** The steps for exporting by hand are open. */
+  let manual = $state(false);
 
   // Music rewrites the export within seconds of any library change, so one
   // untouched for weeks usually means sharing was switched off.
   const STALE_DAYS = 14;
 
-  const connect = (path?: string) => musicLibrary.connect(path, onConnected);
+  const connect = (path?: string) => {
+    manual = false;
+    return musicLibrary.connect(path, onConnected);
+  };
   const choose = () => musicLibrary.choose(onConnected);
 
   function isStale(iso: string): boolean {
@@ -40,6 +46,8 @@
   const needsFile = $derived(phase.kind === 'problem' && (phase.problem === 'missing' || phase.problem === 'not_a_library'));
   /** macOS guards the Music folder with its own switch; an export saved elsewhere falls under Files & Folders. */
   const inMusicFolder = (path?: string) => !path || path.startsWith('~/Music/');
+  /** Most likely macOS said no. The way on is its switch; exporting by hand is there for whoever would rather. */
+  const keptOut = $derived(phase.kind === 'problem' && (phase.problem === 'unreadable' || (phase.problem === 'no_permission' && inMusicFolder(phase.path))));
   const fmt = new Intl.NumberFormat();
 </script>
 
@@ -54,10 +62,12 @@
 {/snippet}
 
 {#snippet privacySteps()}
-  <p>
-    macOS is keeping Booth out of your music library. Open <em>System Settings → Privacy &amp; Security →
-    Media &amp; Apple Music</em>, turn on <em>booth</em>, then try again. If macOS asks to quit and reopen it, let it.
-  </p>
+  <p>To let Booth in:</p>
+  <ol>
+    <li>Open <em>System Settings → Privacy &amp; Security → Media &amp; Apple Music</em>.</li>
+    <li>Turn on <em>booth</em>. If macOS asks to quit and reopen it, let it.</li>
+    <li>Come back here and try again.</li>
+  </ol>
   <ConnectPicture of="macos-privacy" />
 {/snippet}
 
@@ -116,39 +126,35 @@
     <div class="reading" role="status">
       <span class="spinner" aria-hidden="true"></span>
       <p class="good">Reading your iTunes library…</p>
+      <ReadProgress />
       {#if musicLibrary.liveAvailable}<p>The first time can take a few minutes.</p>{/if}
       <HeadsUp>If macOS asks whether Booth can access your music, click “Allow”.</HeadsUp>
     </div>
   {:else}
     {#if phase.kind === 'problem'}
       <div class="problem" role="alert">
-        {#if phase.problem === 'missing'}
-          <p>Booth couldn’t find your iTunes library. You can export a copy for it instead:</p>
+        {#if manual}
+          <p>Booth can read a copy you export from the Music app instead:</p>
+          {@render exportSteps()}
+        {:else if keptOut}
+          <p class="error-callout">Booth couldn’t read your iTunes library. {phase.message ?? 'macOS is keeping Booth out of it.'}</p>
+          {@render privacySteps()}
+        {:else if phase.problem === 'missing'}
+          <p class="error-callout">Booth couldn’t find your iTunes library. You can export a copy for it instead:</p>
           {@render exportSteps()}
         {:else if phase.problem === 'no_permission'}
-          {#if inMusicFolder(phase.path)}
-            {@render privacySteps()}
-          {:else}
-            <p>
-              macOS is keeping Booth out of the folder that file is in. Open <em>System Settings → Privacy &amp; Security →
-              Files &amp; Folders</em>, turn on that folder under <em>booth</em>, then choose the file again.
-            </p>
-          {/if}
-        {:else if phase.problem === 'unreadable'}
-          <p>Booth couldn’t read your library from the Music app. {phase.message ?? ''}</p>
+          <p class="error-callout">macOS is keeping Booth out of the folder that file is in.</p>
           <p>
-            If you clicked “Don’t Allow”, open <em>System Settings → Privacy &amp; Security → Media &amp; Apple Music</em>,
-            turn on <em>booth</em>, then try again.
+            Open <em>System Settings → Privacy &amp; Security → Files &amp; Folders</em>, turn on that folder under
+            <em>booth</em>, then choose the file again.
           </p>
-          <p>If that doesn’t help, export a copy for Booth instead:</p>
-          {@render exportSteps()}
         {:else if phase.problem === 'another_library'}
-          <p>{phase.message}</p>
+          <p class="error-callout">{phase.message}</p>
         {:else if phase.problem === 'not_a_library'}
-          <p>{phase.path ?? 'That file'} isn’t a whole iTunes library. To get one:</p>
+          <p class="error-callout">{phase.path ?? 'That file'} isn’t a whole iTunes library. To get one:</p>
           {@render exportSteps()}
         {:else}
-          <p>Something went wrong talking to Booth. Try again.</p>
+          <p class="error-callout">Something went wrong talking to Booth. Try again.</p>
         {/if}
       </div>
     {:else}
@@ -163,7 +169,13 @@
     {/if}
 
     <div class="actions">
-      {#if needsFile}
+      {#if manual}
+        {@render chooseFile('primary')}
+        <button class="button secondary" onclick={() => (manual = false)}>Back to the permission steps</button>
+      {:else if keptOut}
+        <button class="button primary" onclick={() => connect()}>Try again</button>
+        <button class="button secondary" onclick={() => (manual = true)}>Try manual export</button>
+      {:else if needsFile}
         {@render chooseFile('primary')}
         <button class="button secondary" onclick={() => connect()}>Try again</button>
       {:else}
@@ -194,6 +206,8 @@
   .connect .good { color: var(--text); }
   .connect .note { font-size: 12px; color: var(--text-subtle); }
   .problem p:not(.note), .problem li { color: var(--text); }
+  .connect .problem p.error-callout:not(.note) { margin: 0 0 14px; color: var(--text); }
+  .reading :global(.read) { margin: 6px 0 10px; }
   ol { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }
   .reading { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px 0 14px; }
   .reading > p { margin: 0 0 6px; }

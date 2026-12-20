@@ -10,7 +10,8 @@
 //
 // Writes to a temporary file and renames it over <out.xml>, so a reader never
 // sees half a file. Prints {"tracks":N,"playlists":N} when done (tracks with
-// a file, the ones Booth imports). On failure,
+// a file, the ones Booth imports), and {"progress":n,"total":N} lines while it
+// reads. Stops by itself when Booth quits. On failure,
 // prints the reason to stderr and exits 2 (the library can't be read) or 1.
 import Foundation
 import iTunesLibrary
@@ -22,6 +23,22 @@ func fail(_ message: String, _ code: Int32) -> Never {
 
 guard CommandLine.arguments.count == 2 else { fail("usage: booth-music-library <out.xml>", 1) }
 let outPath = CommandLine.arguments[1]
+
+// Nobody is left to use the copy once Booth has quit, and a second read started by the next launch would compete with this one.
+let parent = getppid()
+Thread.detachNewThread {
+  while true {
+    if getppid() != parent { exit(1) }
+    Thread.sleep(forTimeInterval: 1)
+  }
+}
+
+var reported = Date.distantPast
+func report(_ done: Int, _ total: Int) {
+  guard Date().timeIntervalSince(reported) > 0.5 else { return }
+  reported = Date()
+  FileHandle.standardOutput.write("{\"progress\":\(done),\"total\":\(total)}\n".data(using: .utf8)!)
+}
 
 let library: ITLibrary
 do {
@@ -49,6 +66,7 @@ var trackIds: [NSNumber: Int] = [:]
 var tracks: [String: Any] = [:]
 for (index, item) in items.enumerated() {
   let id = index + 1
+  report(index, items.count)
   trackIds[item.persistentID] = id
   var t: [String: Any] = ["Track ID": id, "Persistent ID": hex(item.persistentID), "Name": clean(item.title)]
   if let v = item.artist?.name, !v.isEmpty { t["Artist"] = clean(v) }

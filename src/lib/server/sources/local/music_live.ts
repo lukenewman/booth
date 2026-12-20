@@ -85,14 +85,42 @@ async function runHelper(): Promise<LiveRead> {
   const out = liveSnapshotPath();
   try {
     const p = Bun.spawn([bin, out], { stdout: 'pipe', stderr: 'pipe', timeout: TIMEOUT_MS, killSignal: 'SIGKILL' });
-    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    if (p.signalCode === 'SIGKILL') return { ok: false, problem: 'unreadable', message: 'The Music library took too long to read. If macOS asked whether Booth may use your music library, allow it and try again.' };
-    if (code !== 0) return { ok: false, problem: 'unreadable', message: stderr.trim() || `the library reader stopped (${code})` };
-    const counts = JSON.parse(stdout.trim()) as { tracks: number; playlists: number };
+    const [counts, stderr, code] = await Promise.all([readCounts(p.stdout), new Response(p.stderr).text(), p.exited]);
+    if (p.signalCode === 'SIGKILL') return { ok: false, problem: 'unreadable', message: 'It took too long. If macOS asked whether Booth may use your music library, allow it and try again.' };
+    if (code !== 0 || !counts) {
+      // What the reader says is the system's own wording ("Couldn’t communicate with a helper application"), so it goes to the log.
+      console.warn(`[music] library reader stopped (${code}): ${stderr.trim()}`);
+      return { ok: false, problem: 'unreadable', message: code === 2 ? 'macOS is probably keeping Booth out of it.' : 'Booth couldn’t save its copy. Check that this Mac has free space.' };
+    }
     return { ok: true, path: out, trackCount: counts.tracks, playlists: counts.playlists };
   } catch (e) {
-    return { ok: false, problem: 'unreadable', message: (e as Error).message };
+    console.warn('[music] library reader failed:', e);
+    return { ok: false, problem: 'unreadable', message: 'Something went wrong while reading it.' };
+  } finally {
+    progress = null;
   }
+}
+
+let progress: { done: number; total: number } | null = null;
+/** How far the read under way has got; null before its first track, or with none under way. */
+export const liveReadProgress = () => progress;
+
+/** Follows the reader's lines: how far it has got, then the counts it ends on. */
+async function readCounts(out: ReadableStream<Uint8Array>): Promise<{ tracks: number; playlists: number } | null> {
+  const decoder = new TextDecoder();
+  let counts: { tracks: number; playlists: number } | null = null;
+  let rest = '';
+  for await (const chunk of out) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+    rest = lines.pop()!;
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const said = JSON.parse(line);
+      if ('progress' in said) progress = { done: said.progress, total: said.total };
+      else counts = said;
+    }
+  }
+  return counts ?? (rest.trim() ? JSON.parse(rest) : null);
 }
 
 /**
@@ -113,7 +141,7 @@ export async function currentMusicXml(): Promise<string | null> {
     console.warn(`[music] live read failed, using the last copy: ${r.message}`);
     return previous;
   }
-  throw new Error(`Booth couldn’t read the Music app’s library: ${r.message}`);
+  throw new Error(`Booth couldn’t read the Music app’s library. ${r.message}`);
 }
 
 /**

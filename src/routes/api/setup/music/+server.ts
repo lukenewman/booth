@@ -11,6 +11,7 @@ import {
 import {
   anotherLibraryMessage,
   isLiveSnapshot,
+  liveReadProgress,
   looksLikeAnotherLibrary,
   musicHelperPath,
   overlapWithImported,
@@ -24,6 +25,8 @@ import { readScope } from '$lib/server/sources/local/itunes_scope';
  * 'not_connected', nudgeDismissed, canChooseFile, liveAvailable }. `live`:
  * Booth reads the Music app's library itself (BOO-259) rather than an export.
  * `unpicked`: only some playlists' tracks are to come in, and none were picked yet (BOO-324).
+ * `reading`: how far a read under way has got. `interrupted`: Booth was closed while
+ * reading the library for a first connect, so that connect can be carried on; `scope` is what it was bringing.
  * Never reads the library: doing so can raise a macOS prompt, which must
  * follow a click, not a page load.
  */
@@ -38,8 +41,18 @@ export const GET: RequestHandler = () => {
     nudgeDismissed: env.BOOTH_MUSIC_NUDGE_DISMISSED === '1',
     canChooseFile: !!globalThis.__boothDesktop,
     liveAvailable,
+    reading: liveReadProgress(),
+    interrupted: env.ITUNES_CONNECTING === '1',
+    scope: readScope().kind,
   });
 };
+
+/** Remembered across a quit: reading the library can take minutes, with nothing else saved until it's done. */
+function connecting(on: boolean) {
+  if ((env.ITUNES_CONNECTING === '1') === on) return;
+  writeSetting('ITUNES_CONNECTING', on ? '1' : '');
+  setEnv('ITUNES_CONNECTING', on ? '1' : '');
+}
 
 /**
  * POST { path? , live? } → choose the library and use it from now on, saved to
@@ -60,7 +73,8 @@ export const POST: RequestHandler = async ({ request }) => {
   }
 
   if (!given) {
-    const live = await readLiveLibrary();
+    if (!liveOnly) connecting(true);
+    const live = await readLiveLibrary().finally(() => connecting(false));
     if (live.ok) {
       // Switching from an export: the library open in Music must be the one imported.
       const overlap = overlapWithImported(getDb(), live.path);

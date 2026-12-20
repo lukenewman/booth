@@ -30,6 +30,8 @@
   firstRun.view = state.view;
   firstRun.introSeen = !state.intro;
   firstRun.screen = state.screen ?? null;
+  firstRun.behind = !!state.behind;
+  if (state.reading) musicLibrary.reading = state.reading;
   if (state.phase) musicLibrary.phase = state.phase;
   if (state.rekordbox) rekordboxImport.state = state.rekordbox;
   if (state.pick) musicLibrary.pick = state.pick;

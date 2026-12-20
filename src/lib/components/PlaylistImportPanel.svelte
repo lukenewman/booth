@@ -168,7 +168,7 @@
         {#each childrenOf(null) as it (it.sourceId)}{@render node(it, 0)}{/each}
       </div>
       {#if items.some((i) => i.kind === 'smart')}
-        <p class="key"><span class="bang" aria-hidden="true">!</span><span><strong>Smart playlists</strong> come in as regular playlists, with the tracks they have today. They won’t update themselves in Booth.</span></p>
+        <p class="key"><span class="bang" aria-hidden="true">!</span><span><strong>Smart playlists</strong> come in as regular playlists, with the tracks they have today. They won’t update themselves in Booth. Booth has its own smart playlist functionality you can try out.</span></p>
       {/if}
     </div>
     <div class="actions">

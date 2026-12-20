@@ -39,6 +39,8 @@ class MusicLibraryStore {
   /** Whether this Mac can read the library live: the desktop app, or `bun dev` with Swift. */
   liveAvailable = $state(false);
   phase = $state<ConnectPhase>({ kind: 'idle' });
+  /** How far reading the Music app's library has got, in tracks; null until the first is read. */
+  reading = $state<{ done: number; total: number } | null>(null);
   /** Kept only while Booth is open; after that, playlists come in from Settings. */
   pick = $state<PlaylistPick>({ kind: 'none' });
   /** What a first connect brings in (BOO-324): the whole library, or only the tracks in playlists picked next. */
@@ -56,6 +58,7 @@ class MusicLibraryStore {
   async connect(path: string | undefined, onDone?: (r: { failed: boolean }) => void, opts: { live?: boolean } = {}) {
     if (this.busy) return;
     this.phase = { kind: 'checking' };
+    void this.#watchRead();
     // Saved before the library is, so no sync in between brings in the whole of it (BOO-324).
     const scoped = !opts.live && this.bringing === 'playlists';
     if (!opts.live && !(await this.saveScope(scoped ? { kind: 'playlists', ids: [] } : { kind: 'library' }))) {
@@ -92,6 +95,26 @@ class MusicLibraryStore {
   }
 
   #onDone: ((r: { failed: boolean }) => void) | undefined;
+
+  /** Asks how far the read has got, once a second, until it's over. */
+  async #watchRead() {
+    while (this.phase.kind === 'checking') {
+      const data = await fetch('/api/setup/music').then((r) => r.json()).catch(() => null);
+      if (this.phase.kind !== 'checking') break;
+      this.reading = data?.reading ?? this.reading;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    this.reading = null;
+  }
+
+  /** Booth was closed while the library was being read: start that connect again by itself. True if there was one. */
+  async resume(): Promise<boolean> {
+    const data = await fetch('/api/setup/music').then((r) => r.json()).catch(() => null);
+    if (!data?.interrupted || this.phase.kind !== 'idle') return false;
+    this.bringing = data.scope === 'playlists' ? 'playlists' : 'library';
+    void this.connect(undefined);
+    return true;
+  }
 
   async #firstSync(trackCount: number, modifiedAt: string, live: boolean) {
     this.phase = { kind: 'importing', trackCount };
