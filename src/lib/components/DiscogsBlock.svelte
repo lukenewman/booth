@@ -79,7 +79,7 @@
 {/if}
 
 <style>
-  .discogs-block { border-top: 1px solid var(--border); }
+  .discogs-block { margin-top: 14px; border-top: 1px solid var(--border); }
   .row-btn {
     display: block;
     width: 100%;
