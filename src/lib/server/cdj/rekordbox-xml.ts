@@ -72,6 +72,15 @@ export interface RekordboxTrack {
 	path: string;
 	title: string | null;
 	artist: string | null;
+	album: string | null;
+	year: number | null;
+	trackNumber: number | null;
+	durationMs: number | null;
+	genre: string | null;
+	kind: string | null;
+	bitRate: number | null;
+	sampleRate: number | null;
+	comment: string | null;
 	bpm: number | null;
 	key: string | null;
 	grid: GridSection[];
@@ -142,11 +151,21 @@ export function readRekordboxCollection(xmlPath: string): RekordboxTrack[] {
 			if (a.Red !== undefined && a.Green !== undefined && a.Blue !== undefined) cue.rgb = [Number(a.Red), Number(a.Green), Number(a.Blue)];
 			cues.push(cue);
 		}
+		const seconds = positive(t.TotalTime);
 		out.push({
 			trackId: t.TrackID,
 			path,
 			title: text(t.Name),
 			artist: text(t.Artist),
+			album: text(t.Album),
+			year: positive(t.Year),
+			trackNumber: positive(t.TrackNumber),
+			durationMs: seconds == null ? null : Math.round(seconds * 1000),
+			genre: text(t.Genre),
+			kind: text(t.Kind),
+			bitRate: positive(t.BitRate),
+			sampleRate: positive(t.SampleRate),
+			comment: text(t.Comments),
 			bpm: positive(t.AverageBpm),
 			key: text(t.Tonality),
 			grid,

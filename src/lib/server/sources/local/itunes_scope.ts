@@ -1,8 +1,9 @@
 import { env, setEnv } from '../../env';
 import { writeSetting } from '../../settings';
-import type { SourcePlaylist } from './musicPlaylists';
 import type { ITunesTrack } from './parse';
 import { copiesOutsideTrash } from './trash_entries';
+
+export { scopeKeys } from '../../library/playlistScope';
 
 /**
  * What comes in from iTunes (BOO-324): the whole library, or only the tracks
@@ -29,35 +30,6 @@ export function saveScope(scope: ItunesScope): void {
   setEnv('ITUNES_SCOPE', scope.kind);
   writeSetting('ITUNES_SCOPE_PLAYLISTS', ids);
   setEnv('ITUNES_SCOPE_PLAYLISTS', ids);
-}
-
-/**
- * The tracks (persistent ids) in the chosen playlists, folders expanded. A
- * listed song whose file is in the Trash counts its other copies too, since
- * those are what Booth keeps (BOO-264).
- */
-export function scopeKeys(playlists: SourcePlaylist[], ids: string[]): Set<string> {
-  const children = new Map<string, SourcePlaylist[]>();
-  for (const p of playlists) {
-    if (!p.parentId) continue;
-    const list = children.get(p.parentId) ?? [];
-    list.push(p);
-    children.set(p.parentId, list);
-  }
-  const byId = new Map(playlists.map((p) => [p.sourceId, p]));
-  const keys = new Set<string>();
-  const seen = new Set<string>();
-  const visit = (p: SourcePlaylist | undefined) => {
-    if (!p || seen.has(p.sourceId)) return;
-    seen.add(p.sourceId);
-    for (const e of p.entries) {
-      keys.add(e.key);
-      for (const k of e.sameSong ?? []) keys.add(k);
-    }
-    for (const c of children.get(p.sourceId) ?? []) visit(c);
-  };
-  for (const id of ids) visit(byId.get(id));
-  return keys;
 }
 
 /**
