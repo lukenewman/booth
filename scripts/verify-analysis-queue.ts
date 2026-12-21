@@ -134,6 +134,10 @@ assert(!q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'no ffmpeg: a file th
 q.__setEnvironmentForTests({ ffmpeg: true });
 const retried = q.pendingFiles(db).map((f) => f.fileId);
 assert(retried.includes('fb') && !retried.includes('fc'), 'with ffmpeg: retried; an unreadable file is not');
+// A time stored without its fraction of a millisecond (Bun before 1.4) is the same file, not a changed one.
+utimesSync(files[2].path, 1700000000, 1700000000.1239);
+saveAnalysis(db, 'fc', { size: statSync(files[2].path).size, mtimeMs: 1700000000123 }, { failed: 'ffmpeg exited 1: Invalid data found when processing input' });
+assert(!q.pendingFiles(db).some((f) => f.fileId === 'fc'), 'a time stored by an older Bun does not make a file look changed');
 assert(q.analysisStatus().failed === 3, `failed files are counted (fa, fb, fc): ${q.analysisStatus().failed}`);
 
 // Workers: one normally; fast mode sized to the machine; one on battery unless allowed.

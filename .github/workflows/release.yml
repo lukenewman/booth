@@ -25,7 +25,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           # Builds the web app; the runtime inside booth.app comes from Electrobun.
-          bun-version: 1.2.21
+          bun-version: 1.4.0
       - run: bun install --frozen-lockfile
       - name: Install Hutch (Electrobun's build tool)
         run: |
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.21
+          bun-version: 1.4.0
       - run: bun install --frozen-lockfile
       # Booth's own ffmpeg (BOO-248): built from source once, then reused until its build script changes.
       - uses: actions/cache@v4

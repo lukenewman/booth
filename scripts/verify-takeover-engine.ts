@@ -111,7 +111,7 @@ const snapshot = () => JSON.stringify({
   playlists: db.prepare(`SELECT playlist_id, track_id FROM playlist_track ORDER BY track_id`).all(),
 });
 const fileOfTrack = (title: string) => db.prepare(`SELECT f.* FROM track t JOIN source_link sl ON sl.entity_id = t.id AND sl.source = 'local' JOIN audio_file f ON f.id = sl.external_id WHERE t.title = ?`).get(title) as { id: string; path: string; ownership: string; copy_of: string | null };
-const originals = () => listed.slice(0, 5).map((t) => { const st = statSync(p(t.name)); return `${t.name}:${st.size}:${st.mtimeMs}:${md5(readFileSync(p(t.name), 'utf8'))}`; }).join('|');
+const originals = () => listed.slice(0, 5).map((t) => { const st = statSync(p(t.name)); return `${t.name}:${st.size}:${Math.floor(st.mtimeMs)}:${md5(readFileSync(p(t.name), 'utf8'))}`; }).join('|');
 const stagingLeft = () => existsSync(join(booth, '.booth-takeover')) ? readdirSync(join(booth, '.booth-takeover'), { recursive: true }).filter((n) => String(n).includes('.')).length : 0;
 
 await sync();

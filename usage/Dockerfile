@@ -1,6 +1,6 @@
 # The usage-numbers receiver on Fly (see usage/DEPLOY.md). Built from the repo
 # root, but only these files go in: it shares nothing else with booth.
-FROM oven/bun:1.2.21
+FROM oven/bun:1.4.0
 WORKDIR /app
 COPY usage/ usage/
 COPY src/lib/usageReport.ts src/lib/usageReport.ts

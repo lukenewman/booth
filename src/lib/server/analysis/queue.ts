@@ -140,7 +140,8 @@ export function pendingFiles(db: Database, opts: { priority?: string[]; everythi
 		} catch {
 			continue; // Missing for now (an unplugged drive): not marked, picked up when it's back.
 		}
-		const changed = r.file_size !== st.size || r.file_mtime_ms !== Math.round(st.mtimeMs);
+		// Within a millisecond is the same time: Bun before 1.4 dropped the fraction that 1.4 reads (and this rounds), so the two store one file a millisecond apart.
+		const changed = r.file_size !== st.size || r.file_mtime_ms == null || Math.abs(r.file_mtime_ms - st.mtimeMs) > 1;
 		const pending =
 			r.version == null ||
 			changed ||

@@ -78,7 +78,8 @@ export function planSync(
 		const src = opts.sourceStat(d.path);
 		const analysisKey = opts.analysisKeyFor(d.fileId);
 		if (was) {
-			const sourceChanged = was.source.path !== d.path || was.source.size !== src.size || was.source.mtimeMs !== src.mtimeMs;
+			// Within a millisecond is the same time: records written under Bun before 1.4 lack the fraction it rounds by.
+			const sourceChanged = was.source.path !== d.path || was.source.size !== src.size || Math.abs(was.source.mtimeMs - src.mtimeMs) > 1;
 			const p: PlannedTrack = { fileId: d.fileId, desired: d, usbPath: was.usbPath, stickTrackId: was.stickTrackId, convert: was.converted, analysisKey, bytes: was.size };
 			if (sourceChanged || opts.stickSize(was.usbPath) !== was.size) {
 				p.bytes = was.converted ? estimate(d, was.converted, src.size) : src.size;

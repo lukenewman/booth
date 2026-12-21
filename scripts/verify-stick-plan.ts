@@ -41,6 +41,8 @@ const p2 = planSync(rec, desired(a, b), opts);
 assert(p2.copy.length === 0 && p2.keep.length === 2 && p2.reanalyse.length === 0, 'nothing changed: nothing copies');
 
 stat['/lib/a.mp3'] = { size: 100, mtimeMs: 2 };
+assert(planSync(rec, desired(a, b), opts).copy.length === 0, 'a time a millisecond apart (an older Bun wrote the record) is the same file');
+stat['/lib/a.mp3'] = { size: 100, mtimeMs: 5000 };
 const p3 = planSync(rec, desired(a, b), opts);
 const again = p3.copy.find((p) => p.fileId === 'fa');
 const before = rec.tracks.find((t) => t.fileId === 'fa')!;

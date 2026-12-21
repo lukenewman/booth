@@ -1,5 +1,5 @@
 # Booth Cloud on Fly (see cloud/DEPLOY.md). Pinned to the Bun the Mac runs (`bun --version`).
-FROM oven/bun:1.2.21
+FROM oven/bun:1.4.0
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
