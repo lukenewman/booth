@@ -73,7 +73,7 @@ PORT=8787 \
 bun cloud/server.ts
 ```
 
-- `BOOTH_CLOUD_DATA`: where its two databases and the uploaded art live (default `./cloud-data`, git-ignored).
+- `BOOTH_CLOUD_DATA`: where its databases and the uploaded art live (default `./cloud-data`, git-ignored).
 - `BOOTH_CLOUD_SETUP_SECRET`: needed once, by the Mac, to claim a fresh server. Without it, setup is refused. Shorter than 32 characters and the server won't start.
 - `PORT`: default 8787.
 - `BOOTH_CLOUD_PUBLIC`: the folder of phone pages to serve at `/` (default `cloud/public`, which `bun run build:cloud` writes; the Docker image builds it).
@@ -81,6 +81,8 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_ORIGIN`: the public address, e.g. `https://booth.example`. Passkeys are bound to its hostname and accepted only from it exactly; behind Fly (`BOOTH_CLOUD_BEHIND_FLY=1`) the server refuses to start without it. Without it, each request's own origin is used (with `X-Forwarded-Proto` counting only behind Fly). A value with a path refuses to start.
 - `BOOTH_CLOUD_B2_ENDPOINT`, `BOOTH_CLOUD_B2_REGION`, `BOOTH_CLOUD_B2_BUCKET`, `BOOTH_CLOUD_B2_KEY_ID`, `BOOTH_CLOUD_B2_APP_KEY`: the private bucket cloud backup stores into (Backblaze B2's S3-compatible endpoint, e.g. `https://s3.us-west-004.backblazeb2.com`). All five or none: without them every `/backup/*` route answers 503 `{ error: 'no_storage' }` and everything else works as before. Never logged.
 - `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs, open a release's Discogs detail, photos and videos, and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as a `discogs.changed` edit, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot (until then the phone's "in your collection" mark reverts on a reload). Without it, every Discogs route answers 409 `needs_mac`; on the phone, searching or adding says "This needs your Mac." and a release's photos and videos (loaded in the background) say quietly that they aren't available. Never logged.
+
+- `BOOTH_CLOUD_USAGE_TOKEN`: at least 32 characters. Turns on taking anonymous usage numbers, and opens the page that shows them (see "Usage numbers" below). Without it, everything under `/usage` is a 404.
 
 Deploying it to Fly: see [DEPLOY.md](DEPLOY.md).
 
@@ -181,6 +183,21 @@ The phone app's own paths, the same as on the Mac:
 - `GET /api/artwork/:name` serves the uploaded cover.
 - Anything else under `/api/` is 404. Other paths are static files from the public folder with an `index.html` fallback (404 with none).
 
+## Usage numbers
+
+Every copy of booth whose owner said yes sends one anonymous report a week
+(`cloud/usage/`; the shape is `src/lib/usageReport.ts`). They belong to the
+service, not to an account: nobody signs in to send one, a report is never
+matched to an account, and they sit in `usage.db`, apart from everything else.
+
+- `POST /usage/v1/report`: one report, kept only if it has exactly the agreed shape. 204; 400 if it doesn't; 413 over 32 KB; 429 past a limit, and the Mac tries again the next day.
+- `POST /usage/v1/forget` `{ id }`: deletes everything that copy sent. 204 whether or not it knew the id.
+- `GET /usage`: the page for whoever runs the service. Any user name, with `BOOTH_CLOUD_USAGE_TOKEN` as the password; no account opens it.
+
+No address is stored and nothing a client sends is logged. Anyone can post, so
+there are limits of their own: writes per address (per /64 for IPv6) and in
+all, new copies a day, and 512 MB for the file.
+
 ## The phone app
 
 `bun run build:cloud` builds the desktop's own interface as a static
@@ -206,7 +223,7 @@ Booth Cloud) through its own routes, which never return the Mac's token:
 | `GET /api/cloud/devices` | the cloud's devices, with this Mac marked |
 | `DELETE /api/cloud/devices?id=` | signs a phone out (its token, its passkeys and its open event streams); the Mac can't be removed |
 
-## The two databases
+## The library's two databases
 
 - **`cloud.db`** (`cloud/store.ts`): the account, devices and token hashes (and whether a desktop is detached), pairing and recovery codes (with locked key copies), the edit log with each edit's origin, and cloud backup's records: stored objects, open part uploads, used-lists being sent, and whether backup is on. The Mac's cursor into the log and its last acknowledgement live here.
 - **`library.db`** (`cloud/library.ts`): the latest snapshot, with `library.json` beside it naming its migration, when it arrived and which logged edits it already includes. A new snapshot is checked (integrity, migration, no triggers or views, size) beside the old one and swapped in only when good; logged edits after its marker are then applied again. `library.json` is written beside and renamed into place; without it, or with one that can't be read, the file is treated as no snapshot (the server still starts). Temp files left by a swap or an art upload cut short are swept at startup.

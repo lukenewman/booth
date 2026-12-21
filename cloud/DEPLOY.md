@@ -186,6 +186,57 @@ In the B2 web UI (or with the `b2` command-line tool):
    downloads are free up to three times the data stored each month; the
    caps keep a misbehaving client from going past that.
 
+## Usage numbers
+
+Booth Cloud also takes the anonymous weekly reports from copies of booth whose
+owners said yes. Turn it on with a token of its own; keep it in your password
+manager, since Fly won't show it again:
+
+```bash
+openssl rand -hex 32
+```
+
+```bash
+fly secrets set BOOTH_CLOUD_USAGE_TOKEN=<token>
+```
+
+Release builds send to the address in the `BOOTH_CLOUD_URL` GitHub secret (the
+one under "Waking up"), with no path. Installed copies keep the address they
+were built with, so **never delete or recreate the Fly app under another
+name**. A custom domain can be added later: the `fly.dev` address keeps working
+beside it, and releases built after `BOOTH_CLOUD_URL` changes use the new one.
+
+Read the numbers at `https://<app>.fly.dev/usage`: any user name, and the token
+as the password. Ten wrong tries in a minute and it stops answering you for a
+minute. For anything deeper, copy the database somewhere outside the repo; it
+has every report as JSON in `body`:
+
+```bash
+fly ssh sftp get /data/usage.db ~/Downloads/usage.db
+```
+
+```bash
+sqlite3 ~/Downloads/usage.db "SELECT week_to, COUNT(*) AS copies, SUM(body ->> '$.library.tracks') AS tracks FROM report GROUP BY week_to"
+```
+
+The file stops growing at 512 MB, about 7,000 copies reporting for a year. To
+keep more, raise the limit in `cloud/usage/store.ts` and extend the volume.
+
+Turning sharing off deletes that copy's reports with one request. If someone
+asks because that didn't get through, send it for them, with the whole id from
+the database (the page shows its first 8 characters):
+
+```bash
+curl -i https://<app>.fly.dev/usage/v1/forget -H 'content-type: application/json' -d '{"id":"<id>"}'
+```
+
+Fly's own volume snapshots still hold a deleted report until they expire, after
+a few days.
+
+A new or changed field in the report is a new `v` in `src/lib/usageReport.ts`.
+Copies update when they like, so deploy a cloud that accepts both before
+releasing the app that sends it.
+
 ## Updating
 
 Pushing a version tag deploys the cloud: the `cloud-deploy` workflow runs the
@@ -277,8 +328,8 @@ Fly takes daily snapshots of the volume and keeps them for a few days
 (`fly volumes snapshots list <volume id>`; `fly volumes list` shows the id).
 The Mac is the source of truth anyway: if the volume is lost, create a new
 one, deploy, and connect the Mac again with a fresh setup secret. The only
-thing the cloud holds that the Mac doesn't is phone edits made since the
-Mac's last pull.
+things the cloud holds that the Mac doesn't are phone edits made since the
+Mac's last pull, and the usage reports: losing the volume loses those.
 
 ## Trying the image locally
 

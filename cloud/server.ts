@@ -12,11 +12,13 @@ import {
 } from '../src/lib/server/api/reads';
 import { validateEditBody } from '../src/lib/server/edits/validate';
 import { backupRoutes, housekeeping, housekeepingDue } from './backupRoutes';
+import { readCapped, TOO_LARGE } from './body';
 import { cloudDiscogs, DISCOGS_PATHS } from './discogs';
 import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
 import { createStorage, storageConfigFromEnv, type ObjectStorage } from './storage';
 import { MAX_DEVICE_NAME, openStore, type Device } from './store';
+import { usageRoutes } from './usage/routes';
 
 /**
  * Booth Cloud. Holds the latest library snapshot from the Mac plus a log of
@@ -100,35 +102,7 @@ function contentSecurityPolicy(scriptHashes: string[]): string {
 /** SvelteKit's hashed build output: each file's name changes with its content. */
 const IMMUTABLE = '/_app/immutable/';
 
-const TOO_LARGE = Symbol('too large');
-type Body = Uint8Array | typeof TOO_LARGE;
 interface Peer { requestIP(req: Request): { address: string } | null; timeout?(req: Request, seconds: number): void }
-
-/** The request body, or TOO_LARGE past `max` bytes (by its declared length or as it streams in). */
-async function readCapped(req: Request, max: number): Promise<Body> {
-  const declared = req.headers.get('content-length');
-  const length = declared === null ? NaN : Number(declared);
-  if (Number.isFinite(length) && length > max) return TOO_LARGE;
-  if (!req.body) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = req.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return TOO_LARGE;
-    }
-    chunks.push(value);
-  }
-  if (chunks.length === 1) return chunks[0];
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
-  return out;
-}
 
 /** A small JSON body: the value, null when it isn't JSON, or TOO_LARGE. */
 async function readJson(req: Request): Promise<any> {
@@ -220,6 +194,11 @@ export function createCloud(opts: {
   discogsFetch?: typeof fetch;
   /** The cloud backup bucket (BOOTH_CLOUD_B2_*). Without it, the backup routes answer 503 no_storage. */
   storage?: ObjectStorage;
+  /**
+   * Takes every copy's anonymous usage numbers and shows them to whoever holds this token
+   * (BOOTH_CLOUD_USAGE_TOKEN). It belongs to whoever runs the service, not to any account.
+   */
+  usageToken?: string;
 }) {
   if (opts.origin !== undefined) {
     let parsed: URL | null = null;
@@ -242,6 +221,7 @@ export function createCloud(opts: {
   const notify = (kind: 'edit' | 'snapshot', id?: number, device?: string) => events.dispatchEvent(new CustomEvent('change', { detail: { kind, id, device } }));
   const attempts = attemptLimiter(now);
   const challenges = challengeStore({ max: MAX_CHALLENGES, ttlMs: CHALLENGE_MS, now: () => now().getTime() });
+  const usage = opts.usageToken ? usageRoutes({ dataDir: opts.dataDir, adminToken: opts.usageToken, now }) : null;
   const discogs = opts.discogsToken ? cloudDiscogs({ token: opts.discogsToken, fetch: opts.discogsFetch }) : null;
   const backup = backupRoutes({
     store, storage: opts.storage ?? null, now,
@@ -429,6 +409,10 @@ export function createCloud(opts: {
       if (res.status === 200 && path !== LOGIN_OPTIONS) succeeded();
       return res;
     }
+
+    // Anonymous usage numbers (BOO-243): before anything looks at who is signed in, since a report must
+    // never be tied to an account.
+    if (path === '/usage' || path.startsWith('/usage/')) return usage ? usage.handle(req, path, clientAddress(req, peer)) : new Response(null, { status: 404 });
 
     if (path !== '/api' && !path.startsWith('/api/')) return serveStatic(req, path);
 
@@ -807,6 +791,7 @@ export function createCloud(opts: {
       for (const set of [...streams.values()]) for (const stop of [...set]) stop();
       library.close();
       store.close();
+      usage?.close();
     },
   };
 }
@@ -829,6 +814,8 @@ if (import.meta.main) {
   }
   if (!storageCfg) console.log('[cloud] no backup storage configured (BOOTH_CLOUD_B2_*): cloud backup is off');
   else console.log(`[cloud] backup storage: ${storageCfg.prefix ? `folder ${storageCfg.prefix} of the bucket` : 'the whole bucket'}`);
+  const usageToken = process.env.BOOTH_CLOUD_USAGE_TOKEN || undefined;
+  console.log(`[cloud] usage numbers: ${usageToken ? 'taking reports' : 'off (no BOOTH_CLOUD_USAGE_TOKEN)'}`);
   const cloud = createCloud({
     dataDir,
     migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'),
@@ -838,6 +825,7 @@ if (import.meta.main) {
     origin: process.env.BOOTH_CLOUD_ORIGIN || undefined,
     discogsToken: process.env.BOOTH_CLOUD_DISCOGS_TOKEN || undefined,
     storage: storageCfg ? createStorage(storageCfg) : undefined,
+    usageToken,
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.

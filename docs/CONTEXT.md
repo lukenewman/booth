@@ -87,8 +87,8 @@ BANDCAMP_USERNAME=
 # BOOTH_USAGE_SHARE=
 # BOOTH_USAGE_ID=
 # BOOTH_USAGE_NEXT=
-# For trying it out: send to a receiver on this Mac instead, in any build.
-# BOOTH_USAGE_TEST_URL=http://localhost:8788
+# For trying it out: send to a cloud on this Mac instead, in any build.
+# BOOTH_USAGE_TEST_URL=http://localhost:8787
 ```
 
 **Connecting Discogs.** Discogs is optional: nothing gates the app (BOO-166). `DiscogsConnect` is one "Log in with Discogs" button (BOO-339), in the first run and in Settings' Discogs modal, reached from Connect, Log in, or Browse's "Connect Discogs to search it" row, which stands in for the Search Discogs row while nobody is logged in. There is no personal access token any more. Pressing it has the server ask Discogs for a request token and open the approval page; Discogs sends the browser back to `/api/setup/discogs/callback`, which swaps the approval for a lasting login, saves `DISCOGS_ACCESS_TOKEN` and `DISCOGS_ACCESS_SECRET` to the settings file (`BOOTH_SETTINGS_PATH`, or `.booth-settings.env` under `bun dev`) and applies them through `setEnv`, no restart. `setEnv` keeps its own override map because adapter-node copies `process.env` into `$env/dynamic/private` once at startup; a key present-but-empty there would otherwise shadow the new value. Choices with non-obvious reasons:
@@ -336,6 +336,8 @@ cloud/                                        Booth Cloud, the server (plain Bun
   server.ts                                   createCloud: auth, sync endpoints, the phone's reads and edits at the desktop's paths; `bun cloud/server.ts` runs it
   store.ts                                    cloud.db: the account, devices and token hashes, pairing and recovery codes, the edit log, cloud backup's object records
   storage.ts                                  the backup bucket (B2, S3-compatible): presigned links for the Mac, signed housekeeping calls for the cloud
+  usage/                                      anonymous usage numbers from every copy: routes, usage.db and the operator's page (see Anonymous usage numbers)
+  body.ts                                     reading a request body up to a cap
   backupRoutes.ts                             cloud backup's routes (links, records, used-lists, snapshots, recovery codes, "this is my Mac now") and the daily housekeeping
   library.ts                                  library.db: the latest snapshot, checked and swapped in, with logged edits applied on top
   editRoutes.ts                               the phone's edit endpoints turned into edit bodies, answered in the desktop's shapes
@@ -343,7 +345,6 @@ cloud/                                        Booth Cloud, the server (plain Bun
   public/                                     the phone app, written by `bun run build:cloud` (git-ignored)
   DEPLOY.md                                   the Fly runbook
   docker-entrypoint.sh                        hands the data volume to the `bun` user and drops to it
-usage/                                        the receiver for anonymous usage numbers (plain Bun, its own Fly app; see usage/DEPLOY.md)
 Dockerfile, .dockerignore, fly.toml           Booth Cloud's image and Fly app (see cloud/DEPLOY.md)
 scripts/
   fake-s3.ts                                  a local, in-memory stand-in for B2's S3 API that checks every signature, for the cloud backup tests
@@ -863,14 +864,16 @@ Spec `docs/superpowers/specs/2026-12-03-rekordbox-import-choices-design.md`, pla
 
 ### Anonymous usage numbers (BOO-243, 2026-12)
 Spec: `docs/superpowers/specs/2026-12-18-usage-numbers-design.md`. A copy whose owner says yes sends one short weekly summary: library sizes, which kinds of source are connected and how fresh they are, and how long slow jobs take. The question is asked once: at the end of the first run, or as a strip in Browse for a library already past it. Continue without answering, and the strip's ×, are a no. After that it's the switch under the cards in Settings.
-- **Our own receiver, not an analytics service**, so nobody else gets the data and "exactly what's sent" can be true. It's `usage/`: plain Bun, its own small Fly app, one SQLite table, and one page behind an admin token. It stores no IP address and logs nothing a client sends. Anyone can post to it, so it's bounded: writes per address (per /64 for IPv6), new copies a day, and rows in all. **Its address, its Fly app name and its token never go in this public repo**; releases get the address from a GitHub secret (`BOOTH_USAGE_URL`).
-- **One fixed shape, checked at both ends** (`$lib/usageReport.ts`, which imports nothing because the receiver ships without the rest of Booth). No free text anywhere: counts, buckets, dates and fixed words. Anything extra fails the check, so it's neither sent nor stored. **A new or changed field is a new `v`, and the receiver must be deployed accepting it before any Mac sends it.**
+- **Booth Cloud takes the reports, not an analytics service** (`cloud/usage/`), so nobody else gets the data and "exactly what's sent" can be true. It's designed for Booth Cloud as a shared service with many accounts, where usage numbers belong to the service: they arrive without signing in, are handled before anything looks at who is signed in, and sit in their own `usage.db`, never matched to an account. **Keep it that way as accounts arrive**; tying a report to an account would break the promise people said yes to. The page at `/usage` opens with an operator's token (`BOOTH_CLOUD_USAGE_TOKEN`), not an account; without the token set, a cloud takes no reports.
+- **Bounded, since anyone can post to it**: writes per address (per /64 for IPv6), new copies a day, and the file's size (512 MB, about 7,000 copies for a year). Every report is kept rather than only averages, so one copy's can be deleted and new questions can be asked. No IP address is stored and nothing a client sends is logged.
+- **The address is permanent.** Installed copies keep the one they were built with, so the Fly app must never be renamed or recreated; a custom domain can be added beside it. Releases get it from the `BOOTH_CLOUD_URL` GitHub secret, and it stays out of this repo.
+- **One fixed shape, checked at both ends** (`$lib/usageReport.ts`, which imports nothing). No free text anywhere: counts, buckets, dates and fixed words. Anything extra fails the check, so it's neither sent nor stored. **A new or changed field is a new `v`, and Booth Cloud must be deployed accepting it before any Mac sends it.**
 - **The preview is the report.** "See what's sent" and the sender use the same function and the same string. Before a yes the preview uses an id held in memory, which a yes adopts.
-- **The week** is the seven whole UTC days before today, today left out, so weekly reports neither overlap nor leave gaps. **The clock** is one saved date, the next day to send: the day after a yes, seven days after a send, one day after a failure, looked at hourly. A date more than a week ahead can only come from a clock since put right, and counts as due. A report that reaches the receiver within five days of that copy's last one is a retry whose answer was lost (its week may have moved on a day), so it replaces it.
-- **Only published releases send.** The address is baked into server code only when CI builds (`vite.config.ts`); dev and local builds have none, and the sandbox app ignores it. `BOOTH_USAGE_TEST_URL` sends to a receiver on this Mac from any build; a value that isn't a local address means nowhere, never the real one.
-- **Turning it off** stops a send on its way, drops the id, and asks the receiver once to delete everything that id sent. That goes out after the stopped send has ended, so a report can't land behind its own delete. It isn't retried, so a copy that was offline at that moment leaves its reports there. A later yes starts with a new id.
+- **The week** is the seven whole UTC days before today, today left out, so weekly reports neither overlap nor leave gaps. **The clock** is one saved date, the next day to send: the day after a yes, seven days after a send, one day after a failure, looked at hourly. A date more than a week ahead can only come from a clock since put right, and counts as due. A report that arrives within five days of that copy's last one is a retry whose answer was lost (its week may have moved on a day), so it replaces it.
+- **Only published releases send.** The address is baked into server code only when CI builds (`vite.config.ts`); dev and local builds have none, and the sandbox app ignores it. `BOOTH_USAGE_TEST_URL` sends to a cloud on this Mac from any build; a value that isn't a local address means nowhere, never the real one.
+- **Turning it off** stops a send on its way, drops the id, and asks Booth Cloud once to delete everything that id sent. That goes out after the stopped send has ended, so a report can't land behind its own delete. It isn't retried, so a copy that was offline at that moment leaves its reports there. A later yes starts with a new id.
 - **Timings are recorded whether or not anyone shares** (migration 044): `file_analysis.took_ms` per analysed file, and a `stick_sync` row per stick sync (how it ended, time without waiting for analysis or picks, songs copied; never a message).
-- Verified by `scripts/verify-usage-report.ts`, `verify-usage-sharing.ts` and `verify-usage-receiver.ts`.
+- Verified by `scripts/verify-usage-report.ts`, `verify-usage-sharing.ts` and `verify-cloud-usage.ts`.
 
 ### Rate-limit handling
 - Discogs 429 → toast "Rate limited. Try again in Xs." (uses `Retry-After`). Surfaces for search and add/remove paths.

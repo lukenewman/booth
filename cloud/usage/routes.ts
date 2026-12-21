@@ -1,16 +1,16 @@
 /**
- * The receiver for booth's anonymous usage numbers (BOO-243): one small service
- * for every copy that said yes. It keeps only reports of exactly the agreed
- * shape (src/lib/usageReport.ts, shared with the Mac), never an address, and
- * logs nothing a client sends. Apart from that one file it shares no code with
- * booth or Booth Cloud. Deploying: see DEPLOY.md.
+ * Anonymous usage numbers (BOO-243), from every copy that said yes. A part of
+ * the service, not of anyone's account: reports arrive without signing in, are
+ * never matched to who else is calling, and sit in a database of their own. It
+ * keeps only reports of exactly the agreed shape (src/lib/usageReport.ts,
+ * shared with the Mac), never an address, and logs nothing a client sends.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkReport, isReportId } from '../src/lib/usageReport.ts';
-import { adminPage } from './page.ts';
-import { openStore } from './store.ts';
+import { checkReport, isReportId } from '../../src/lib/usageReport';
+import { readCapped, TOO_LARGE } from '../body';
+import { usagePage } from './page';
+import { openUsageStore } from './store';
 
 const MAX_BODY = 32 * 1024;
 const MIN_TOKEN = 32;
@@ -21,6 +21,8 @@ const LIMITS = {
 	everyone: { max: 600, within: MINUTE },
 	wrongPasswords: { max: 10, within: MINUTE },
 };
+/** The copies the page lists one by one; its totals count them all. */
+const LISTED = 200;
 
 /** What counts as one sender: an IPv4 address, or an IPv6 network (/64), since one home has all of its addresses. */
 function network(address: string): string {
@@ -32,8 +34,6 @@ function network(address: string): string {
 	const gap = tail === undefined ? 0 : Math.max(0, 8 - start.length - end.length);
 	return [...start, ...Array<string>(gap).fill('0'), ...end].slice(0, 4).map((h) => h.replace(/^0+(?=.)/, '')).join(':');
 }
-
-interface Peer { requestIP(req: Request): { address: string } | null }
 
 /** Counts recent events per key, in memory only; keys with nothing recent are dropped. */
 function limiter({ max, within }: { max: number; within: number }) {
@@ -50,27 +50,6 @@ function limiter({ max, within }: { max: number; within: number }) {
 			seen.set(key, [...recent(key, now), now]);
 		},
 	};
-}
-
-/** The body as text, or null past the cap, by its declared length or as it streams in. */
-async function readCapped(req: Request): Promise<string | null> {
-	const declared = Number(req.headers.get('content-length') ?? NaN);
-	if (declared > MAX_BODY) return null;
-	if (!req.body) return '';
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	const reader = req.body.getReader();
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > MAX_BODY) {
-			await reader.cancel().catch(() => {});
-			return null;
-		}
-		chunks.push(value);
-	}
-	return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 function parse(text: string): unknown {
@@ -95,63 +74,55 @@ function basicPassword(req: Request): string | null {
 
 const empty = (status: number, headers?: Record<string, string>) => new Response(null, { status, headers });
 
-export function createReceiver(o: { dataDir: string; adminToken: string; behindFly?: boolean; now?: () => Date }) {
-	if (o.adminToken.length < MIN_TOKEN) throw new Error(`the admin token must be at least ${MIN_TOKEN} characters`);
-	mkdirSync(o.dataDir, { recursive: true });
-	const store = openStore(join(o.dataDir, 'usage.db'));
-	const now = o.now ?? (() => new Date());
-	const today = () => now().toISOString().slice(0, 10);
+export function usageRoutes(o: { dataDir: string; adminToken: string; now: () => Date }) {
+	if (o.adminToken.length < MIN_TOKEN) throw new Error(`the usage token must be at least ${MIN_TOKEN} characters`);
+	const store = openUsageStore(join(o.dataDir, 'usage.db'));
+	const today = () => o.now().toISOString().slice(0, 10);
 	const writes = limiter(LIMITS.writes);
 	const everyone = limiter(LIMITS.everyone);
 	const wrongPasswords = limiter(LIMITS.wrongPasswords);
 
-	/** Fly-Client-IP only when Fly's proxy is the one setting it: anyone can send the header. Used to count, never kept. */
-	const address = (req: Request, peer?: Peer) =>
-		network((o.behindFly && req.headers.get('fly-client-ip')?.trim()) || peer?.requestIP(req)?.address || 'unknown');
-
-	async function write(req: Request, peer: Peer | undefined, take: (body: unknown) => number): Promise<Response> {
-		const from = address(req, peer);
-		const at = now().getTime();
+	async function write(req: Request, from: string, take: (body: unknown) => number): Promise<Response> {
+		const at = o.now().getTime();
 		if (writes.full(from, at) || everyone.full('', at)) return empty(429);
 		writes.note(from, at);
 		everyone.note('', at);
-		const text = await readCapped(req);
-		if (text === null) return empty(413);
-		return empty(take(parse(text)));
+		const body = await readCapped(req, MAX_BODY);
+		if (body === TOO_LARGE) return empty(413);
+		return empty(take(parse(new TextDecoder().decode(body))));
 	}
 
-	const routes: Record<string, { name: string; handle: (req: Request, peer?: Peer) => Response | Promise<Response> }> = {
-		'POST /v1/report': {
+	const routes: Record<string, { name: string; handle: (req: Request, from: string) => Response | Promise<Response> }> = {
+		'POST /usage/v1/report': {
 			name: 'report',
-			handle: (req, peer) =>
-				write(req, peer, (body) => {
+			handle: (req, from) =>
+				write(req, from, (body) => {
 					const report = checkReport(body);
 					if (!report) return 400;
 					return store.save(report, today()) ? 204 : 429; // The Mac tries again tomorrow.
 				}),
 		},
-		'POST /v1/forget': {
+		'POST /usage/v1/forget': {
 			name: 'forget',
-			handle: (req, peer) =>
-				write(req, peer, (body) => {
+			handle: (req, from) =>
+				write(req, from, (body) => {
 					const id = (body as { id?: unknown } | null)?.id;
 					if (!isReportId(id)) return 400;
 					store.forget(id);
 					return 204;
 				}),
 		},
-		'GET /': {
+		'GET /usage': {
 			name: 'page',
-			handle: (req, peer) => {
-				const from = address(req, peer);
-				const at = now().getTime();
+			handle: (req, from) => {
+				const at = o.now().getTime();
 				if (wrongPasswords.full(from, at)) return empty(429);
 				const password = basicPassword(req);
 				if (password === null || !sameSecret(password, o.adminToken)) {
 					if (password !== null) wrongPasswords.note(from, at);
 					return empty(401, { 'www-authenticate': 'Basic realm="booth usage", charset="UTF-8"', 'cache-control': 'no-store' });
 				}
-				return new Response(adminPage(store.latest(), today()), {
+				return new Response(usagePage(store.summary(today()), store.latest(LISTED)), {
 					headers: {
 						'content-type': 'text/html; charset=utf-8',
 						'cache-control': 'no-store',
@@ -160,38 +131,22 @@ export function createReceiver(o: { dataDir: string; adminToken: string; behindF
 				});
 			},
 		},
-		'GET /health': { name: 'health', handle: () => new Response('ok') },
 	};
 
 	return {
-		/** Bun.serve passes itself as `peer`, for the socket's address. */
-		async fetch(req: Request, peer?: Peer): Promise<Response> {
-			const key = `${req.method} ${new URL(req.url).pathname}`;
+		/** `address` is only counted, in memory, and never kept. */
+		async handle(req: Request, path: string, address: string): Promise<Response> {
+			const key = `${req.method} ${path}`;
 			const route = Object.hasOwn(routes, key) ? routes[key] : null;
 			if (!route) return empty(404);
 			try {
-				return await route.handle(req, peer);
+				return await route.handle(req, network(address));
 			} catch {
 				// The route's name only: an error's message could quote what was sent.
-				console.error(`[usage] ${route.name} failed`);
+				console.error(`[cloud] usage ${route.name} failed`);
 				return empty(500);
 			}
 		},
-		close(): void {
-			store.close();
-		},
+		close: () => store.close(),
 	};
-}
-
-if (import.meta.main) {
-	const dataDir = process.env.BOOTH_USAGE_DATA;
-	const adminToken = process.env.BOOTH_USAGE_ADMIN_TOKEN ?? '';
-	if (!dataDir || adminToken.length < MIN_TOKEN) {
-		console.error(`[usage] refusing to start: set BOOTH_USAGE_DATA to a folder and BOOTH_USAGE_ADMIN_TOKEN to at least ${MIN_TOKEN} characters (see usage/DEPLOY.md)`);
-		process.exit(1);
-	}
-	const receiver = createReceiver({ dataDir, adminToken, behindFly: process.env.BOOTH_USAGE_BEHIND_FLY === '1' });
-	const port = Number(process.env.PORT ?? 8788);
-	Bun.serve({ port, development: false, maxRequestBodySize: 2 * MAX_BODY, fetch: (req, server) => receiver.fetch(req, server) });
-	console.log(`[usage] listening on :${port}`);
 }

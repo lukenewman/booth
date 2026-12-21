@@ -46,6 +46,8 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/server/api/discogs.ts',
   // Cloud backup's object-name rules and sizes: pure.
   'src/lib/cloudBackupProtocol.ts',
+  // The usage report's fixed shape: imports nothing.
+  'src/lib/usageReport.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([

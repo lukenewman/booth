@@ -63,7 +63,7 @@ export function createSharing(deps: SharingDeps) {
 		try {
 			const report = deps.report(id);
 			if (!checkReport(report)) return false;
-			return (await post('/v1/report', reportText(report), [abort])).ok;
+			return (await post('/usage/v1/report', reportText(report), [abort])).ok;
 		} catch {
 			return false;
 		}
@@ -100,7 +100,7 @@ export function createSharing(deps: SharingDeps) {
 			// Asked once and never retried. After any send has ended, so a report can't land behind its own delete.
 			forgetting = Promise.all([forgetting, stopped?.ended]).then(async () => {
 				try {
-					await post('/v1/forget', JSON.stringify({ id }));
+					await post('/usage/v1/forget', JSON.stringify({ id }));
 				} catch {
 					// Offline, say. They can still ask for it to be removed by hand.
 				}

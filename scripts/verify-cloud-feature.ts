@@ -83,6 +83,6 @@ assert(readFileSync(join(root, 'packaging/build-mac.sh'), 'utf8').includes('expo
 const wf = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
 assert((wf.match(/VITE_BOOTH_CLOUD_FEATURE: '0'/g) ?? []).length === 2, 'the release workflow must pass the flag at 0 to both builds');
 
-assert((wf.match(/BOOTH_USAGE_URL: \$\{\{ secrets\.BOOTH_USAGE_URL \}\}\n          DISCOGS/g) ?? []).length === 2, 'the release workflow must give both builds the usage address');
+assert((wf.match(/BOOTH_USAGE_URL: \$\{\{ secrets\.BOOTH_CLOUD_URL \}\}\n          DISCOGS/g) ?? []).length === 2, 'the release workflow must give both builds the usage address');
 
 console.log('OK: release builds leave Booth Cloud out; local builds keep it');

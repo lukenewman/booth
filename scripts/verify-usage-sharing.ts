@@ -68,7 +68,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 	eq([await sharing.tick(), calls.length], ['not-due', 0], 'nothing goes out on the day of the yes');
 	world.now = new Date('2026-12-20T00:30:00Z');
 	const shown = sharing.view().text;
-	eq([await sharing.tick(), calls.length, calls[0]?.path], ['sent', 1, '/v1/report'], 'the first report goes the day after');
+	eq([await sharing.tick(), calls.length, calls[0]?.path], ['sent', 1, '/usage/v1/report'], 'the first report goes the day after');
 	assert(calls[0].body === shown, 'and is exactly what was shown');
 	assert(calls[0].init.redirect === 'error' && calls[0].init.method === 'POST' && !!calls[0].init.signal, 'posted, following no redirect, with a way to stop it');
 	eq([settings.get('BOOTH_USAGE_NEXT'), await sharing.tick()], ['2026-12-27', 'not-due'], 'the next is a week later');
@@ -80,7 +80,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 	sharing.answer(false);
 	assert(!idIn(sharing.view().text).includes(id!), 'after a no the old id is gone from the preview too');
 	await sharing.settled();
-	eq([calls.length, calls[1]?.path, calls[1]?.body], [2, '/v1/forget', JSON.stringify({ id })], 'a no asks once for everything from that id to be deleted');
+	eq([calls.length, calls[1]?.path, calls[1]?.body], [2, '/usage/v1/forget', JSON.stringify({ id })], 'a no asks once for everything from that id to be deleted');
 	eq([calls[1].settingsThen.BOOTH_USAGE_SHARE, calls[1].settingsThen.BOOTH_USAGE_ID], ['no', ''], 'and was saved before it asked');
 	sharing.answer(false);
 	await sharing.settled();
@@ -137,7 +137,7 @@ for (const lands of [false, true]) {
 	let fail: (e: Error) => void = () => {};
 	const { sharing, calls, settings } = setup({
 		settings: due,
-		answer: (path) => (path === '/v1/report' ? new Promise<Response>((res, rej) => { end = res; fail = rej; }) : new Response(null, { status: 204 })),
+		answer: (path) => (path === '/usage/v1/report' ? new Promise<Response>((res, rej) => { end = res; fail = rej; }) : new Response(null, { status: 204 })),
 	});
 	const sending = sharing.tick();
 	eq([await sharing.tick(), calls.length], ['not-due', 1], 'one send at a time');
@@ -149,14 +149,14 @@ for (const lands of [false, true]) {
 	else fail(new Error('aborted'));
 	await sending;
 	await sharing.settled();
-	eq(calls.map((c) => c.path), ['/v1/report', '/v1/forget'], `then goes out (the report ${lands ? 'got there anyway' : 'was cut off'})`);
+	eq(calls.map((c) => c.path), ['/usage/v1/report', '/usage/v1/forget'], `then goes out (the report ${lands ? 'got there anyway' : 'was cut off'})`);
 	assert(!/2026-12-2\d/.test(settings.get('BOOTH_USAGE_NEXT') ?? ''), 'the dead send sets no next date');
 	assert(settings.get('BOOTH_USAGE_SHARE') === 'no', 'and the answer is still no');
 }
 {
 	// Off and straight back on while the old send is still ending: the new id's dates are its own.
 	let fail: (e: Error) => void = () => {};
-	const { sharing, calls, settings } = setup({ settings: due, answer: (path) => (path === '/v1/report' ? new Promise<Response>((_, rej) => (fail = rej)) : new Response(null, { status: 204 })) });
+	const { sharing, calls, settings } = setup({ settings: due, answer: (path) => (path === '/usage/v1/report' ? new Promise<Response>((_, rej) => (fail = rej)) : new Response(null, { status: 204 })) });
 	const sending = sharing.tick();
 	sharing.answer(false);
 	sharing.answer(true);

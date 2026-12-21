@@ -1,14 +1,15 @@
 /**
  * The weekly usage report's fixed shape (BOO-243), and the check that nothing
- * else is in one. The Mac and the receiver both use this file, and the receiver
- * ships without the rest of Booth, so it imports nothing. A new or changed
- * field is a new `v`, and the receiver must accept it before any Mac sends it.
+ * else is in one. The Mac and Booth Cloud both use this file, so it imports
+ * nothing. A new or changed field is a new `v`, and Booth Cloud must accept it
+ * before any Mac sends it.
  */
 export const SYNCED = ['day', 'week', 'month', 'longer', 'never'] as const;
 export const TOOK = ['<1m', '1-5m', '5-15m', '15-60m', '1-4h', '4h+'] as const;
 export const MOVED = ['none', '<1GB', '1-10GB', '10-100GB', '100GB+'] as const;
 export const TRACKS = ['0', '1-10', '11-50', '51-200', '201-1000', '1000+'] as const;
 export const ATTENTION = ['missing', 'duplicate', 'unsupported', 'takeover'] as const;
+export const SOURCES_IN_REPORT = ['itunes', 'folders', 'discogs', 'rekordbox', 'bandcamp'] as const;
 /** The most backups, and the most stick syncs, one report lists. */
 export const MAX_RUNS = 50;
 

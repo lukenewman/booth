@@ -54,7 +54,7 @@ evidence: how big libraries are, which sources people connect, how much lands in
 
 - **A. A weekly summary to a small receiver of our own. Chosen.** The literal
   report can be shown to the person, no third party sees anything, and Luke can
-  follow one library over time. Costs one more small service to run.
+  follow one library over time.
 - **B. The same summary to a hosted analytics product.** Ready-made charts and
   nothing to run, but a third party sees reports and IP addresses, which is
   harder to explain in the consent question, and those tools are built for
@@ -136,9 +136,12 @@ kind. The fields are a fixed list in code; adding one is a code change.
 
 ## The receiver
 
-A tiny plain-Bun service with SQLite, same style as the Booth Cloud server but
-separate code and a separate Fly app (Booth Cloud is one server per person;
-this is one server for everyone).
+Part of Booth Cloud (Luke's call, 2026-12-21; it was first built as a separate
+service). Booth Cloud is planned as one shared service with user accounts, not
+one server per person, so a second service for everyone would only be more to
+run. Usage numbers belong to that service and never to an account: reports
+arrive without signing in, are kept in a database of their own, and are never
+matched to who sent them.
 
 - Accepts a report (checked against the fixed shape, size-capped) and keeps
   every report, so a library can be followed over time.
@@ -158,8 +161,8 @@ this is one server for everyone).
 - No Booth Cloud section yet; Cloud backups will count as backups.
 - Turning sharing off sends one delete request and doesn't retry (Luke's
   choice: simpler, and manual removal covers the rest).
-- The receiver lives in the repo in its own folder, deployed with its own
-  `fly.toml`; its address is baked into release builds at build time.
+- The receiver is deployed with Booth Cloud; its address is baked into release
+  builds at build time and must keep working for as long as they're installed.
 
 ## Left to the builder
 

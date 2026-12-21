@@ -1,6 +1,6 @@
-/** The one page Luke reads the numbers on: a few totals, then each copy's latest report. */
-import type { UsageReport } from '../src/lib/usageReport.ts';
-import type { openStore } from './store.ts';
+/** The page whoever runs Booth Cloud reads the numbers on: totals across every copy, then the newest copies' latest reports. */
+import type { UsageReport } from '../../src/lib/usageReport';
+import type { UsageSummary } from './store';
 
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (n: number) => esc(n.toLocaleString('en-US'));
@@ -39,17 +39,15 @@ function row({ receivedOn, report: r }: { receivedOn: string; report: UsageRepor
 	];
 }
 
-export function adminPage(rows: ReturnType<ReturnType<typeof openStore>['latest']>, today: string): string {
-	const since = new Date(Date.parse(`${today}T00:00:00Z`) - 14 * 24 * 60 * 60_000).toISOString().slice(0, 10);
-	const recent = rows.filter((r) => r.receivedOn >= since).length;
-	const tracks = rows.reduce((n, r) => n + r.report.library.tracks, 0);
-	const versions = new Map<string, number>();
-	for (const { report } of rows) versions.set(report.booth, (versions.get(report.booth) ?? 0) + 1);
-	const body = rows.length
-		? `<p><b>${plural(rows.length, 'copy', 'copies')}</b>, ${num(recent)} heard from in the last 14 days, <b>${plural(tracks, 'track', 'tracks')}</b> between them.</p>
-<div>${table(['Source', 'Copies'], SOURCES.map(([name, key]) => [name, String(rows.filter((r) => r.report.sources[key] !== null).length)]))}
-${table(['booth', 'Copies'], [...versions].sort(([a], [b]) => b.localeCompare(a, 'en', { numeric: true })).map(([v, n]) => [v, String(n)]))}</div>
-${table(['Copy', 'Heard', 'On', 'Tracks', 'Releases', 'Playlists', 'With a file', 'Sources', 'Needs attention: open (week)', 'Analysis', 'Analysed this week', 'Backups this week', 'Stick syncs this week'], rows.map(row))}`
+export function usagePage(all: UsageSummary, newest: { receivedOn: string; report: UsageReport }[]): string {
+	const round = (n: number) => num(Number(n.toPrecision(3)));
+	const body = all.copies
+		? `<p><b>${plural(all.copies, 'copy', 'copies')}</b>, ${num(all.recent)} heard from in the last 14 days.</p>
+<div>${table(['Across copies', 'Lowest', 'Average', 'Highest'], all.range.map((r) => [r.name, round(r.lowest), round(r.average), round(r.highest)]))}
+${table(['Source', 'Copies'], SOURCES.map(([name, key]) => [name, num(all.sources[key])]))}
+${table(['booth', 'Copies'], [...all.versions].sort((a, b) => b.booth.localeCompare(a.booth, 'en', { numeric: true })).map((v) => [v.booth, num(v.copies)]))}</div>
+${newest.length < all.copies ? `<p>The ${num(newest.length)} heard from most recently:</p>` : ''}
+${table(['Copy', 'Heard', 'On', 'Tracks', 'Releases', 'Playlists', 'With a file', 'Sources', 'Needs attention: open (week)', 'Analysis', 'Analysed this week', 'Backups this week', 'Stick syncs this week'], newest.map(row))}`
 		: '<p>No reports yet.</p>';
 	return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>booth usage</title>
