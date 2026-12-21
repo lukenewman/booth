@@ -38,14 +38,14 @@ crashed, and the error was swallowed, so all anyone could have said was
   The page keeps Linear cleaner but means storing people's words on our server
   and one more place to look.
 
-> **Changed 2026-12-21, to confirm before milestone 2:** the separate usage
-> receiver (`usage/`) is gone; Booth Cloud takes the usage numbers itself
-> (cdcf91e). The nearest thing to what was picked is a `cloud/feedback/` route
-> beside `cloud/usage/`: still one service, one address and one deploy. What's
-> new is that the Linear key would then sit on the server that holds people's
-> accounts and backups, so it should only be able to create issues. Below, "the
-> receiver" means whichever is confirmed, and `/v1/feedback` becomes
-> `/feedback/v1/message`.
+> **Changed 2026-12-21, confirmed by Luke:** feedback goes through Booth Cloud,
+> as a `cloud/feedback/` route beside `cloud/usage/`. The separate usage
+> receiver (`usage/`) this was first agreed for is gone (cdcf91e). Below, "the
+> receiver" means Booth Cloud, and the address is `/feedback/v1/message`. Like
+> usage numbers, a message arrives without signing in and is never matched to an
+> account. The Linear key sits on the server that holds people's accounts and
+> backups, so it must be able to do as little as Linear allows: ideally only
+> create issues in this team.
 
 ## 1. The log
 
@@ -117,7 +117,7 @@ removing those would blank ordinary text. What the person types is left alone.
 **The log's share** is the newest 64 KB, or less if Linear's limit on a
 ticket is lower.
 
-**The receiver** takes `POST /v1/feedback` in `usage/`, checks the shape, opens
+**The receiver** takes `POST /feedback/v1/message` in `cloud/feedback/`, checks the shape, opens
 a Linear ticket and answers yes only once it exists. It keeps no copy and logs
 no content. The ticket goes to Triage with a Feedback label, outside the
 backlog. The feedback's random id makes a retry the same ticket, not a second
