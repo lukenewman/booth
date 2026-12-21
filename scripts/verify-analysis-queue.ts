@@ -37,6 +37,13 @@ db.prepare(`INSERT INTO audio_file (id, path) VALUES ('forphan', ?)`).run(join(d
 const fakeWave = encodeWaveforms(waveforms(new Float32Array(22050), 22050));
 let dieOn: string | null = null;
 let failOn: string | null = null;
+/** The worker takes this file and never answers. */
+let hangOn: string | null = null;
+/** How many of the next workers hang while starting up, never saying they're ready. */
+let hangStarting = 0;
+let killed = 0;
+/** Runs as a worker finishes a file, before the queue hears of it. */
+let beforeResult: (fileId: string) => void = () => {};
 /** How many of the next workers die while starting up, before they say they're ready. */
 let dieStarting = 0;
 let spawned = 0;
@@ -48,6 +55,8 @@ const spawner: q.WorkerSpawner = () => {
 	let dead = false;
 	const diesStarting = dieStarting > 0;
 	if (diesStarting) dieStarting--;
+	const hangsStarting = hangStarting > 0;
+	if (hangsStarting) hangStarting--;
 	return {
 		send(job: { fileId: string; path: string; wavePath: string }) {
 			queueMicrotask(() => {
@@ -58,14 +67,16 @@ const spawner: q.WorkerSpawner = () => {
 					onExit(1);
 					return;
 				}
+				if (job.fileId === hangOn) return;
+				beforeResult(job.fileId);
 				if (job.fileId === failOn) return onLine({ fileId: job.fileId, ok: false, error: 'no good' });
 				writeFileSync(`${job.wavePath}.tmp`, fakeWave);
 				onLine({ fileId: job.fileId, ok: true, tookMs: 1234, analysis: { status: 'ok', durationMs: 1000, grid: { periodMs: 500, offsetMs: 0, barPhase: 0, shiftMs: 0 }, bpm: 120 } });
 			});
 		},
-		onLine(cb) { onLine = cb; if (!diesStarting) queueMicrotask(() => cb({ ready: true, grids: true })); },
+		onLine(cb) { onLine = cb; if (!diesStarting && !hangsStarting) queueMicrotask(() => cb({ ready: true, grids: true })); },
 		onExit(cb) { onExit = cb; if (diesStarting) queueMicrotask(() => { dead = true; cb(137); }); },
-		kill() { dead = true; },
+		kill() { dead = true; killed++; },
 	};
 };
 q.__setEnvironmentForTests({ cores: 10, memGb: 32, onBattery: false, gridsSupported: true, modelReady: true });
@@ -253,6 +264,65 @@ assert(q.analysisStatus().analysed === 3 && spawned - from === 3, `two of three 
 	assert(seen.includes('fstale'), 'a file whose row is stale is decoded as usual');
 	assert(!q.pendingFiles(db).some((f) => f.fileId === 'fcopy'), 'and the copy is no longer pending');
 	for (const id of ['fcopy', 'fstale']) rmSync(join(dir, `${id}.mp3`));
+}
+
+// Nothing that goes wrong with one result stops the rest (BOO-352).
+{
+	redo();
+	const errors: string[] = [];
+	const realError = console.error;
+	console.error = (...a: unknown[]) => void errors.push(a.map(String).join(' '));
+	db.exec(`CREATE TRIGGER no_save BEFORE INSERT ON file_analysis WHEN NEW.file_id = 'fb' BEGIN SELECT RAISE(ABORT, 'simulated save failure'); END`);
+	q.kickAnalysisQueue();
+	await settle(() => q.analysisStatus().running === 0);
+	console.error = realError;
+	assert(q.analysisStatus().running === 0 && q.analysisStatus().analysed === 2, `a result that can't be saved: the other files still finish (${JSON.stringify(q.analysisStatus())})`);
+	assert(errors.some((e) => e.includes('fb') && e.includes('simulated save failure')), `and the reason is logged: ${errors.join(' | ')}`);
+	assert(!loadAnalysis(db, 'fb') && q.pendingFiles(db).some((f) => f.fileId === 'fb'), 'the file is not blamed: it stays pending');
+	db.exec(`DROP TRIGGER no_save`);
+	q.kickAnalysisQueue();
+	await settle(() => q.analysisStatus().analysed === 3 && q.analysisStatus().running === 0);
+	assert(loadAnalysis(db, 'fb')?.status === 'ok', 'and the next kick analyses it');
+
+	// A file removed from the library while a worker is on it.
+	const gone = join(dir, 'gone.mp3');
+	writeFileSync(gone, 'audio gone');
+	db.prepare(`INSERT INTO audio_file (id, path, size, mtime_ms, first_seen_at) VALUES ('fgone', ?, 1, 1, '2026-03-01')`).run(gone);
+	db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', 'tgone', 'local', 'fgone', 'test')`).run();
+	redo();
+	beforeResult = (id) => { if (id === 'fgone') db.prepare(`DELETE FROM audio_file WHERE id = 'fgone'`).run(); };
+	console.error = () => {};
+	q.kickAnalysisQueue();
+	await settle(() => q.analysisStatus().running === 0);
+	console.error = realError;
+	beforeResult = () => {};
+	db.prepare(`DELETE FROM source_link WHERE external_id = 'fgone'`).run();
+	assert(q.analysisStatus().running === 0 && q.analysisStatus().analysed === 3, 'a file removed mid-analysis: the rest still finish');
+}
+
+// A worker that never answers is replaced, and its file counted like a death (BOO-352).
+{
+	const wait = q.QUIET_CHECKS;
+	redo();
+	hangOn = 'fb';
+	const wasKilled = killed;
+	q.kickAnalysisQueue();
+	await settle(() => seen.at(-1) === 'fb');
+	for (let k = 0; k < wait - 1; k++) q.checkWorkers();
+	assert(q.analysisStatus().running === 1 && !loadAnalysis(db, 'fb'), 'a slow worker is given time');
+	q.checkWorkers();
+	assert(killed > wasKilled && loadAnalysis(db, 'fb')?.attempts === 1, 'a worker quiet too long is stopped, counted against its file');
+	await settle(() => q.analysisStatus().running === 0);
+	assert(loadAnalysis(db, 'fa')?.status === 'ok' && loadAnalysis(db, 'fc')?.status === 'ok', 'and a new one does the rest');
+	hangOn = null;
+
+	redo();
+	hangStarting = 1;
+	from = spawned;
+	q.kickAnalysisQueue();
+	for (let k = 0; k < wait; k++) q.checkWorkers();
+	await settle(() => q.analysisStatus().analysed === 3 && q.analysisStatus().running === 0);
+	assert(q.analysisStatus().analysed === 3 && spawned - from === 2, `a worker that hangs starting up is replaced too, and no file is blamed: ${spawned - from}`);
 }
 
 // Files that can't be opened are not a stall.

@@ -67,6 +67,14 @@ export type WorkerSpawner = (opts: { noGrid: boolean }) => WorkerHandle;
 const MAX_WORKER_DEATHS = 2;
 /** Tries at getting a worker started before giving up until the next kick. */
 const MAX_FAILED_STARTS = 3;
+/** How often workers are checked for having gone quiet. */
+const CHECK_EVERY_MS = 60_000;
+/**
+ * Checks in a row a worker may stay silent (starting up, or on one file) before it's replaced.
+ * A track takes seconds and the longest one analysed (30 minutes) about one minute, so ten is
+ * plenty on a slow Mac. Counted in checks, not clock time, so a Mac that slept isn't a quiet worker.
+ */
+export const QUIET_CHECKS = 10;
 
 interface Environment {
 	cores: number;
@@ -183,6 +191,7 @@ let queue: PendingFile[] = [];
 let total = 0;
 let done = 0;
 let batteryTimer: ReturnType<typeof setInterval> | null = null;
+let checkTimer: ReturnType<typeof setInterval> | null = null;
 /** Tries in a row where every worker died before it was ready. */
 let failedStarts = 0;
 let replaceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -191,6 +200,8 @@ interface Worker {
 	job: (PendingFile & { size: number; mtimeMs: number }) | null;
 	ready: boolean;
 	exited: boolean;
+	/** Checks since it last said anything or was given a file. */
+	quiet: number;
 }
 const workers: Worker[] = [];
 
@@ -279,6 +290,8 @@ async function beginInBackground(): Promise<void> {
 	await checkBattery();
 	batteryTimer = setInterval(() => void checkBattery(), 60_000);
 	(batteryTimer as unknown as { unref?: () => void }).unref?.();
+	checkTimer = setInterval(checkWorkers, CHECK_EVERY_MS);
+	(checkTimer as unknown as { unref?: () => void }).unref?.();
 	if (environment.gridsSupported) {
 		ensureModel((bytes, t) => (modelProgress = { bytes, total: t }))
 			.then(() => {
@@ -355,6 +368,8 @@ export function stopAnalysisQueue(): void {
 	queue = [];
 	if (batteryTimer) clearInterval(batteryTimer);
 	batteryTimer = null;
+	if (checkTimer) clearInterval(checkTimer);
+	checkTimer = null;
 	db = null;
 }
 
@@ -374,9 +389,11 @@ function fill(): void {
 function startWorker(): void {
 	const noGrid = !environment.gridsSupported || modelState !== 'ready';
 	const handle = spawn({ noGrid });
-	const w: Worker = { handle, job: null, ready: false, exited: false };
+	const w: Worker = { handle, job: null, ready: false, exited: false, quiet: 0 };
 	workers.push(w);
 	handle.onLine((msg) => {
+		if (w.exited) return;
+		w.quiet = 0;
 		if (msg.ready) {
 			w.ready = true;
 			failedStarts = 0;
@@ -384,16 +401,17 @@ function startWorker(): void {
 			return;
 		}
 		const job = w.job;
-		if (!job || msg.fileId !== job.fileId || !db) return;
+		if (!job || msg.fileId !== job.fileId || !db) {
+			console.warn(`[analysis] ignored a result for ${msg.fileId}; the worker was on ${job?.fileId ?? 'nothing'}`);
+			return;
+		}
 		w.job = null;
-		if (msg.ok) saveAnalysis(db, job.fileId, job, { ...msg.analysis, waveforms: null as never }, waveformPath(job.fileId) + '.tmp', msg.tookMs);
-		else saveAnalysis(db, job.fileId, job, { failed: String(msg.error) });
-		if (msg.ok) {
-			try {
-				refreshComparisons(db, { fileIds: [job.fileId] });
-			} catch (e) {
-				console.error('[analysis] grid comparison failed:', e);
-			}
+		try {
+			saveResult(db, job, msg);
+		} catch (e) {
+			// Booth's trouble, not the file's (it may have just left the library): not marked failed,
+			// so the next kick tries it again. The worker goes on to the next file (BOO-352).
+			console.error(`[analysis] could not save the result for ${job.fileId}:`, e);
 		}
 		done++;
 		dispatch(w);
@@ -402,22 +420,54 @@ function startWorker(): void {
 		if (w.exited) return; // Stopped on purpose.
 		w.exited = true;
 		workers.splice(workers.indexOf(w), 1);
-		if (!db) return;
-		if (w.job) {
-			noteWorkerDeath(db, w.job.fileId, w.job);
-			done++;
-			w.job = null;
-		} else {
-			// Died starting up, which is no file's fault. Any others alive carry on without it.
-			if (workers.length) return;
-			failedStarts++;
-			if (failedStarts >= MAX_FAILED_STARTS) {
-				console.warn(`[analysis] stopped: workers died starting up, ${failedStarts} tries in a row`);
-				return;
-			}
-		}
-		replaceSoon();
+		lostWorker(w);
 	});
+}
+
+function saveResult(database: Database, job: NonNullable<Worker['job']>, msg: any): void {
+	if (!msg.ok) return saveAnalysis(database, job.fileId, job, { failed: String(msg.error) });
+	saveAnalysis(database, job.fileId, job, { ...msg.analysis, waveforms: null as never }, waveformPath(job.fileId) + '.tmp', msg.tookMs);
+	try {
+		refreshComparisons(database, { fileIds: [job.fileId] });
+	} catch (e) {
+		console.error('[analysis] grid comparison failed:', e);
+	}
+}
+
+/** A worker died, or was stopped for going quiet: count it against its file, if it had one, and replace it. */
+function lostWorker(w: Worker): void {
+	if (!db) return;
+	if (w.job) {
+		try {
+			noteWorkerDeath(db, w.job.fileId, w.job);
+		} catch (e) {
+			console.error(`[analysis] could not record a worker lost on ${w.job.fileId}:`, e);
+		}
+		done++;
+		w.job = null;
+	} else if (!w.ready) {
+		// Died starting up, which is no file's fault. Any others alive carry on without it.
+		if (workers.length) return;
+		failedStarts++;
+		if (failedStarts >= MAX_FAILED_STARTS) {
+			console.warn(`[analysis] stopped: workers died starting up, ${failedStarts} tries in a row`);
+			return;
+		}
+	}
+	replaceSoon();
+}
+
+/** Replaces workers that have gone quiet, and gives waiting files to idle ones, so no stall lasts until a restart (BOO-352). */
+export function checkWorkers(): void {
+	if (!db) return;
+	for (const w of [...workers]) {
+		if (w.ready && !w.job) continue; // Idle: fill() below gives it a file, or it's stopped.
+		if (++w.quiet < QUIET_CHECKS) continue;
+		console.warn(`[analysis] replacing a worker that went quiet ${w.job ? `on ${w.job.fileId}` : 'starting up'}`);
+		stopWorker(w);
+		lostWorker(w);
+	}
+	fill();
 }
 
 /** Starts a replacement in a moment, if work remains. */
@@ -446,6 +496,7 @@ function dispatch(w: Worker): void {
 			continue; // Gone since it was queued; picked up again when it's back.
 		}
 		w.job = { ...next, size: st.size, mtimeMs: Math.round(st.mtimeMs) };
+		w.quiet = 0;
 		w.handle.send({ fileId: next.fileId, path: next.path, wavePath: waveformPath(next.fileId) });
 		return;
 	}
@@ -515,14 +566,20 @@ function realSpawner({ noGrid }: { noGrid: boolean }): WorkerHandle {
 			while ((nl = buf.indexOf('\n')) >= 0) {
 				const line = buf.slice(0, nl);
 				buf = buf.slice(nl + 1);
+				let msg;
 				try {
-					onLine(JSON.parse(line));
+					msg = JSON.parse(line);
 				} catch {
-					// Not ours (a library printing to stdout): ignore.
+					continue; // Not ours (a library printing to stdout): ignore.
+				}
+				try {
+					onLine(msg);
+				} catch (e) {
+					console.error('[analysis] handling a worker message failed:', e);
 				}
 			}
 		}
-	})();
+	})().catch((e) => console.error('[analysis] reading from a worker failed:', e));
 	void proc.exited.then((code) => onExit(code));
 	return {
 		send: (job) => {
