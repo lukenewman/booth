@@ -875,6 +875,13 @@ Spec: `docs/superpowers/specs/2026-12-18-usage-numbers-design.md`. A copy whose 
 - **Timings are recorded whether or not anyone shares** (migration 044): `file_analysis.took_ms` per analysed file, and a `stick_sync` row per stick sync (how it ended, time without waiting for analysis or picks, songs copied; never a message).
 - Verified by `scripts/verify-usage-report.ts`, `verify-usage-sharing.ts` and `verify-cloud-usage.ts`.
 
+### The local log (BOO-353, 2026-12)
+Spec: `docs/superpowers/specs/2026-12-21-log-and-feedback-design.md`. Everything booth prints to the console also goes to `logs/booth.log` beside the database (`booth-dev.log` under `bun dev`), so `console.log/warn/error` with a `[tag]` is how to log. It lives in `src/lib/server/log/`. The desktop app's main process starts it before loading the server, and the server finds it already running, so both share one file; hence relative imports only in `install.ts` and what it uses. It adds starts and quits (a start with no quit before it is noted: a crash, a force quit or the Mac going off), uncaught errors, errors in the page (`hooks.client.ts` → `/api/log`), and what the analysis workers print to stderr.
+- **2 MB is a hard ceiling**: two files of 1 MB, with the size on disk looked at before every write. Lines are cut at 4 KB. Lines alike but for their numbers and ids stop after ten in ten minutes and are then counted, so a loop can't push out the history that explains it; all lines together stop at 300. Nothing is queued, so the last line before a crash is there. A failed write is dropped and tried again a minute later.
+- **Names are scrubbed before a line is written**, not only before feedback is sent. Paths become `<mp3 path>`, quoted text `<name>`, web addresses a known site or `<site>`; text in a logged object is dropped except under a few keys (`error`, `state`…). Booth's own code paths stay, for stack traces. When unsure it removes too much. **A name that is neither in a path nor in quotes gets through, so log ids, or put quotes round a name.**
+- **Stalls raise no error**, so once a minute `watch.ts` looks at each background job and notes work waiting with nothing moved for ten minutes, then hourly, then when it moves. A new background job should be added to the list in `live.ts`. Time asleep and jobs waiting for the person don't count.
+- Verified by `scripts/verify-log.ts` and `verify-log-watch.ts`.
+
 ### Rate-limit handling
 - Discogs 429 → toast "Rate limited. Try again in Xs." (uses `Retry-After`). Surfaces for search and add/remove paths.
 

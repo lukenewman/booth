@@ -4,22 +4,11 @@ import { env, setEnv } from '$lib/server/env';
 import { analysisStatus } from '$lib/server/analysis/queue';
 import { bandcampUsername } from '$lib/server/genres/bandcamp_env';
 import { rekordboxXmlPath } from '$lib/server/library/rekordbox_env';
+import { boothVersion, chip, macosVersion } from '$lib/server/machine';
 import { writeSetting } from '$lib/server/settings';
 import { savedLogin } from '$lib/server/sources/discogs/credentials';
 import { collectReport } from './collect';
 import { createSharing, usageTarget } from './sharing';
-
-let macos: string | null = null;
-function macosVersion(): string {
-	if (macos !== null) return macos;
-	try {
-		const out = Bun.spawnSync(['/usr/bin/sw_vers', '-productVersion']).stdout.toString().trim();
-		macos = /^\d{1,5}(\.\d{1,5}){0,2}$/.test(out) ? out : '0';
-	} catch {
-		macos = '0';
-	}
-	return macos;
-}
 
 type Sharing = ReturnType<typeof createSharing>;
 // On globalThis: a dev reload re-runs this module, and must not forget a send in flight or leave two timers.
@@ -37,9 +26,9 @@ export function usageSharing(): Sharing {
 			collectReport(getDb(), {
 				id,
 				now: new Date(),
-				booth: import.meta.env.VITE_BOOTH_VERSION || '0.0.0',
+				booth: boothVersion(),
 				macos: macosVersion(),
-				chip: process.arch === 'arm64' ? 'apple' : 'intel',
+				chip: chip(),
 				connected: {
 					itunes: !!env.ITUNES_XML_PATH?.trim(),
 					discogs: savedLogin() !== null,

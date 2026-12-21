@@ -431,6 +431,7 @@ export async function runTakeover(
       result.done++;
     } catch (e) {
       const reason = message(e);
+      console.warn(`[takeover] ${releaseId} failed: ${reason}`);
       const fileIds = (db.prepare(`SELECT sl.external_id AS id FROM track t JOIN source_link sl ON sl.source = 'local' AND sl.entity_kind = 'track' AND sl.entity_id = t.id WHERE t.release_id = ?`).all(releaseId) as { id: string }[]).map((r) => r.id);
       db.transaction(() => {
         setState.run('failed', reason, nowIso(), runId, releaseId);

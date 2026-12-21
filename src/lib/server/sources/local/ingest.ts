@@ -321,7 +321,7 @@ async function importZip(zip: string, ctx: PassContext): Promise<void> {
       try {
         await zipTools.trash(work);
       } catch (err) {
-        console.warn(`[ingest] leftovers of ${name} couldn’t go to the Trash; the zip there holds them:`, err);
+        console.warn(`[ingest] leftovers of ‘${name}’ couldn’t go to the Trash; the zip there holds them:`, err);
       }
     }
   } catch (err) {
@@ -361,7 +361,7 @@ async function clearLeftovers(dir: string, ctx: PassContext): Promise<void> {
     await zipTools.trash(dir);
     ctx.summary.cleared.push(name);
   } catch (err) {
-    console.warn(`[ingest] leftovers in ${name} couldn’t go to the Trash; they stay in the drop folder:`, err);
+    console.warn(`[ingest] leftovers in ‘${name}’ couldn’t go to the Trash; they stay in the drop folder:`, err);
   }
 }
 

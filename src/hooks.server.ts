@@ -25,6 +25,7 @@ import { carryOnNewMacRestore } from '$lib/server/cloudBackup/newMacLive';
 import { setAnalysisScope, setPriorityProvider, startAnalysisQueue } from '$lib/server/analysis/queue';
 import { deckPriorityFiles } from '$lib/server/deck/priority';
 import { stickPriorityFiles } from '$lib/server/stick/sticks';
+import { startLog, watchJobsOnce } from '$lib/server/log/live';
 import { startUsageOnce } from '$lib/server/usage/live';
 
 // SvelteKit imports this module (and renders pages through `handle`) while
@@ -33,7 +34,10 @@ import { startUsageOnce } from '$lib/server/usage/live';
 // a build must never touch ~/.booth.
 
 // What the app saved (connected sources, chosen folders) on top of .env.
-if (!building) loadSettingsFile();
+if (!building) {
+  loadSettingsFile();
+  startLog();
+}
 
 const triggered = new Set<string>();
 const BOOT_RETRY_MS = 5 * 60_000;
@@ -191,6 +195,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (building) return resolve(event);
   // A build without Booth Cloud (BOO-238) has none of its routes: connecting, pairing, cloud backup, restoring.
   if (!CLOUD_FEATURE && /^\/api\/(cloud|restore|backup\/cloud)(\/|$)/.test(event.url.pathname)) return new Response('Not found', { status: 404 });
+  watchJobsOnce();
   adoptLegacyLibraryOnce();
   if (!syncDisabled) {
     autoSyncAll();

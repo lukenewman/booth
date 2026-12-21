@@ -2,11 +2,12 @@
  * Booth's desktop shell. Booth's own server (the SvelteKit production build)
  * runs inside this Bun process; the window is a Chromium view of it.
  */
-import { ApplicationMenu, BrowserWindow, BuildConfig, PATHS, Updater, Utils } from "electrobun/main";
+import Electrobun, { ApplicationMenu, BrowserWindow, BuildConfig, PATHS, Updater, Utils } from "electrobun/main";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { installLog } from "../../src/lib/server/log/install";
 
 const boothDir = join(PATHS.RESOURCES_FOLDER, "app", "booth");
 const runtimeConfig = BuildConfig.getSync().runtime;
@@ -52,6 +53,19 @@ if (runtimeConfig?.["sandbox"] === true) process.env.BOOTH_SANDBOX = "1";
 
 // Where the server saves what's set in the app, the Discogs login included.
 process.env.BOOTH_SETTINGS_PATH = settingsPath;
+
+// --- Log --------------------------------------------------------------------
+// Started before the server, which writes to it too; beside the database, as the
+// server on its own has it (BOO-353). Nothing else keeps what the app prints.
+
+const log = installLog({
+	path: join(dirname(process.env.BOOTH_DB_PATH ?? join(dataDir, "booth.db")), "logs", "booth.log"),
+	app: boothDir,
+	says: "the desktop app",
+	noteCrashes: true,
+});
+// Quitting ends the process from native code, which may skip its exit event.
+Electrobun.events.on("before-quit", () => log.quit());
 
 // --- Server -----------------------------------------------------------------
 

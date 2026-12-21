@@ -69,6 +69,11 @@ function matchedFolders(stick: Stick): { path: string; playlistId: string }[] {
 	return (stick.found?.folders ?? []).flatMap((f) => (f.playlistId ? [{ path: f.path, playlistId: f.playlistId }] : []));
 }
 
+/** Every sync under way, paused ones included. */
+export function runningSyncs(): Exclude<JobState, { state: 'done' | 'problem' }>[] {
+	return [...jobs.values()].filter((j) => j.running).flatMap(({ state: s }) => (s.state === 'done' || s.state === 'problem' ? [] : [s]));
+}
+
 export function jobFor(stickId: string): JobState | null {
 	return jobs.get(stickId)?.state ?? null;
 }
@@ -124,6 +129,7 @@ export function startSync(
 			);
 		}
 		job.state = state;
+		console[state.state === 'problem' ? 'warn' : 'log'](`[stick] sync ${state.state}`, state.state === 'done' ? { copied: state.result.copied } : state.state === 'problem' ? state.problem : '');
 		job.running = false;
 	};
 	void (async () => {

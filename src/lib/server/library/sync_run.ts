@@ -222,14 +222,14 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     // purchases), behind the sync: one lookup per album, cached forever.
     if (sourceId === 'local' && !artworkPass) {
       artworkPass = backfillArtwork(db, artworkDeps())
-        .then((r) => { if (r.apple || r.bandcamp) console.log(`[artwork] ${JSON.stringify(r)}`); })
+        .then((r) => { if (r.apple || r.bandcamp) console.log('[artwork]', r); })
         .catch((e) => console.warn('[artwork] backfill failed:', e))
         .finally(() => { artworkPass = null; });
     }
 
     if (summary.bandcamp && !('error' in summary.bandcamp) && summary.bandcamp.pagesPending) {
       void fetchPendingPages(db, { onResolved: () => assignStyleColors(db) })
-        .then((r) => console.log(`[bandcamp] pages ${JSON.stringify(r)}`))
+        .then((r) => console.log('[bandcamp] pages', r))
         .catch((e) => console.warn('[bandcamp] page fetch failed:', e));
     }
 
@@ -287,6 +287,7 @@ async function runSyncNow(db: Database, sourceId: string): Promise<SyncRunRow> {
     return loadSyncRun(db, id);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (!(err instanceof NotImplementedError)) console.warn(`[sync] ${sourceId} failed:`, err);
     db.prepare(
       `UPDATE sync_run
           SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),

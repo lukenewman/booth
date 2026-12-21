@@ -303,6 +303,7 @@ async function beginInBackground(): Promise<void> {
 			.catch((e) => {
 				modelState = 'unavailable';
 				modelError = (e as Error).message;
+				console.warn('[analysis] going on without the beat model:', modelError);
 				kickAnalysisQueue();
 			});
 		return; // Grid workers wait for the model; the catch path runs waveform-only.
@@ -416,8 +417,9 @@ function startWorker(): void {
 		done++;
 		dispatch(w);
 	});
-	handle.onExit(() => {
+	handle.onExit((code) => {
 		if (w.exited) return; // Stopped on purpose.
+		console.warn(`[analysis] a worker died (code ${code}) ${w.job ? `on ${w.job.fileId}` : w.ready ? 'between files' : 'starting up'}`);
 		w.exited = true;
 		workers.splice(workers.indexOf(w), 1);
 		lostWorker(w);
@@ -425,7 +427,10 @@ function startWorker(): void {
 }
 
 function saveResult(database: Database, job: NonNullable<Worker['job']>, msg: any): void {
-	if (!msg.ok) return saveAnalysis(database, job.fileId, job, { failed: String(msg.error) });
+	if (!msg.ok) {
+		console.warn(`[analysis] ${job.fileId} failed: ${msg.error}`);
+		return saveAnalysis(database, job.fileId, job, { failed: String(msg.error) });
+	}
 	saveAnalysis(database, job.fileId, job, { ...msg.analysis, waveforms: null as never }, waveformPath(job.fileId) + '.tmp', msg.tookMs);
 	try {
 		refreshComparisons(database, { fileIds: [job.fileId] });
@@ -542,12 +547,28 @@ function hookExit(): void {
 	for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { killAll(); });
 }
 
+/** What a worker prints when something is wrong: often the only trace of why one died. */
+async function logStderr(stream: ReadableStream<Uint8Array>): Promise<void> {
+	const decoder = new TextDecoder();
+	let buf = '';
+	try {
+		for await (const chunk of stream) {
+			const lines = (buf + decoder.decode(chunk, { stream: true })).split('\n');
+			buf = lines.pop()!.slice(-4096);
+			for (const line of lines) if (line.trim()) console.warn('[analysis] worker:', line);
+		}
+	} catch {
+		// Gone with its worker.
+	}
+	if (buf.trim()) console.warn('[analysis] worker:', buf);
+}
+
 function realSpawner({ noGrid }: { noGrid: boolean }): WorkerHandle {
 	hookExit();
 	const proc = Bun.spawn(['nice', '-n', '10', process.execPath, workerFile()], {
 		stdin: 'pipe',
 		stdout: 'pipe',
-		stderr: 'inherit',
+		stderr: 'pipe', // Into the log (BOO-353).
 		env: { ...process.env, ...(noGrid ? { BOOTH_ANALYSIS_NO_GRID: '1' } : {}) },
 	});
 	// A worker must never keep the server alive: adapter-node's graceful shutdown
@@ -580,6 +601,7 @@ function realSpawner({ noGrid }: { noGrid: boolean }): WorkerHandle {
 			}
 		}
 	})().catch((e) => console.error('[analysis] reading from a worker failed:', e));
+	void logStderr(proc.stderr);
 	void proc.exited.then((code) => onExit(code));
 	return {
 		send: (job) => {
