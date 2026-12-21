@@ -6,7 +6,7 @@ import { mountedVolume, restoreRecord } from '$lib/server/stick/service';
 
 /** POST { confirmTakeover?, clearRekordbox? } → start (or return the running) sync. */
 export const POST: RequestHandler = async ({ params, request }) => {
-  const v = mountedVolume(getDb(), params.id);
+  const v = await mountedVolume(getDb(), params.id);
   if (!v) throw error(409, 'the stick is not plugged in');
   restoreRecord(v);
   const body = (await request.json().catch(() => ({}))) as { confirmTakeover?: unknown; clearRekordbox?: unknown };

@@ -7,7 +7,7 @@ import { listVolumes } from '$lib/server/stick/volumes';
 
 /** GET → { found }: the playlists the drive already holds and which match Booth's; null when it can't be read. Reads the whole drive, so ask once per drive. */
 export const GET: RequestHandler = async ({ params }) => {
-  const v = listVolumes().find((x) => x.uuid === params.uuid);
+  const v = (await listVolumes()).find((x) => x.uuid === params.uuid);
   if (!v) throw error(404, 'that drive is no longer plugged in');
   return json({ found: await foundOn(getDb(), v) });
 };

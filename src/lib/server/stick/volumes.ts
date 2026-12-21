@@ -52,20 +52,36 @@ const withStickFacts = (v: Omit<Volume, 'stickId' | 'hasRekordboxExport'>): Volu
 };
 
 let cache: { at: number; volumes: Volume[] } | null = null;
+let listing: Promise<Volume[]> | null = null;
 
 /** After Booth writes a record to a drive, so the next listing sees it. */
 export function forgetVolumeCache(): void {
 	cache = null;
+	listing = null;
 }
 
-export function listVolumes(): Volume[] {
+/**
+ * Asks diskutil without blocking. Not `Bun.spawnSync`: Bun 1.2.21 runs other
+ * requests while it waits, inside the one that called it, which failed this
+ * polled route with "undefined is not an object (evaluating 'get')" and then
+ * took the whole server down.
+ */
+export async function listVolumes(): Promise<Volume[]> {
 	if (cache && Date.now() - cache.at < 3000) return cache.volumes;
-	const volumes = process.env.BOOTH_FAKE_VOLUMES ? fakeVolumes(process.env.BOOTH_FAKE_VOLUMES) : realVolumes();
-	cache = { at: Date.now(), volumes };
-	return volumes;
+	if (listing) return listing;
+	const mine = (async () => (process.env.BOOTH_FAKE_VOLUMES ? fakeVolumes(process.env.BOOTH_FAKE_VOLUMES) : realVolumes()))();
+	listing = mine;
+	try {
+		const volumes = await mine;
+		// A listing forgotten while it ran may predate the record just written.
+		if (listing === mine) cache = { at: Date.now(), volumes };
+		return volumes;
+	} finally {
+		if (listing === mine) listing = null;
+	}
 }
 
-function realVolumes(): Volume[] {
+async function realVolumes(): Promise<Volume[]> {
 	if (process.platform !== 'darwin') return [];
 	const out: Volume[] = [];
 	let names: string[] = [];
@@ -76,9 +92,10 @@ function realVolumes(): Volume[] {
 	}
 	for (const name of names) {
 		const mountPoint = join('/Volumes', name);
-		const r = Bun.spawnSync(['diskutil', 'info', '-plist', mountPoint], { timeout: 5000 });
-		if (r.exitCode !== 0) continue;
-		const v = parseDiskutilInfo(r.stdout.toString(), mountPoint);
+		const p = Bun.spawn(['diskutil', 'info', '-plist', mountPoint], { stdout: 'pipe', stderr: 'ignore', timeout: 5000 });
+		const [xml, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+		if (code !== 0) continue;
+		const v = parseDiskutilInfo(xml, mountPoint);
 		if (v) out.push(withStickFacts(v));
 	}
 	return out;

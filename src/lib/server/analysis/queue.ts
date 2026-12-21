@@ -270,13 +270,13 @@ export function startAnalysisQueue(database: Database, spawner?: WorkerSpawner):
 	// Started from the first request: get out of its context before spawning
 	// anything (spawning inside SvelteKit's request store breaks that request).
 	modelState = 'downloading';
-	const timer = setTimeout(beginInBackground, 1000);
+	const timer = setTimeout(() => void beginInBackground(), 1000);
 	(timer as unknown as { unref?: () => void }).unref?.();
 }
 
-function beginInBackground(): void {
-	checkBattery();
-	batteryTimer = setInterval(checkBattery, 60_000);
+async function beginInBackground(): Promise<void> {
+	await checkBattery();
+	batteryTimer = setInterval(() => void checkBattery(), 60_000);
 	(batteryTimer as unknown as { unref?: () => void }).unref?.();
 	if (environment.gridsSupported) {
 		ensureModel((bytes, t) => (modelProgress = { bytes, total: t }))
@@ -425,10 +425,11 @@ function dispatch(w: Worker): void {
 	stopWorker(w);
 }
 
-function checkBattery(): void {
+async function checkBattery(): Promise<void> {
 	if (process.platform !== 'darwin') return;
 	try {
-		const out = Bun.spawnSync(['pmset', '-g', 'batt']).stdout.toString();
+		// Not spawnSync: see listVolumes (stick/volumes.ts).
+		const out = await new Response(Bun.spawn(['pmset', '-g', 'batt'], { stdout: 'pipe', stderr: 'ignore' }).stdout).text();
 		const was = environment.onBattery;
 		environment.onBattery = out.includes("'Battery Power'");
 		if (was !== environment.onBattery) fill();

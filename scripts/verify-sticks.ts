@@ -53,11 +53,11 @@ assert(behindBy(db, getStick(db, s.id)!).playlists === 2, 'a playlist added to i
 process.env.BOOTH_FAKE_VOLUMES = mkdtempSync(join(tmpdir(), 'booth-sticks-vols-'));
 const { stickPage } = await import('../src/lib/server/stick/service');
 const { markReady } = await import('../src/lib/server/grid/ready');
-const before = stickPage(db, s.id)!;
+const before = (await stickPage(db, s.id))!;
 assert(before.prep.total === 3 && before.prep.needs === before.prep.tracks.length && before.prep.tracks.every((t) => t.prep && !t.prep.ready), 'stick page lists the tracks that need prep');
 const nBefore = before.prep.needs;
 markReady(db, { id: 'f-a', fingerprint: null });
-const after = stickPage(db, s.id)!;
+const after = (await stickPage(db, s.id))!;
 assert(after.prep.needs === nBefore - 1 && !after.prep.tracks.some((t) => t.id === id.a), 'a track marked ready leaves the list');
 
 // A stick whose record was deleted (its PIONEER folder thrown away) is still that stick, by its drive (BOO-268).
@@ -69,25 +69,25 @@ assert(after.prep.needs === nBefore - 1 && !after.prep.tracks.some((t) => t.id =
 	const drive = join(process.env.BOOTH_FAKE_VOLUMES!, 'SCHTICK');
 	mkdirSync(drive);
 	forgetVolumeCache();
-	const set = setUpVolume(db, 'fake-SCHTICK', 'SCHTICK')!;
+	const set = (await setUpVolume(db, 'fake-SCHTICK', 'SCHTICK'))!;
 	assert(getStick(db, set.id)!.volumeUuid === 'fake-SCHTICK', 'setting a drive up remembers which drive it is');
 	rmSync(join(drive, 'PIONEER'), { recursive: true });
 	forgetVolumeCache();
-	const o = sticksOverview(db);
+	const o = await sticksOverview(db);
 	assert(o.volumes.length === 0, 'the drive is not offered as a new drive to set up');
 	const m = o.sticks.find((x) => x.id === set.id)?.mounted;
 	assert(!!m && m.mountPoint === drive && (m as { recordLost?: boolean }).recordLost === true, 'the stick shows as plugged in, its record lost');
-	restoreRecord(mountedVolume(db, set.id)!);
+	restoreRecord((await mountedVolume(db, set.id))!);
 	assert(readRecord(drive)?.stickId === set.id, 'before a sync, the record goes back with the same stick id');
 	forgetVolumeCache();
-	assert(mountedVolume(db, set.id)?.recordLost === undefined, 'then it is recognised by its record again');
+	assert((await mountedVolume(db, set.id))?.recordLost === undefined, 'then it is recognised by its record again');
 	// A second stick set up on the same drive (the old duplicate) takes the drive over; the first stops claiming it.
 	rmSync(join(drive, 'PIONEER'), { recursive: true });
 	forgetVolumeCache();
 	const again = createStick(db, 'SCHTICK');
 	const { rememberVolume } = await import('../src/lib/server/stick/sticks');
 	rememberVolume(db, again.id, 'fake-SCHTICK');
-	assert(getStick(db, set.id)!.volumeUuid === null && sticksOverview(db).sticks.filter((x) => x.mounted).length === 1, 'one drive is one stick');
+	assert(getStick(db, set.id)!.volumeUuid === null && (await sticksOverview(db)).sticks.filter((x) => x.mounted).length === 1, 'one drive is one stick');
 	deleteStick(db, set.id);
 	deleteStick(db, again.id);
 }

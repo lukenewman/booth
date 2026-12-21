@@ -5,8 +5,8 @@ import { stickPage } from '$lib/server/stick/service';
 import { deleteStick, getStick, renameStick, setClearFolders, setSelection } from '$lib/server/stick/sticks';
 
 /** GET → the stick, the library tree to tick from, a preview of the next sync (when plugged in), and its job. */
-export const GET: RequestHandler = ({ params }) => {
-  const page = stickPage(getDb(), params.id);
+export const GET: RequestHandler = async ({ params }) => {
+  const page = await stickPage(getDb(), params.id);
   if (!page) throw error(404, 'no such stick');
   return json(page);
 };
@@ -24,7 +24,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
     const known = (table: string, list: string[]) => list.filter((id) => db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id));
     setSelection(db, params.id, { folderIds: known('playlist_folder', ids(body.selection.folderIds)), playlistIds: known('playlist', ids(body.selection.playlistIds)) });
   }
-  return json(stickPage(db, params.id));
+  return json(await stickPage(db, params.id));
 };
 
 /** DELETE → forget the stick: its row, playlist choices and sync history. Nothing on the stick changes. */

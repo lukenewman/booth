@@ -34,8 +34,8 @@ const realUuid = (uuid: string) => !uuid.startsWith('/');
  * thrown away, say) is still the stick last seen on that drive, rather than a
  * new drive to set up again as a second stick of the same name.
  */
-export function stickDrives(db: Database): StickDrive[] {
-	const volumes = listVolumes();
+export async function stickDrives(db: Database): Promise<StickDrive[]> {
+	const volumes = await listVolumes();
 	const sticks = listSticks(db);
 	const known = new Set(sticks.map((s) => s.id));
 	for (const v of volumes) {
@@ -50,8 +50,8 @@ export function stickDrives(db: Database): StickDrive[] {
 	});
 }
 
-export function sticksOverview(db: Database) {
-	const volumes = stickDrives(db);
+export async function sticksOverview(db: Database) {
+	const volumes = await stickDrives(db);
 	const sticks = listSticks(db).map((s) => ({
 		id: s.id,
 		name: s.name,
@@ -64,8 +64,8 @@ export function sticksOverview(db: Database) {
 	return { sticks, volumes: volumes.filter((v) => !(v.stickId && known.has(v.stickId)) && !isVolumeIgnored(db, v.uuid)) };
 }
 
-export function mountedVolume(db: Database, stickId: string): StickDrive | null {
-	return stickDrives(db).find((v) => v.stickId === stickId) ?? null;
+export async function mountedVolume(db: Database, stickId: string): Promise<StickDrive | null> {
+	return (await stickDrives(db)).find((v) => v.stickId === stickId) ?? null;
 }
 
 /**
@@ -100,8 +100,8 @@ export async function foundOn(db: Database, v: Volume): Promise<Matched | null> 
  * and a row here. The playlists it already holds start ticked, one by one,
  * never as a folder, which would also tick whatever is added to it later.
  */
-export function setUpVolume(db: Database, uuid: string, name: string, found: OnStick | null = null): Stick | null {
-	const v = listVolumes().find((x) => x.uuid === uuid);
+export async function setUpVolume(db: Database, uuid: string, name: string, found: OnStick | null = null): Promise<Stick | null> {
+	const v = (await listVolumes()).find((x) => x.uuid === uuid);
 	if (!v) return null;
 	const existing = readRecord(v.mountPoint);
 	if (existing) return getStick(db, existing.stickId) ?? createStick(db, name, existing.stickId);
@@ -134,10 +134,10 @@ function selectedTracks(db: Database, stickId: string, selection: Stick['selecti
 	return trackIds;
 }
 
-export function stickPage(db: Database, id: string) {
+export async function stickPage(db: Database, id: string) {
 	const stick = getStick(db, id);
 	if (!stick) return null;
-	const mounted = mountedVolume(db, id);
+	const mounted = await mountedVolume(db, id);
 	const playlists = db
 		.prepare(`SELECT id, name, folder_id AS folderId, rule IS NOT NULL AS isSmart FROM playlist ORDER BY name COLLATE NOCASE`)
 		.all() as { id: string; name: string; folderId: string | null; isSmart: number }[];

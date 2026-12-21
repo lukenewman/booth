@@ -103,7 +103,7 @@ const on = (folders: string[], rekordbox: OnStick['rekordbox'] = null): OnStick 
 		readdirSync(drive, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
 			.map((e) => join(e.parentPath, e.name)).map((p) => `${p.slice(drive.length + 1)} ${statSync(p).size} ${statSync(p).mtimeMs}`).sort();
 	const before = listing();
-	const s = setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive))!;
+	const s = (await setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive)))!;
 	assert(same([...s.selection.playlistIds].sort(), [house.id, deep.id].sort()) && same(s.selection.folderIds, []), 'the matching playlists start ticked, never a folder');
 	assert(s.clearFolders === false && s.found?.folders.length === 3, 'clearing the old folders starts off, and what was found is kept');
 	const added = listing().filter((l) => !before.includes(l));
@@ -114,17 +114,17 @@ const on = (folders: string[], rekordbox: OnStick['rekordbox'] = null): OnStick 
 	// A drive Booth already knows keeps its ticks.
 	setSelection(db, s.id, { folderIds: [], playlistIds: [deep.id] });
 	forgetVolumeCache();
-	const again = setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive))!;
+	const again = (await setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive)))!;
 	assert(again.id === s.id && same(again.selection.playlistIds, [deep.id]), 'set up again: its ticks stay');
 	deleteStick(db, s.id);
 	forgetVolumeCache();
-	const back = setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive))!;
+	const back = (await setUpVolume(db, 'fake-USED', 'Used', await scanStick(drive)))!;
 	assert(back.id === s.id && same(back.selection.playlistIds, []) && back.found === null, 'a drive with a record already starts with nothing ticked');
 
 	// No scan (it failed): set up as before.
 	mkdirSync(join(dir, 'volumes/PLAIN'));
 	forgetVolumeCache();
-	const plain = setUpVolume(db, 'fake-PLAIN', 'Plain', null)!;
+	const plain = (await setUpVolume(db, 'fake-PLAIN', 'Plain', null))!;
 	assert(plain.found === null && same(plain.selection, { folderIds: [], playlistIds: [] }), 'a failed scan sets the drive up with nothing ticked');
 }
 
