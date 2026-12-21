@@ -38,6 +38,15 @@ crashed, and the error was swallowed, so all anyone could have said was
   The page keeps Linear cleaner but means storing people's words on our server
   and one more place to look.
 
+> **Changed 2026-12-21, to confirm before milestone 2:** the separate usage
+> receiver (`usage/`) is gone; Booth Cloud takes the usage numbers itself
+> (cdcf91e). The nearest thing to what was picked is a `cloud/feedback/` route
+> beside `cloud/usage/`: still one service, one address and one deploy. What's
+> new is that the Linear key would then sit on the server that holds people's
+> accounts and backups, so it should only be able to create issues. Below, "the
+> receiver" means whichever is confirmed, and `/v1/feedback` becomes
+> `/feedback/v1/message`.
+
 ## 1. The log
 
 **Where.** `logs/booth.log` beside the database, and `logs/booth.old.log`. The
