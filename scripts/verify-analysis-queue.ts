@@ -221,6 +221,40 @@ await settle(() => q.analysisStatus().analysed === 3);
 await settle(() => q.analysisStatus().running === 0);
 assert(q.analysisStatus().analysed === 3 && spawned - from === 3, `two of three die: the one that started does the work: ${spawned - from}`);
 
+// The same audio in another file (a takeover's copy): its analysis and waveform are taken over, no decode.
+{
+	q.setQueueMode('normal', false);
+	redo();
+	q.kickAnalysisQueue();
+	await settle(() => q.analysisStatus().analysed === 3 && q.analysisStatus().running === 0);
+	const { statSync, writeFileSync: write, readFileSync } = await import('node:fs');
+	const { waveformPath } = await import('../src/lib/server/analysis/store');
+	const real = (p: string) => { const s = statSync(p); return { size: s.size, mtime: Math.floor(s.mtimeMs) }; };
+	const a = real(files[0].path);
+	db.prepare(`UPDATE audio_file SET fingerprint = 'fp-a', size = ?, mtime_ms = ? WHERE id = 'fa'`).run(a.size, a.mtime);
+	const addCopy = (id: string, fresh: boolean) => {
+		const path = join(dir, `${id}.mp3`);
+		write(path, 'audio a, retagged');
+		const s = real(path);
+		db.prepare(`INSERT INTO audio_file (id, path, fingerprint, size, mtime_ms, ownership, copy_of, first_seen_at) VALUES (?, ?, 'fp-a', ?, ?, 'booth', 'fa', '2026-02-01')`).run(id, path, fresh ? s.size : 999, s.mtime);
+		db.prepare(`INSERT INTO track (id, title, artist_id) VALUES (?, ?, 'ar')`).run(`t${id}`, id);
+		db.prepare(`INSERT INTO source_link (entity_kind, entity_id, source, external_id, match_method) VALUES ('track', ?, 'local', ?, 'test')`).run(`t${id}`, id);
+		return s;
+	};
+	const copy = addCopy('fcopy', true);
+	addCopy('fstale', false); // its row doesn't match the disk: its fingerprint can't be trusted
+	seen.length = 0;
+	q.kickAnalysisQueue();
+	await settle(() => q.analysisStatus().running === 0 && seen.includes('fstale'));
+	const got = loadAnalysis(db, 'fcopy');
+	assert(!seen.includes('fcopy'), `the copy is not decoded (decoded: ${seen.join(',')})`);
+	assert(got?.status === 'ok' && got.bpm === 120 && got.fileSize === copy.size, 'the copy carries the original’s analysis, against its own size');
+	assert(existsSync(waveformPath('fcopy')) && readFileSync(waveformPath('fcopy')).equals(readFileSync(waveformPath('fa'))), 'and a copy of its waveform');
+	assert(seen.includes('fstale'), 'a file whose row is stale is decoded as usual');
+	assert(!q.pendingFiles(db).some((f) => f.fileId === 'fcopy'), 'and the copy is no longer pending');
+	for (const id of ['fcopy', 'fstale']) rmSync(join(dir, `${id}.mp3`));
+}
+
 // Files that can't be opened are not a stall.
 redo();
 dieStarting = Infinity;

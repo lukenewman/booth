@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { ANALYSIS_VERSION } from './analyzeFile';
 import { ensureModel, gridsSupported as machineGridsSupported } from './model';
 import { refreshComparisons } from '../grid/compareStore';
-import { analysisDir, noteWorkerDeath, saveAnalysis, waveformPath } from './store';
+import { adoptAnalysis, analysisDir, noteWorkerDeath, sameAudioDonor, saveAnalysis, waveformPath } from './store';
 import { ffmpegFound } from '../ffmpeg';
 
 export interface PendingFile {
@@ -314,11 +314,38 @@ export function kickAnalysisQueue(): void {
 function refill(): void {
 	if (!db) return;
 	const busy = new Set(workers.map((w) => w.job?.fileId).filter(Boolean));
-	queue = pendingFiles(db, { priority: priorityProvider(db) }).filter((f) => !busy.has(f.fileId));
+	queue = adoptSameAudio(db, pendingFiles(db, { priority: priorityProvider(db) }).filter((f) => !busy.has(f.fileId)));
 	// A new run starts counting from zero; one in progress keeps its count.
 	if (busy.size === 0) done = 0;
 	total = done + busy.size + queue.length;
 	fill();
+}
+
+/**
+ * Files whose exact audio another file already has analysed (a takeover's copies, a re-filed
+ * duplicate) take that analysis instead of a decode; the rest are returned to be decoded.
+ * The takeover's tag writes leave the coded audio alone, and redoing a copy gave byte-identical
+ * waveforms and grids, so there is nothing to gain from the minutes of battery.
+ */
+export function adoptSameAudio(database: Database, pending: PendingFile[]): PendingFile[] {
+	const rest: PendingFile[] = [];
+	for (const f of pending) {
+		try {
+			const st = statSync(f.path);
+			const file = { size: st.size, mtimeMs: Math.round(st.mtimeMs) };
+			const donor = sameAudioDonor(database, f.fileId, file);
+			if (!donor) { rest.push(f); continue; }
+			adoptAnalysis(database, f.fileId, donor, file);
+			try {
+				refreshComparisons(database, { fileIds: [f.fileId] });
+			} catch (e) {
+				console.error('[analysis] grid comparison failed:', e);
+			}
+		} catch {
+			rest.push(f); // Can't look or copy: decode it as usual.
+		}
+	}
+	return rest;
 }
 
 export function stopAnalysisQueue(): void {

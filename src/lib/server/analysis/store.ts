@@ -5,7 +5,7 @@
  * crash never leaves a waveform without its row trusted as current.
  */
 import type { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { noteQuietChanges } from '../db/quietWrites';
@@ -87,6 +87,57 @@ export function saveAnalysis(
 			a?.startMs ?? null, a?.confidence ?? null, a?.key?.key ?? null, a?.key?.confidence ?? null, hasWaveform, 'failed' in result ? result.failed : null,
 			a ? (tookMs ?? null) : null,
 		);
+	noteQuietChanges(r.changes);
+}
+
+/**
+ * Another file holding exactly the same audio (same fingerprint, the coded stream's hash) whose
+ * analysis is current: a takeover's copy and its original, say. Its result is the file's result,
+ * byte for byte, so it can be taken over instead of decoded again. Only files whose row matches
+ * what's on disk count, on both sides: a stale row may carry a stale fingerprint.
+ */
+export function sameAudioDonor(db: Database, fileId: string, file: { size: number; mtimeMs: number }): string | null {
+	const r = db
+		.prepare(
+			`SELECT d.id, a.has_waveform FROM audio_file f
+			   JOIN audio_file d ON d.fingerprint = f.fingerprint AND d.id <> f.id
+			   JOIN file_analysis a ON a.file_id = d.id
+			  WHERE f.id = ? AND f.fingerprint IS NOT NULL AND f.size = ? AND ABS(f.mtime_ms - ?) <= 1
+			    AND a.version = ? AND a.status <> 'failed'
+			    AND a.file_size = d.size AND ABS(a.file_mtime_ms - d.mtime_ms) <= 1
+			  ORDER BY a.analysed_at DESC`,
+		)
+		.all(fileId, file.size, file.mtimeMs, ANALYSIS_VERSION) as { id: string; has_waveform: number }[];
+	return r.find((d) => !d.has_waveform || existsSync(waveformPath(d.id)))?.id ?? null;
+}
+
+/** Give a file the donor's analysis and a copy of its waveform, recorded against this file's size and time. */
+export function adoptAnalysis(db: Database, fileId: string, donorId: string, file: { size: number; mtimeMs: number }): void {
+	const tmp = waveformPath(fileId) + '.adopt';
+	const hasWave = (db.prepare(`SELECT has_waveform FROM file_analysis WHERE file_id = ?`).get(donorId) as { has_waveform: number } | null)?.has_waveform;
+	if (hasWave) {
+		mkdirSync(dirname(tmp), { recursive: true });
+		copyFileSync(waveformPath(donorId), tmp);
+		renameSync(tmp, waveformPath(fileId));
+	} else rmSync(waveformPath(fileId), { force: true });
+	const r = db
+		.prepare(
+			`INSERT INTO file_analysis (file_id, version, status, file_size, file_mtime_ms, duration_ms, bpm,
+			   grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms, start_ms, grid_confidence, key, key_confidence, has_waveform, error, took_ms, attempts, analysed_at)
+			 SELECT ?, version, status, ?, ?, duration_ms, bpm, grid_period_ms, grid_offset_ms, grid_bar_phase, grid_shift_ms,
+			        start_ms, grid_confidence, key, key_confidence, has_waveform, NULL, NULL, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			   FROM file_analysis WHERE file_id = ?
+			 ON CONFLICT (file_id) DO UPDATE SET
+			   version = excluded.version, status = excluded.status, file_size = excluded.file_size,
+			   file_mtime_ms = excluded.file_mtime_ms, duration_ms = excluded.duration_ms, bpm = excluded.bpm,
+			   grid_period_ms = excluded.grid_period_ms, grid_offset_ms = excluded.grid_offset_ms,
+			   grid_bar_phase = excluded.grid_bar_phase, grid_shift_ms = excluded.grid_shift_ms,
+			   start_ms = excluded.start_ms, grid_confidence = excluded.grid_confidence,
+			   key = excluded.key, key_confidence = excluded.key_confidence,
+			   has_waveform = excluded.has_waveform, error = NULL, took_ms = NULL, attempts = 0,
+			   analysed_at = excluded.analysed_at`,
+		)
+		.run(fileId, file.size, file.mtimeMs, donorId);
 	noteQuietChanges(r.changes);
 }
 
