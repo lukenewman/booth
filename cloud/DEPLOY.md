@@ -237,6 +237,49 @@ A new or changed field in the report is a new `v` in `src/lib/usageReport.ts`.
 Copies update when they like, so deploy a cloud that accepts both before
 releasing the app that sends it.
 
+## Feedback
+
+"Send feedback" in the app becomes a ticket in Linear. Set it up once:
+
+1. In Linear, switch on Triage for the team (its settings → Triage) and make a
+   label called Feedback.
+2. Create an API key (Settings → Account → Security & Access) limited to that one team,
+   with only "Create and update issues". Linear has nothing narrower: this key
+   can also change existing tickets in the team, but reach nothing else.
+3. Get the ids of the team and the label: open the team's page, then the label's,
+   and on each press Cmd+K and choose "Copy model UUID".
+4. Set all three; without them the cloud takes no feedback:
+
+```bash
+fly secrets set BOOTH_CLOUD_LINEAR_KEY=<key> BOOTH_CLOUD_LINEAR_TEAM=<team id> BOOTH_CLOUD_LINEAR_LABEL=<label id>
+```
+
+The app sends to the same address as the usage numbers. Deploy the cloud before
+or with the release that has the dialog.
+
+Then check it for real, once. Send this twice, with a restart in between so the
+cloud has forgotten the first:
+
+```bash
+printf 'booth feedback 1\nid: %s\n\nWhat happened:\nTrying it out\n' "$(uuidgen | tr A-Z a-z)" > /tmp/feedback.txt
+```
+
+```bash
+curl -i https://<app>.fly.dev/feedback/v1/message -H 'content-type: application/x-booth-feedback' --data-binary @/tmp/feedback.txt
+```
+
+```bash
+fly apps restart <app>
+```
+
+The first must answer 204, with one ticket in Triage under the label. The second
+must not make another. If it answers 502, the key can't look tickets up: harmless
+(someone who retries across a restart is told it didn't send), but then add
+"Read" to the key if you'd rather it knew.
+
+When a message doesn't arrive, `fly logs` has a line starting `[cloud] feedback:`
+with Linear's status, never the message.
+
 ## Updating
 
 Pushing a version tag deploys the cloud: the `cloud-deploy` workflow runs the

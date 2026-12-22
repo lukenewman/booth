@@ -48,6 +48,8 @@ const CLOUD_SAFE_MODULES = [
   'src/lib/cloudBackupProtocol.ts',
   // The usage report's fixed shape: imports nothing.
   'src/lib/usageReport.ts',
+  // A feedback message's shape: imports nothing.
+  'src/lib/feedback.ts',
 ];
 
 const FORBIDDEN_EXTERNAL = new Set([

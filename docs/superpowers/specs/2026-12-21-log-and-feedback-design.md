@@ -46,6 +46,15 @@ crashed, and the error was swallowed, so all anyone could have said was
 > account. The Linear key sits on the server that holds people's accounts and
 > backups, so it must be able to do as little as Linear allows: ideally only
 > create issues in this team.
+>
+> **What Linear allows, checked 2026-12-21 while building it.** A key can be
+> limited to one team and to "Create and update issues", but not to creating
+> only: a stolen one could also change tickets in this team, and nothing else.
+> A description holds about 250,000 characters by others' reports (Linear
+> doesn't document it), so the log's 64 KB fits. A ticket's id can be chosen, which
+> makes a retry safe; what Linear answers to an id it already has isn't
+> documented, so after a failed create the receiver looks the ticket up. The
+> steps to try that for real are in `cloud/DEPLOY.md`.
 
 ## 1. The log
 

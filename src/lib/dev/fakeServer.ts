@@ -5,6 +5,7 @@ import { arrivalState, canContinue, NOTE_KEYS, type ArrivingSource, type FirstRu
 import type { ImportState, TracksPreview } from '$lib/rekordboxImport';
 import type { UsageView } from '$lib/server/usage/sharing';
 import { reportText } from '$lib/usageReport';
+import type { FeedbackProblem, FeedbackView } from '$lib/feedback';
 import type { LoginStatus } from '$lib/server/sources/discogs/login';
 import { createFakeLibrary } from './fakeLibrary';
 
@@ -143,6 +144,11 @@ export function createFakeServer(o: FakeOptions): typeof fetch {
         if (typeof body.share !== 'boolean') return json({ error: 'unknown_request' }, 400);
         shares = body.share ? 'yes' : 'no';
         return json({ choice: shares, sends: true, text: USAGE_REPORT } satisfies UsageView);
+
+      case 'GET /api/feedback':
+        return json({ sends: true, attached: 'State:\nbooth: made up\n\nLog, newest last:\nempty' } satisfies FeedbackView);
+      case 'POST /api/feedback':
+        return json({ problem: null } satisfies { problem: FeedbackProblem | null });
 
       case 'GET /api/setup/music':
         return json(sources.some((s) => s.kind === 'itunes')

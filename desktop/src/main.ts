@@ -174,6 +174,10 @@ ApplicationMenu.setApplicationMenu([
 		label: "Window",
 		submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }],
 	},
+	{
+		label: "Help",
+		submenu: [{ label: "Send Feedback…", action: "feedback" }],
+	},
 ]);
 
 const url = `http://127.0.0.1:${port}/`;
@@ -201,6 +205,8 @@ ApplicationMenu.on("application-menu-clicked", (event) => {
 	if (action === "reload") win.webview.loadURL(url);
 	if (action === "open-settings") Bun.spawn(["open", "-e", settingsPath]);
 	if (action === "check-updates") void checkForUpdate(true);
+	// The page's layout listens for it, so it works wherever in the app you are.
+	if (action === "feedback") win.webview.executeJavascript('window.dispatchEvent(new CustomEvent("booth:feedback"))');
 	if (action === "quit") Utils.quit();
 });
 

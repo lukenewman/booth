@@ -83,6 +83,7 @@ bun cloud/server.ts
 - `BOOTH_CLOUD_DISCOGS_TOKEN`: a Discogs personal access token, so the phone can search Discogs, open a release's Discogs detail, photos and videos, and add or remove records without the Mac. Adds and removes go straight to Discogs and are logged as a `discogs.changed` edit, so the Mac runs a Discogs sync on its next pull and the change reaches the cloud's copy with the next snapshot (until then the phone's "in your collection" mark reverts on a reload). Without it, every Discogs route answers 409 `needs_mac`; on the phone, searching or adding says "This needs your Mac." and a release's photos and videos (loaded in the background) say quietly that they aren't available. Never logged.
 
 - `BOOTH_CLOUD_USAGE_TOKEN`: at least 32 characters. Turns on taking anonymous usage numbers, and opens the page that shows them (see "Usage numbers" below). Without it, everything under `/usage` is a 404.
+- `BOOTH_CLOUD_LINEAR_KEY`, `BOOTH_CLOUD_LINEAR_TEAM`, `BOOTH_CLOUD_LINEAR_LABEL`: a Linear API key, and the ids of the team and label its tickets get. All three turn on taking feedback (see "Feedback" below); without them everything under `/feedback` is a 404. Never logged.
 
 Deploying it to Fly: see [DEPLOY.md](DEPLOY.md).
 
@@ -197,6 +198,17 @@ matched to an account, and they sit in `usage.db`, apart from everything else.
 No address is stored and nothing a client sends is logged. Anyone can post, so
 there are limits of their own: writes per address (per /64 for IPv6) and in
 all, new copies a day, and 512 MB for the file.
+
+## Feedback
+
+"Send feedback" in the app posts here, and each message becomes a ticket in
+Linear (`cloud/feedback/`; the format is `src/lib/feedback.ts`). Like the usage
+numbers it belongs to the service: no sign-in, and never matched to an account.
+
+- `POST /feedback/v1/message`, plain text as `application/x-booth-feedback`: 204 once the ticket exists; 400 if it isn't a message; 403 from a web page; 413 over 128 KB; 429 past a limit; 502 if Linear made no ticket. The message carries a random id, which becomes the ticket's, so sending it again never makes a second.
+
+No copy is kept, and nothing in a message is logged. Limits: 5 messages an hour
+per network and 50 a day in all.
 
 ## The phone app
 

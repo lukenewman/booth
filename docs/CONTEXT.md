@@ -87,7 +87,7 @@ BANDCAMP_USERNAME=
 # BOOTH_USAGE_SHARE=
 # BOOTH_USAGE_ID=
 # BOOTH_USAGE_NEXT=
-# For trying it out: send to a cloud on this Mac instead, in any build.
+# For trying it out: send usage numbers and feedback to a cloud on this Mac instead, in any build.
 # BOOTH_USAGE_TEST_URL=http://localhost:8787
 ```
 
@@ -337,6 +337,8 @@ cloud/                                        Booth Cloud, the server (plain Bun
   store.ts                                    cloud.db: the account, devices and token hashes, pairing and recovery codes, the edit log, cloud backup's object records
   storage.ts                                  the backup bucket (B2, S3-compatible): presigned links for the Mac, signed housekeeping calls for the cloud
   usage/                                      anonymous usage numbers from every copy: routes, usage.db and the operator's page (see Anonymous usage numbers)
+  feedback/                                   Send feedback's receiver: one route, a Linear ticket per message (see Send feedback)
+  limits.ts                                   counting requests per network, for the routes anyone can post to
   body.ts                                     reading a request body up to a cap
   backupRoutes.ts                             cloud backup's routes (links, records, used-lists, snapshots, recovery codes, "this is my Mac now") and the daily housekeeping
   library.ts                                  library.db: the latest snapshot, checked and swapped in, with logged edits applied on top
@@ -881,6 +883,16 @@ Spec: `docs/superpowers/specs/2026-12-21-log-and-feedback-design.md`. Everything
 - **Names are scrubbed before a line is written**, not only before feedback is sent. Paths become `<mp3 path>`, quoted text `<name>`, web addresses a known site or `<site>`; text in a logged object is dropped except under a few keys (`error`, `state`…). Booth's own code paths stay, for stack traces. When unsure it removes too much. **A name that is neither in a path nor in quotes gets through, so log ids, or put quotes round a name.**
 - **Stalls raise no error**, so once a minute `watch.ts` looks at each background job and notes work waiting with nothing moved for ten minutes, then hourly, then when it moves. A new background job should be added to the list in `live.ts`. Time asleep and jobs waiting for the person don't count.
 - Verified by `scripts/verify-log.ts` and `verify-log-watch.ts`.
+
+### Send feedback (BOO-353, 2026-12)
+Same spec as the log. Help → Send Feedback… in the desktop app, or the bottom of Settings: a message, an optional contact, a tick for the log and booth's state, everything that will be sent, Copy and Send. Booth Cloud turns it into a Linear ticket.
+- **The text on screen is the request's body, byte for byte.** `feedbackText` in `$lib/feedback.ts` (which imports nothing; Booth Cloud reads the same format) is the only thing that builds it, and the server passes it on untouched. State and log are read once, when the dialog opens.
+- **The log is scrubbed again on the way out** (`src/lib/server/feedback/names.ts`), this time against the library's own artists, titles, labels, playlists and sticks, which catches a name logged without quotes. It matches whole words. A name that is one everyday word (a track called "Sync") stays, or the log would be unreadable.
+- **A failed send keeps the message**, also when the dialog is closed; the contact is dropped on closing and never saved. A retry of the same text keeps its id, an edited one gets a new id.
+- **It goes where the usage numbers go, but the two never meet**: same address and same rule about which builds have one (others can only copy), no usage id in the message, nothing to match them by, and it works whether or not usage numbers are shared.
+- **The receiver** (`cloud/feedback/`) handles it before anything looks at who is signed in, says yes only once the ticket exists, keeps no copy and logs no content. Limits: 5 messages an hour per network, 50 a day in all; only the day's count is on disk, since Fly stops the machine. The message's id is the ticket's id, so a retry can't make a second ticket.
+- **Not yet tried against the real Linear** (go-live steps in `cloud/DEPLOY.md`): what it answers to an id it already has, and whether a key limited to creating issues can look one up. If it can't, a retry across a restart may be told it didn't send although the ticket exists; there is still only one.
+- Verified by `scripts/verify-feedback.ts` and `verify-cloud-feedback.ts`, with a made-up Linear.
 
 ### Rate-limit handling
 - Discogs 429 → toast "Rate limited. Try again in Xs." (uses `Retry-After`). Surfaces for search and add/remove paths.

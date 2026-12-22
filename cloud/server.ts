@@ -18,6 +18,8 @@ import { editFailure, planEdit } from './editRoutes';
 import { openLibrary } from './library';
 import { createStorage, storageConfigFromEnv, type ObjectStorage } from './storage';
 import { MAX_DEVICE_NAME, openStore, type Device } from './store';
+import { linear, linearConfigFromEnv, type LinearConfig } from './feedback/linear';
+import { feedbackRoutes } from './feedback/routes';
 import { usageRoutes } from './usage/routes';
 
 /**
@@ -199,6 +201,10 @@ export function createCloud(opts: {
    * (BOOTH_CLOUD_USAGE_TOKEN). It belongs to whoever runs the service, not to any account.
    */
   usageToken?: string;
+  /** Turns messages sent from the app into Linear tickets (BOOTH_CLOUD_LINEAR_*). The service's, like the usage numbers. */
+  linear?: LinearConfig;
+  /** Stands in for fetch on Linear requests (tests: a fake Linear). */
+  linearFetch?: typeof fetch;
 }) {
   if (opts.origin !== undefined) {
     let parsed: URL | null = null;
@@ -222,6 +228,7 @@ export function createCloud(opts: {
   const attempts = attemptLimiter(now);
   const challenges = challengeStore({ max: MAX_CHALLENGES, ttlMs: CHALLENGE_MS, now: () => now().getTime() });
   const usage = opts.usageToken ? usageRoutes({ dataDir: opts.dataDir, adminToken: opts.usageToken, now }) : null;
+  const feedback = opts.linear ? feedbackRoutes({ dataDir: opts.dataDir, tickets: linear({ ...opts.linear, fetch: opts.linearFetch }), now }) : null;
   const discogs = opts.discogsToken ? cloudDiscogs({ token: opts.discogsToken, fetch: opts.discogsFetch }) : null;
   const backup = backupRoutes({
     store, storage: opts.storage ?? null, now,
@@ -413,6 +420,9 @@ export function createCloud(opts: {
     // Anonymous usage numbers (BOO-243): before anything looks at who is signed in, since a report must
     // never be tied to an account.
     if (path === '/usage' || path.startsWith('/usage/')) return usage ? usage.handle(req, path, clientAddress(req, peer)) : new Response(null, { status: 404 });
+
+    // Feedback (BOO-353), the same way: nobody is looked up.
+    if (path === '/feedback' || path.startsWith('/feedback/')) return feedback ? feedback.handle(req, path, clientAddress(req, peer)) : new Response(null, { status: 404 });
 
     if (path !== '/api' && !path.startsWith('/api/')) return serveStatic(req, path);
 
@@ -816,6 +826,8 @@ if (import.meta.main) {
   else console.log(`[cloud] backup storage: ${storageCfg.prefix ? `folder ${storageCfg.prefix} of the bucket` : 'the whole bucket'}`);
   const usageToken = process.env.BOOTH_CLOUD_USAGE_TOKEN || undefined;
   console.log(`[cloud] usage numbers: ${usageToken ? 'taking reports' : 'off (no BOOTH_CLOUD_USAGE_TOKEN)'}`);
+  const linearConfig = linearConfigFromEnv(process.env) ?? undefined;
+  console.log(`[cloud] feedback: ${linearConfig ? 'opening tickets' : 'off (needs BOOTH_CLOUD_LINEAR_KEY, _TEAM and _LABEL)'}`);
   const cloud = createCloud({
     dataDir,
     migrationsDir: join(import.meta.dir, '..', 'src', 'lib', 'server', 'db', 'migrations'),
@@ -826,6 +838,7 @@ if (import.meta.main) {
     discogsToken: process.env.BOOTH_CLOUD_DISCOGS_TOKEN || undefined,
     storage: storageCfg ? createStorage(storageCfg) : undefined,
     usageToken,
+    linear: linearConfig,
   });
   const port = Number(process.env.PORT ?? 8787);
   // Bun's own cap must sit above the snapshot cap, or big uploads are cut off before ours applies.

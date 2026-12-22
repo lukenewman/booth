@@ -14,6 +14,16 @@ type Sharing = ReturnType<typeof createSharing>;
 // On globalThis: a dev reload re-runs this module, and must not forget a send in flight or leave two timers.
 const g = globalThis as typeof globalThis & { __boothUsage?: Sharing; __boothUsageTimers?: ReturnType<typeof setTimeout>[] };
 
+export const connectedSources = () => ({
+	itunes: !!env.ITUNES_XML_PATH?.trim(),
+	discogs: savedLogin() !== null,
+	rekordbox: !!rekordboxXmlPath(),
+	bandcamp: !!bandcampUsername(),
+});
+
+/** Where usage numbers and feedback go. Baked into published releases only (vite.config.ts); null: nowhere. */
+export const serviceTarget = () => usageTarget({ baked: import.meta.env.VITE_BOOTH_USAGE_URL || '', test: env.BOOTH_USAGE_TEST_URL, sandbox: env.BOOTH_SANDBOX === '1' });
+
 export function usageSharing(): Sharing {
 	return (g.__boothUsage ??= createSharing({
 		read: (key) => env[key]?.trim() || undefined,
@@ -29,16 +39,10 @@ export function usageSharing(): Sharing {
 				booth: boothVersion(),
 				macos: macosVersion(),
 				chip: chip(),
-				connected: {
-					itunes: !!env.ITUNES_XML_PATH?.trim(),
-					discogs: savedLogin() !== null,
-					rekordbox: !!rekordboxXmlPath(),
-					bandcamp: !!bandcampUsername(),
-				},
+				connected: connectedSources(),
 				analysis: analysisStatus(),
 			}),
-		// Baked into published releases only (vite.config.ts).
-		target: usageTarget({ baked: import.meta.env.VITE_BOOTH_USAGE_URL || '', test: env.BOOTH_USAGE_TEST_URL, sandbox: env.BOOTH_SANDBOX === '1' }),
+		target: serviceTarget(),
 		fetch,
 	}));
 }

@@ -70,6 +70,27 @@ function rekordbox(): JobView | null {
 
 const sync = (id: string) => (): JobView | null => (syncInFlight(id) ? { says: 'running (it doesn’t say how far)', mark: '' } : null);
 
+const jobs = (): Record<string, () => JobView | null> => ({
+	analysis,
+	'managing files': takeover,
+	backup,
+	'stick sync': sticks,
+	'rekordbox import': rekordbox,
+	...Object.fromEntries(listSources().filter((s) => !s.isStub).map((s) => [`${s.id} sync`, sync(s.id)])),
+});
+
+/** The jobs under way, for feedback. */
+export function jobsNow(): { name: string; says: string }[] {
+	return Object.entries(jobs()).flatMap(([name, look]) => {
+		try {
+			const job = look();
+			return job ? [{ name, says: job.says }] : [];
+		} catch {
+			return [{ name, says: 'can’t tell how it’s doing' }];
+		}
+	});
+}
+
 // On globalThis: a dev reload re-runs this module, and must replace the timer, not add one.
 const g = globalThis as typeof globalThis & { __boothLogTimer?: ReturnType<typeof setInterval> };
 let watching = false;
@@ -80,14 +101,7 @@ export function watchJobsOnce(): void {
 	watching = true;
 	clearInterval(g.__boothLogTimer);
 	const watch = createWatch({
-		jobs: {
-			analysis,
-			'managing files': takeover,
-			backup,
-			'stick sync': sticks,
-			'rekordbox import': rekordbox,
-			...Object.fromEntries(listSources().filter((s) => !s.isStub).map((s) => [`${s.id} sync`, sync(s.id)])),
-		},
+		jobs: jobs(),
 		log: (level, line) => console[level](`[jobs] ${line}`),
 	});
 	g.__boothLogTimer = setInterval(() => {
